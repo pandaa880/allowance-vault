@@ -20,6 +20,10 @@ export {
   payoutMetadataSchema,
   payoutSchema,
   submitPayoutIntentSchema,
+  WEBHOOK_EVENT_STATUSES,
+  WEBHOOK_EVENT_TYPES,
+  webhookEventSchema,
+  type WebhookEvent,
 } from './application/schemas.js';
 export {
   InvalidRequest,
@@ -60,3 +64,19 @@ export {
   type FetchLike,
   type MockPartnerClientOptions,
 } from './infrastructure/mock-partner-client.js';
+export {
+  createWebhookSender,
+  generateWebhookSecret,
+  verifyWebhook,
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_MAX_AGE_MS,
+  DEFAULT_RETRY_DELAYS_MS,
+  GENERATED_SECRET_BYTES,
+  MIN_WEBHOOK_SECRET_BYTES,
+  WEBHOOK_SECRET_PREFIX,
+  type DeliveryState,
+  type WebhookDelivery,
+  type WebhookSender,
+  type WebhookSenderConfig,
+  type WebhookVerifyError,
+} from './infrastructure/webhook.js';

@@ -2,6 +2,11 @@ import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutStore } from './ports.js';
 import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
 import {
+  createWebhookSender,
+  type WebhookSender,
+  type WebhookSenderConfig,
+} from '../infrastructure/webhook.js';
+import {
   DEFAULT_KEY_TTL_MS,
   MAX_IDEMPOTENCY_KEY_LENGTH,
   canonicalJson,
@@ -21,6 +26,7 @@ export interface PayoutServiceConfig {
   readonly enquiryNotFoundDelayMs?: number;
   readonly timeout?: TimeoutFault;
   readonly outcome?: NewPayoutOutcome;
+  readonly webhook?: WebhookSenderConfig;
   readonly onExecute?: (ctx: {
     readonly reference: string;
     readonly idempotencyKey: string | undefined;
@@ -66,6 +72,9 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
   const enquiryNotFoundDelayMs = config.enquiryNotFoundDelayMs ?? 0;
   const defaultTimeout = config.timeout ?? 'none';
   const outcome = config.outcome ?? 'paid';
+  const webhookSender: WebhookSender | undefined = config.webhook
+    ? createWebhookSender(config.webhook)
+    : undefined;
 
   async function executeNewPayout(
     request: CreatePayoutRequest,
@@ -92,6 +101,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         createdAt: now(),
       };
       await config.store.savePayout(payout, { registerDedupe });
+      // Fire the webhook once the payout is durably saved: a debit-then-timeout caller still gets
+      // its HTTP silence, but the receiver learns the outcome from the event.
+      if (webhookSender) {
+        await webhookSender.enqueue(payout);
+      }
       return { status: 201, body: payout };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'internal partner error';

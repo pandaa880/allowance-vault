@@ -38,6 +38,24 @@ export const payoutSchema = z.object({
   createdAt: z.number().int().nonnegative(),
 });
 
+export const WEBHOOK_EVENT_TYPES = ['payout.paid', 'payout.failed'] as const;
+export const WEBHOOK_EVENT_STATUSES = ['paid', 'failed'] as const;
+
+export const webhookEventSchema = z.strictObject({
+  id: z.string().min(1),
+  type: z.enum(WEBHOOK_EVENT_TYPES),
+  createdAt: z.number().int().nonnegative(),
+  data: z.strictObject({
+    payoutId: z.string().min(1),
+    reference: payoutReferenceSchema,
+    status: z.enum(WEBHOOK_EVENT_STATUSES),
+    amount: payoutAmountSchema,
+    currency: payoutCurrencySchema,
+  }),
+});
+
+export type WebhookEvent = z.infer<typeof webhookEventSchema>;
+
 export const partnerErrorBodySchema = z.object({
   error: z.object({
     code: z.string().min(1),
