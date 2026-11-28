@@ -61,6 +61,9 @@ export interface PartnerCapabilities {
 
 /** Deterministic JSON representation with sorted object keys for idempotency body comparison. */
 export function canonicalJson(value: unknown): string {
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return 'null';
+  }
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }

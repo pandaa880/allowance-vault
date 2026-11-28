@@ -9,24 +9,30 @@ import {
 const POSITIVE_INT_STRING = /^[1-9]\d*$/;
 const CURRENCY_PATTERN = /^[A-Za-z]{3,10}$/;
 
+const payoutAmountSchema = z
+  .string()
+  .regex(POSITIVE_INT_STRING, 'amount must be a positive integer string in base units');
+const payoutCurrencySchema = z
+  .string()
+  .regex(CURRENCY_PATTERN, 'currency must be a 3-10 letter code');
+const payoutReferenceSchema = z.string().min(1);
+
 export const payoutMetadataSchema = z.looseObject({
   claimId: z.string().min(1),
 });
 
-export const createPayoutRequestSchema = z.object({
-  amount: z
-    .string()
-    .regex(POSITIVE_INT_STRING, 'amount must be a positive integer string in base units'),
-  currency: z.string().regex(CURRENCY_PATTERN, 'currency must be a 3-10 letter code'),
-  reference: z.string().min(1),
+export const createPayoutRequestSchema = z.strictObject({
+  amount: payoutAmountSchema,
+  currency: payoutCurrencySchema,
+  reference: payoutReferenceSchema,
   metadata: payoutMetadataSchema,
 });
 
 export const payoutSchema = z.object({
   id: z.string().min(1),
-  amount: z.string().regex(POSITIVE_INT_STRING),
-  currency: z.string().regex(CURRENCY_PATTERN),
-  reference: z.string().min(1),
+  amount: payoutAmountSchema,
+  currency: payoutCurrencySchema,
+  reference: payoutReferenceSchema,
   status: z.enum(PAYOUT_STATUSES),
   metadata: payoutMetadataSchema,
   createdAt: z.number().int().nonnegative(),
@@ -41,11 +47,9 @@ export const partnerErrorBodySchema = z.object({
 
 export const submitPayoutIntentSchema = z.object({
   idempotencyKey: z.string().min(1),
-  amount: z
-    .string()
-    .regex(POSITIVE_INT_STRING, 'amount must be a positive integer string in base units'),
-  currency: z.string().regex(CURRENCY_PATTERN, 'currency must be a 3-10 letter code'),
-  reference: z.string().min(1),
+  amount: payoutAmountSchema,
+  currency: payoutCurrencySchema,
+  reference: payoutReferenceSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 

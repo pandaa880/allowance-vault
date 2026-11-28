@@ -24,7 +24,7 @@ export class InMemoryPayoutStore implements PayoutStore {
     this.#idempotency.set(record.key, {
       state: 'in_progress',
       key: record.key,
-      requestHash: record.requestHash,
+      canonicalRequest: record.canonicalRequest,
       createdAt: record.createdAt,
       expiresAt: record.expiresAt,
     });
@@ -44,7 +44,7 @@ export class InMemoryPayoutStore implements PayoutStore {
     this.#idempotency.set(key, {
       state: 'completed',
       key: existing.key,
-      requestHash: existing.requestHash,
+      canonicalRequest: existing.canonicalRequest,
       createdAt: existing.createdAt,
       expiresAt: existing.expiresAt,
       responseStatus,

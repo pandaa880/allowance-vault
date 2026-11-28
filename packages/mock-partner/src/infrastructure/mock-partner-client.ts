@@ -5,7 +5,12 @@ import {
   partnerErrorBodySchema,
   payoutSchema,
 } from '../application/schemas.js';
-import { InvalidRequest, type EnquireError, type SubmitError } from '../domain/errors.js';
+import {
+  InvalidRequest,
+  type EnquireError,
+  type PartnerErrorBody,
+  type SubmitError,
+} from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
   type PartnerCapabilities,
@@ -42,15 +47,22 @@ function normalizeBaseUrl(rawUrl: string): string {
   }
 }
 
-function isTimeoutError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) {
+const MAX_CAUSE_DEPTH = 5;
+
+type RequestFailure =
+  | { readonly kind: 'Timeout'; readonly message: string }
+  | { readonly kind: 'TransportError'; readonly message: string }
+  | { readonly kind: 'MalformedResponse'; readonly status: number; readonly message: string };
+
+function isTimeoutError(error: unknown, depth = 0): boolean {
+  if (depth >= MAX_CAUSE_DEPTH || typeof error !== 'object' || error === null) {
     return false;
   }
   const candidate = error as { readonly name?: unknown; readonly cause?: unknown };
   if (candidate.name === 'TimeoutError' || candidate.name === 'AbortError') {
     return true;
   }
-  return isTimeoutError(candidate.cause);
+  return isTimeoutError(candidate.cause, depth + 1);
 }
 
 function errorMessage(error: unknown): string {
@@ -96,15 +108,74 @@ export class MockPartnerClient implements PartnerPort {
       },
     });
 
-    let response: Response;
-    try {
-      response = await this.#fetch(`${this.#baseUrl}/payouts`, {
+    const res = await this.#requestAndParse(
+      `${this.#baseUrl}/payouts`,
+      {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'idempotency-key': parsedIntent.idempotencyKey,
         },
         body,
+      },
+      payoutSchema,
+      (status, headers, errorBody): SubmitError => {
+        const { code, message } = errorBody.error;
+        if (status === 409 && code === 'idempotency_conflict') {
+          return { kind: 'IdempotencyConflict', message };
+        }
+        if (status === 409 && code === 'in_progress') {
+          return {
+            kind: 'InProgress',
+            retryAfterSeconds: parseRetryAfter(headers.get('Retry-After')),
+            message,
+          };
+        }
+        if (status === 400) {
+          return { kind: 'ValidationError', message };
+        }
+        return { kind: 'UnexpectedStatus', status, code, message };
+      },
+    );
+    if (!res.ok) {
+      return res;
+    }
+    return ok({
+      reference: res.value.reference,
+      payoutId: res.value.id,
+      status: res.value.status,
+    });
+  }
+
+  async enquire(reference: string): Promise<Result<Payout, EnquireError>> {
+    if (typeof reference !== 'string' || reference.length === 0) {
+      throw new InvalidRequest('reference must be a non-empty string');
+    }
+
+    return this.#requestAndParse(
+      `${this.#baseUrl}/payouts?reference=${encodeURIComponent(reference)}`,
+      { method: 'GET' },
+      payoutSchema,
+      (status, _headers, errorBody): EnquireError => {
+        const { code, message } = errorBody.error;
+        if (status === 404 && code === 'not_found') {
+          return { kind: 'NotFound', reference, message };
+        }
+        return { kind: 'UnexpectedStatus', status, code, message };
+      },
+    );
+  }
+
+  async #requestAndParse<TSuccess, TError>(
+    url: string,
+    init: Omit<RequestInit, 'signal'>,
+    successSchema: z.ZodType<TSuccess>,
+    mapHttpError: (status: number, headers: Headers, body: PartnerErrorBody) => TError,
+  ): Promise<Result<TSuccess, RequestFailure | TError>> {
+    let response: Response;
+    try {
+      response = await this.#fetch(url, {
+        ...init,
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
     } catch (error) {
@@ -120,19 +191,15 @@ export class MockPartnerClient implements PartnerPort {
     }
 
     if (response.ok) {
-      const parsedPayout = payoutSchema.safeParse(json.value);
-      if (!parsedPayout.success) {
+      const parsedSuccess = successSchema.safeParse(json.value);
+      if (!parsedSuccess.success) {
         return err({
           kind: 'MalformedResponse',
           status: response.status,
-          message: z.prettifyError(parsedPayout.error),
+          message: z.prettifyError(parsedSuccess.error),
         });
       }
-      return ok({
-        reference: parsedPayout.data.reference,
-        payoutId: parsedPayout.data.id,
-        status: parsedPayout.data.status,
-      });
+      return ok(parsedSuccess.data);
     }
 
     const parsedError = partnerErrorBodySchema.safeParse(json.value);
@@ -144,103 +211,24 @@ export class MockPartnerClient implements PartnerPort {
       });
     }
 
-    const { code, message } = parsedError.data.error;
-    if (response.status === 409 && code === 'idempotency_conflict') {
-      return err({ kind: 'IdempotencyConflict', message });
-    }
-    if (response.status === 409 && code === 'in_progress') {
-      return err({
-        kind: 'InProgress',
-        retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
-        message,
-      });
-    }
-    if (response.status === 400) {
-      return err({ kind: 'ValidationError', message });
-    }
-    return err({
-      kind: 'UnexpectedStatus',
-      status: response.status,
-      code,
-      message,
-    });
+    return err(mapHttpError(response.status, response.headers, parsedError.data));
   }
 
-  async enquire(reference: string): Promise<Result<Payout, EnquireError>> {
-    if (typeof reference !== 'string' || reference.length === 0) {
-      throw new InvalidRequest('reference must be a non-empty string');
-    }
-
-    let response: Response;
+  async #readJson(response: Response): Promise<Result<unknown, RequestFailure>> {
     try {
-      response = await this.#fetch(
-        `${this.#baseUrl}/payouts?reference=${encodeURIComponent(reference)}`,
-        {
-          method: 'GET',
-          signal: AbortSignal.timeout(this.#timeoutMs),
-        },
-      );
+      return ok(await response.json());
     } catch (error) {
       if (isTimeoutError(error)) {
         return err({ kind: 'Timeout', message: errorMessage(error) });
       }
-      return err({ kind: 'TransportError', message: errorMessage(error) });
-    }
-
-    const json = await this.#readJson(response);
-    if (!json.ok) {
-      return json;
-    }
-
-    if (response.ok) {
-      const parsedPayout = payoutSchema.safeParse(json.value);
-      if (!parsedPayout.success) {
+      if (error instanceof SyntaxError) {
         return err({
           kind: 'MalformedResponse',
           status: response.status,
-          message: z.prettifyError(parsedPayout.error),
+          message: `invalid JSON response: ${errorMessage(error)}`,
         });
       }
-      return ok(parsedPayout.data);
-    }
-
-    const parsedError = partnerErrorBodySchema.safeParse(json.value);
-    if (!parsedError.success) {
-      return err({
-        kind: 'MalformedResponse',
-        status: response.status,
-        message: z.prettifyError(parsedError.error),
-      });
-    }
-
-    const { code, message } = parsedError.data.error;
-    if (response.status === 404 && code === 'not_found') {
-      return err({ kind: 'NotFound', reference, message });
-    }
-    return err({
-      kind: 'UnexpectedStatus',
-      status: response.status,
-      code,
-      message,
-    });
-  }
-
-  async #readJson(
-    response: Response,
-  ): Promise<
-    Result<
-      unknown,
-      { readonly kind: 'MalformedResponse'; readonly status: number; readonly message: string }
-    >
-  > {
-    try {
-      return ok(await response.json());
-    } catch (error) {
-      return err({
-        kind: 'MalformedResponse',
-        status: response.status,
-        message: `invalid JSON response: ${errorMessage(error)}`,
-      });
+      return err({ kind: 'TransportError', message: errorMessage(error) });
     }
   }
 }

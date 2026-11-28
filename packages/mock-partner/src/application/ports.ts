@@ -13,14 +13,14 @@ export type IdempotencyRecord =
   | {
       readonly state: 'in_progress';
       readonly key: string;
-      readonly requestHash: string;
+      readonly canonicalRequest: string;
       readonly createdAt: number;
       readonly expiresAt: number;
     }
   | {
       readonly state: 'completed';
       readonly key: string;
-      readonly requestHash: string;
+      readonly canonicalRequest: string;
       readonly createdAt: number;
       readonly expiresAt: number;
       readonly responseStatus: PartnerHttpStatus;
@@ -29,7 +29,7 @@ export type IdempotencyRecord =
 
 export interface InProgressIdempotencyRecord {
   readonly key: string;
-  readonly requestHash: string;
+  readonly canonicalRequest: string;
   readonly createdAt: number;
   readonly expiresAt: number;
 }

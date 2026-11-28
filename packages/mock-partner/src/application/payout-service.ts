@@ -1,4 +1,4 @@
-import { parseCreatePayoutRequest } from './schemas.js';
+import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutStore } from './ports.js';
 import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
 import {
@@ -112,12 +112,12 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       return { kind: 'json', status: 201, body: result.body, fault };
     }
 
-    const requestHash = canonicalJson(request);
+    const canonicalRequest = canonicalJson(request);
     const startedAt = now();
     const claim = await config.store.claimIdempotencyKey(
       {
         key: idempotencyKey,
-        requestHash,
+        canonicalRequest,
         createdAt: startedAt,
         expiresAt: startedAt + keyTtlMs,
       },
@@ -125,7 +125,7 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     );
 
     if (claim.outcome === 'exists') {
-      if (claim.record.requestHash !== requestHash) {
+      if (claim.record.canonicalRequest !== canonicalRequest) {
         return {
           kind: 'json_error',
           status: 409,
@@ -146,11 +146,21 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
           ),
         };
       }
+      if (claim.record.responseStatus >= 400) {
+        const parsedError = partnerErrorBodySchema.safeParse(claim.record.responseBody);
+        return {
+          kind: 'json_error',
+          status: claim.record.responseStatus,
+          body: parsedError.success
+            ? parsedError.data
+            : makeErrorBody('internal_error', 'stored error response is invalid'),
+        };
+      }
       return {
         kind: 'json',
         status: claim.record.responseStatus,
         body: claim.record.responseBody,
-        fault: claim.record.responseStatus >= 500 ? 'none' : fault,
+        fault,
       };
     }
 
@@ -172,6 +182,8 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     idempotencyKey: string | undefined,
     fault: TimeoutFault,
   ): Promise<HttpResponseResult> {
+    // Intentional check-then-save race across await (ADR 0011): weak-mode reference dedupe can fail
+    // under concurrency. Do not add locking here.
     const existing = await config.store.findDedupedPayoutByReference(request.reference);
     if (existing) {
       return { kind: 'json', status: 200, body: existing, fault };
