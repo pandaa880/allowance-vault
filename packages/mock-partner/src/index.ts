@@ -3,6 +3,7 @@ export type {
   IdempotencyRecord,
   InProgressIdempotencyRecord,
   PartnerPort,
+  PayoutEventSink,
   PayoutStore,
 } from './application/ports.js';
 export {
@@ -28,6 +29,7 @@ export {
 export {
   InvalidRequest,
   PARTNER_ERROR_CODES,
+  WebhookConfigError,
   type EnquireError,
   type PartnerErrorBody,
   type PartnerErrorCode,
@@ -64,19 +66,12 @@ export {
   type FetchLike,
   type MockPartnerClientOptions,
 } from './infrastructure/mock-partner-client.js';
+export { generateWebhookSecret } from './infrastructure/webhook-secret.js';
+export { verifyWebhook, type WebhookVerifyError } from './infrastructure/verify-webhook.js';
 export {
   createWebhookSender,
-  generateWebhookSecret,
-  verifyWebhook,
-  DEFAULT_ATTEMPT_TIMEOUT_MS,
-  DEFAULT_MAX_AGE_MS,
-  DEFAULT_RETRY_DELAYS_MS,
-  GENERATED_SECRET_BYTES,
-  MIN_WEBHOOK_SECRET_BYTES,
-  WEBHOOK_SECRET_PREFIX,
   type DeliveryState,
   type WebhookDelivery,
   type WebhookSender,
   type WebhookSenderConfig,
-  type WebhookVerifyError,
-} from './infrastructure/webhook.js';
+} from './infrastructure/webhook-sender.js';

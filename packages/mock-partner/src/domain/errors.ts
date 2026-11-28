@@ -20,6 +20,11 @@ export class InvalidRequest extends Error {
   override readonly name = 'InvalidRequest';
 }
 
+/** Webhook setup bug (bad secret, empty retry policy). Distinct from HTTP request validation. */
+export class WebhookConfigError extends Error {
+  override readonly name = 'WebhookConfigError';
+}
+
 export type SubmitError =
   | { readonly kind: 'IdempotencyConflict'; readonly message: string }
   | {

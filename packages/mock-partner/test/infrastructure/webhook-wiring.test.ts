@@ -59,27 +59,61 @@ function postPayout(
   });
 }
 
+interface ScheduledTask {
+  readonly at: number;
+  readonly seq: number;
+  readonly fn: () => void | Promise<void>;
+}
+
 interface WebhookSetup {
   readonly recorder: ReturnType<typeof createRecordingFetch>;
   readonly scheduled: number[];
   readonly config: WebhookSenderConfig;
+  /** Runs every task already due at the current clock. */
+  flush(): Promise<void>;
+  /** Resolves when the sender schedules its first attempt. */
+  whenScheduled(): Promise<void>;
 }
 
 function createWebhookSetup(responder: WebhookResponder = okResponse): WebhookSetup {
   const recorder = createRecordingFetch(responder);
   const scheduled: number[] = [];
+  const tasks: ScheduledTask[] = [];
+  let seq = 0;
   let counter = 0;
+  let markScheduled: (() => void) | undefined;
+  const firstScheduled = new Promise<void>((resolve) => {
+    markScheduled = resolve;
+  });
+
   const config: WebhookSenderConfig = {
     url: 'https://receiver.test/hook',
     secret: generateWebhookSecret(),
     fetch: recorder.fetch,
     now: () => Date.now(),
-    schedule: (_fn, ms) => {
+    schedule: (fn, ms) => {
       scheduled.push(ms);
+      tasks.push({ at: Date.now() + ms, seq: seq++, fn });
+      markScheduled?.();
+      markScheduled = undefined;
     },
     newEventId: () => `evt_w_${++counter}`,
   };
-  return { recorder, scheduled, config };
+
+  async function flush(): Promise<void> {
+    for (;;) {
+      const task = tasks
+        .toSorted((a, b) => a.at - b.at || a.seq - b.seq)
+        .find((candidate) => candidate.at <= Date.now());
+      if (!task) {
+        return;
+      }
+      tasks.splice(tasks.indexOf(task), 1);
+      await task.fn();
+    }
+  }
+
+  return { recorder, scheduled, config, flush, whenScheduled: () => firstScheduled };
 }
 
 describe('mock partner webhook wiring', () => {
@@ -94,9 +128,11 @@ describe('mock partner webhook wiring', () => {
     const res = await postPayout(partner.app, 'claim-w1', 'key-w1');
     expect(res.status).toBe(201);
     const created = payoutSchema.parse(await res.json());
+    await webhook.flush();
 
     expect(webhook.recorder.requests).toHaveLength(1);
-    expect(webhook.scheduled).toHaveLength(0);
+    // Only the first attempt is scheduled (delay 0); no retry.
+    expect(webhook.scheduled).toEqual([0]);
     const event = parseEvent(firstRequest(webhook.recorder.requests));
     expect(event.type).toBe('payout.paid');
     expect(event.data.payoutId).toBe(created.id);
@@ -112,6 +148,7 @@ describe('mock partner webhook wiring', () => {
 
     const first = await postPayout(partner.app, 'claim-w2', 'key-w2');
     const replay = await postPayout(partner.app, 'claim-w2', 'key-w2');
+    await webhook.flush();
 
     expect(first.status).toBe(201);
     expect(replay.status).toBe(201);
@@ -126,6 +163,7 @@ describe('mock partner webhook wiring', () => {
     const first = await postPayout(partner.app, 'claim-w3', 'key-w3-a');
     await partner.forgetReference('claim-w3');
     const second = await postPayout(partner.app, 'claim-w3', 'key-w3-b');
+    await webhook.flush();
 
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
@@ -146,6 +184,7 @@ describe('mock partner webhook wiring', () => {
 
     const res = await postPayout(partner.app, 'claim-w4', 'key-w4');
     expect(res.status).toBe(201);
+    await webhook.flush();
 
     expect(webhook.recorder.requests).toHaveLength(1);
     const event = parseEvent(firstRequest(webhook.recorder.requests));
@@ -163,6 +202,7 @@ describe('mock partner webhook wiring', () => {
 
     const res = await postPayout(partner.app, 'claim-w5', 'key-w5');
     expect(res.status).toBe(201);
+    await webhook.flush();
 
     expect(webhook.recorder.requests).toHaveLength(0);
     expect(webhook.scheduled).toHaveLength(0);
@@ -180,12 +220,12 @@ describe('mock partner webhook wiring', () => {
   });
 
   it('W7 debit-then-timeout still saves the payout and delivers the event', async () => {
-    const dropRecorder = createRecordingFetch(okResponse);
+    const dropWebhook = createWebhookSetup();
     const dropServer = await startTestPartner({
       mode: 'strong',
       outcome: 'paid',
       timeout: 'drop',
-      webhook: { ...createWebhookSetup().config, fetch: dropRecorder.fetch },
+      webhook: dropWebhook.config,
     });
     runningServer = dropServer;
 
@@ -197,7 +237,8 @@ describe('mock partner webhook wiring', () => {
       }),
     ).rejects.toThrow(/fetch failed/);
 
-    expect(dropRecorder.requests).toHaveLength(1);
+    await dropWebhook.flush();
+    expect(dropWebhook.recorder.requests).toHaveLength(1);
     expect(await dropServer.partner.store.listPayoutsByReference('claim-w7-drop')).toHaveLength(1);
     await dropServer.close();
     runningServer = undefined;
@@ -206,7 +247,7 @@ describe('mock partner webhook wiring', () => {
     const delivered = new Promise<void>((resolve) => {
       markDelivered = resolve;
     });
-    const hangRecorder = createRecordingFetch(() => {
+    const hangWebhook = createWebhookSetup(() => {
       markDelivered?.();
       return okResponse();
     });
@@ -214,7 +255,7 @@ describe('mock partner webhook wiring', () => {
       mode: 'strong',
       outcome: 'paid',
       timeout: 'hang',
-      webhook: { ...createWebhookSetup().config, fetch: hangRecorder.fetch },
+      webhook: hangWebhook.config,
     });
     runningServer = hangServer;
 
@@ -229,12 +270,14 @@ describe('mock partner webhook wiring', () => {
       (error: unknown) => error,
     );
 
+    await hangWebhook.whenScheduled();
+    await hangWebhook.flush();
     await delivered;
     controller.abort();
     const error = await requestOutcome;
     expect(error).toMatchObject({ name: 'AbortError' });
 
-    expect(hangRecorder.requests).toHaveLength(1);
+    expect(hangWebhook.recorder.requests).toHaveLength(1);
     expect(await hangServer.partner.store.listPayoutsByReference('claim-w7-hang')).toHaveLength(1);
   });
 });

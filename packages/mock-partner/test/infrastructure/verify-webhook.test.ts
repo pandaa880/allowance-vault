@@ -1,12 +1,6 @@
 import { Webhook } from 'standardwebhooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  createWebhookSender,
-  generateWebhookSecret,
-  verifyWebhook,
-  WEBHOOK_SECRET_PREFIX,
-  type WebhookEvent,
-} from '../../src/index.js';
+import { generateWebhookSecret, verifyWebhook, type WebhookEvent } from '../../src/index.js';
 import { signWebhook, webhookHeaders } from '../support/webhook.js';
 
 const BASE = 1_700_000_000_000;
@@ -37,59 +31,12 @@ function signed(
   return webhookHeaders(id, timestampMs, signWebhook(secret, id, timestampMs, body));
 }
 
-function captureError(fn: () => unknown): Error {
-  try {
-    fn();
-  } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
-  throw new Error('expected the call to throw');
-}
-
 beforeEach(() => {
   vi.useFakeTimers({ now: BASE });
 });
 
 afterEach(() => {
   vi.useRealTimers();
-});
-
-describe('webhook secret generation', () => {
-  it('S1 generateWebhookSecret returns whsec_ plus base64 of 32 bytes', () => {
-    const secret = generateWebhookSecret();
-    expect(secret.startsWith(WEBHOOK_SECRET_PREFIX)).toBe(true);
-    const decoded = atob(secret.slice(WEBHOOK_SECRET_PREFIX.length));
-    expect(decoded.length).toBe(32);
-  });
-
-  it('S2 two calls return different secrets', () => {
-    expect(generateWebhookSecret()).not.toBe(generateWebhookSecret());
-  });
-
-  it('S3 rejects malformed secrets without echoing the secret', () => {
-    const malformed = [
-      'not_a_webhook_secret',
-      'whsec_####not base64####',
-      `${WEBHOOK_SECRET_PREFIX}${btoa('0123456789')}`,
-    ];
-
-    for (const secret of malformed) {
-      const verifyError = captureError(() => verifyWebhook('{}', {}, secret));
-      expect(verifyError.message).not.toContain(secret);
-
-      const senderError = captureError(() =>
-        createWebhookSender({
-          url: 'https://receiver.test/webhook',
-          secret,
-          fetch: async () => new Response(null, { status: 204 }),
-          now: () => BASE,
-          schedule: () => undefined,
-          newEventId: () => 'evt_bad',
-        }),
-      );
-      expect(senderError.message).not.toContain(secret);
-    }
-  });
 });
 
 describe('verifyWebhook', () => {

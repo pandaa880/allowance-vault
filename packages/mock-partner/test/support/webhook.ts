@@ -44,6 +44,8 @@ export function createRecordingFetch(responder: WebhookResponder): RecordingFetc
 
 export interface ManualScheduler {
   readonly schedule: (fn: () => void | Promise<void>, ms: number) => void;
+  /** Runs every task already due at the current clock, without moving the clock. */
+  flush(): Promise<void>;
   advanceBy(ms: number): Promise<void>;
   pendingCount(): number;
 }
@@ -75,6 +77,18 @@ export function createManualScheduler(): ManualScheduler {
   return {
     schedule(fn, ms) {
       tasks.push({ at: Date.now() + ms, seq: seq++, fn });
+    },
+    async flush() {
+      for (;;) {
+        const task = tasks
+          .toSorted((a, b) => a.at - b.at || a.seq - b.seq)
+          .find((candidate) => candidate.at <= Date.now());
+        if (!task) {
+          break;
+        }
+        tasks.splice(tasks.indexOf(task), 1);
+        await task.fn();
+      }
     },
     async advanceBy(ms) {
       const target = Date.now() + ms;

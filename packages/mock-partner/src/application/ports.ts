@@ -60,6 +60,11 @@ export interface PayoutStore {
   forgetReferenceDedupe(reference: string): Promise<void>;
 }
 
+/** Outbound payout event port. `publish` returns at once; delivery happens in the background. */
+export interface PayoutEventSink {
+  publish(payout: Payout): void;
+}
+
 /** Partner-neutral port consumed by payout workflows (events added in a later PR). */
 export interface PartnerPort {
   readonly capabilities: PartnerCapabilities;

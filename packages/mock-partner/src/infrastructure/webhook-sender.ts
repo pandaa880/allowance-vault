@@ -1,16 +1,13 @@
-import { Webhook, WebhookVerificationError } from 'standardwebhooks';
-import { webhookEventSchema, type WebhookEvent } from '../application/schemas.js';
-import { InvalidRequest } from '../domain/errors.js';
+import { Webhook } from 'standardwebhooks';
+import type { PayoutEventSink } from '../application/ports.js';
+import type { WebhookEvent } from '../application/schemas.js';
+import { WebhookConfigError } from '../domain/errors.js';
 import type { Payout } from '../domain/payout.js';
-import { err, ok, type Result } from '../domain/result.js';
 import type { FetchLike } from './mock-partner-client.js';
-
-export const WEBHOOK_SECRET_PREFIX = 'whsec_';
-export const GENERATED_SECRET_BYTES = 32;
-export const MIN_WEBHOOK_SECRET_BYTES = 24;
+import { assertValidWebhookSecret } from './webhook-secret.js';
 
 /** Retry delays between delivery attempts; the last entry repeats for later attempts. */
-export const DEFAULT_RETRY_DELAYS_MS: readonly [number, number, number, number, number, number] = [
+export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [
   5_000,
   5 * 60_000,
   30 * 60_000,
@@ -20,12 +17,6 @@ export const DEFAULT_RETRY_DELAYS_MS: readonly [number, number, number, number, 
 ];
 export const DEFAULT_MAX_AGE_MS = 72 * 60 * 60_000;
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 10_000;
-
-export type WebhookVerifyError =
-  | 'missing_headers'
-  | 'bad_signature'
-  | 'stale_timestamp'
-  | 'invalid_payload';
 
 export type DeliveryState = 'pending' | 'delivered' | 'exhausted';
 
@@ -47,121 +38,17 @@ export interface WebhookSenderConfig {
   readonly attemptTimeoutMs?: number;
 }
 
-export interface WebhookSender {
-  enqueue(payout: Payout): Promise<void>;
+export interface WebhookSender extends PayoutEventSink {
+  publish(payout: Payout): void;
   deliveries(): readonly WebhookDelivery[];
-}
-
-function base64DecodeLength(encoded: string): number {
-  return atob(encoded).length;
-}
-
-/**
- * A malformed secret is a programmer error, so it throws. The message never contains the secret.
- * The 24-byte minimum matches the smallest key Standard Webhooks endpoints are expected to accept.
- */
-function assertValidSecret(secret: string): void {
-  if (typeof secret !== 'string' || !secret.startsWith(WEBHOOK_SECRET_PREFIX)) {
-    throw new InvalidRequest(`webhook secret must start with "${WEBHOOK_SECRET_PREFIX}"`);
-  }
-  const encoded = secret.slice(WEBHOOK_SECRET_PREFIX.length);
-  if (encoded.length === 0 || encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-    throw new InvalidRequest('webhook secret is not valid base64');
-  }
-  let decodedLength: number;
-  try {
-    decodedLength = base64DecodeLength(encoded);
-  } catch {
-    throw new InvalidRequest('webhook secret is not valid base64');
-  }
-  if (decodedLength < MIN_WEBHOOK_SECRET_BYTES) {
-    throw new InvalidRequest(
-      `webhook secret must decode to at least ${MIN_WEBHOOK_SECRET_BYTES} bytes`,
-    );
-  }
-}
-
-function base64Encode(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
-}
-
-/** Generates a `whsec_` + base64 secret backed by 32 random bytes. */
-export function generateWebhookSecret(): string {
-  const bytes = new Uint8Array(GENERATED_SECRET_BYTES);
-  crypto.getRandomValues(bytes);
-  return `${WEBHOOK_SECRET_PREFIX}${base64Encode(bytes)}`;
-}
-
-function toHeaderRecord(
-  headers: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-  const record: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (value !== undefined) {
-      record[name] = value;
-    }
-  }
-  return record;
-}
-
-function mapVerificationError(error: unknown): WebhookVerifyError {
-  if (!(error instanceof WebhookVerificationError)) {
-    return 'bad_signature';
-  }
-  if (error.message === 'Missing required headers') {
-    return 'missing_headers';
-  }
-  if (
-    error.message === 'Message timestamp too old' ||
-    error.message === 'Message timestamp too new'
-  ) {
-    return 'stale_timestamp';
-  }
-  return 'bad_signature';
-}
-
-/**
- * Verifies the signature over the exact raw body, then validates the parsed event with zod.
- * Expected refusals are Result values; only a malformed secret throws.
- */
-export function verifyWebhook(
-  rawBody: string,
-  headers: Readonly<Record<string, string | undefined>>,
-  secret: string,
-): Result<WebhookEvent, WebhookVerifyError> {
-  assertValidSecret(secret);
-  const webhook = new Webhook(secret);
-
-  try {
-    webhook.verify(rawBody, toHeaderRecord(headers), { jsonParse: false });
-  } catch (error) {
-    return err(mapVerificationError(error));
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawBody);
-  } catch {
-    return err('invalid_payload');
-  }
-
-  const parsed = webhookEventSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    return err('invalid_payload');
-  }
-  return ok(parsed.data);
 }
 
 interface InternalDelivery {
   readonly eventId: string;
   readonly body: string;
+  readonly firstAttemptAt: number;
   attempts: number;
   state: DeliveryState;
-  firstAttemptAt: number | null;
 }
 
 function buildEvent(payout: Payout, eventId: string, createdAt: number): WebhookEvent | undefined {
@@ -193,7 +80,7 @@ function defaultSchedule(fn: () => void | Promise<void>, ms: number): void {
  * can dedupe retries by id while still rejecting a replayed old signature.
  */
 export function createWebhookSender(config: WebhookSenderConfig): WebhookSender {
-  assertValidSecret(config.secret);
+  assertValidWebhookSecret(config.secret);
   const webhook = new Webhook(config.secret);
   const doFetch = config.fetch ?? globalThis.fetch;
   const now = config.now ?? Date.now;
@@ -201,7 +88,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
   const newEventId = config.newEventId ?? ((): string => crypto.randomUUID());
   const retryDelaysMs = config.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   if (retryDelaysMs.length === 0) {
-    throw new InvalidRequest('retryDelaysMs must contain at least one delay');
+    throw new WebhookConfigError('retryDelaysMs must contain at least one delay');
   }
   const maxAgeMs = config.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
   const attemptTimeoutMs = config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
@@ -244,7 +131,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
       return;
     }
     const nextStartAt = now() + delay;
-    if (delivery.firstAttemptAt !== null && nextStartAt - delivery.firstAttemptAt > maxAgeMs) {
+    if (nextStartAt - delivery.firstAttemptAt > maxAgeMs) {
       delivery.state = 'exhausted';
       return;
     }
@@ -253,9 +140,6 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
 
   async function attempt(delivery: InternalDelivery): Promise<void> {
     const startedAt = now();
-    if (delivery.firstAttemptAt === null) {
-      delivery.firstAttemptAt = startedAt;
-    }
     delivery.attempts += 1;
     const timestampSeconds = Math.floor(startedAt / 1000);
     const signature = webhook.sign(
@@ -272,21 +156,24 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
   }
 
   return {
-    async enqueue(payout) {
+    // Synchronous, no network: the caller has already saved the payout, so a slow or failing
+    // receiver must never delay or fail that response. The first attempt runs through `schedule(0)`.
+    publish(payout) {
       const eventId = newEventId();
-      const event = buildEvent(payout, eventId, now());
+      const createdAt = now();
+      const event = buildEvent(payout, eventId, createdAt);
       if (!event) {
         return;
       }
       const delivery: InternalDelivery = {
         eventId,
         body: JSON.stringify(event),
+        firstAttemptAt: createdAt,
         attempts: 0,
         state: 'pending',
-        firstAttemptAt: null,
       };
       deliveriesList.push(delivery);
-      await attempt(delivery);
+      schedule(() => attempt(delivery), 0);
     },
 
     deliveries() {

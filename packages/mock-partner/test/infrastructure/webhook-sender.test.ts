@@ -84,10 +84,11 @@ afterEach(() => {
 });
 
 describe('createWebhookSender', () => {
-  it('D1 sends a signed payout.paid event on enqueue', async () => {
-    const { sender, secret, requests } = setup({ responder: okResponse });
+  it('D1 sends a signed payout.paid event on publish', async () => {
+    const { sender, scheduler, secret, requests } = setup({ responder: okResponse });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
+    await scheduler.flush();
 
     expect(requests).toHaveLength(1);
     const request = at(requests, 0);
@@ -105,11 +106,12 @@ describe('createWebhookSender', () => {
   });
 
   it('D2 sends payout.failed for a failed payout', async () => {
-    const { sender, secret, requests } = setup({ responder: okResponse });
+    const { sender, scheduler, secret, requests } = setup({ responder: okResponse });
 
-    await sender.enqueue(
+    sender.publish(
       makePayout({ id: 'po_failed_1', reference: 'claim-failed-1', status: 'failed' }),
     );
+    await scheduler.flush();
 
     const request = at(requests, 0);
     const verified = verifyWebhook(request.body, request.headers, secret);
@@ -120,9 +122,10 @@ describe('createWebhookSender', () => {
   });
 
   it('D3 sends nothing for a pending payout', async () => {
-    const { sender, requests } = setup({ responder: okResponse });
+    const { sender, scheduler, requests } = setup({ responder: okResponse });
 
-    await sender.enqueue(makePayout({ status: 'pending' }));
+    sender.publish(makePayout({ status: 'pending' }));
+    await scheduler.flush();
 
     expect(requests).toHaveLength(0);
     expect(sender.deliveries()).toHaveLength(0);
@@ -131,7 +134,8 @@ describe('createWebhookSender', () => {
   it('D4 marks the delivery delivered after a first-attempt 2xx and schedules nothing', async () => {
     const { sender, scheduler } = setup({ responder: okResponse });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
+    await scheduler.flush();
 
     expect(sender.deliveries()).toEqual([{ eventId: 'evt_1', attempts: 1, state: 'delivered' }]);
     expect(scheduler.pendingCount()).toBe(0);
@@ -143,7 +147,8 @@ describe('createWebhookSender', () => {
         attempt === 1 ? new Response('{}', { status: 500 }) : okResponse(),
     });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
+    await scheduler.flush();
     expect(sender.deliveries()[0]).toMatchObject({ state: 'pending', attempts: 1 });
 
     await scheduler.advanceBy(5_000);
@@ -159,7 +164,8 @@ describe('createWebhookSender', () => {
         throw new TypeError('connection refused');
       },
     });
-    await rejecting.sender.enqueue(PAID);
+    rejecting.sender.publish(PAID);
+    await rejecting.scheduler.flush();
     expect(rejecting.sender.deliveries()[0]).toMatchObject({ state: 'pending', attempts: 1 });
     expect(rejecting.scheduler.pendingCount()).toBe(1);
 
@@ -176,7 +182,8 @@ describe('createWebhookSender', () => {
       attemptTimeoutMs: 10,
     });
 
-    await timedOut.enqueue(PAID);
+    timedOut.publish(PAID);
+    await scheduler.flush();
 
     expect(timedOut.deliveries()[0]).toMatchObject({ state: 'pending', attempts: 1 });
     expect(scheduler.pendingCount()).toBe(1);
@@ -188,7 +195,7 @@ describe('createWebhookSender', () => {
         attempt === 1 ? new Response('{}', { status: 400 }) : okResponse(),
     });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
     await scheduler.advanceBy(5_000);
 
     expect(requests).toHaveLength(2);
@@ -201,7 +208,7 @@ describe('createWebhookSender', () => {
         attempt === 1 ? new Response('{}', { status: 500 }) : okResponse(),
     });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
     await scheduler.advanceBy(5_000);
 
     const [first, second] = requests;
@@ -225,7 +232,7 @@ describe('createWebhookSender', () => {
       responder: () => new Response('{}', { status: 500 }),
     });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
     await scheduler.advanceBy(100 * 60 * 60_000);
 
     const offsets = requests.map((request) => request.atMs - BASE);
@@ -244,7 +251,7 @@ describe('createWebhookSender', () => {
       maxAgeMs: 5_000,
     });
 
-    await sender.enqueue(PAID);
+    sender.publish(PAID);
     await scheduler.advanceBy(10_000);
 
     expect(requests.map((request) => request.atMs - BASE)).toEqual([0, 1_000, 3_000, 5_000]);
@@ -262,8 +269,9 @@ describe('createWebhookSender', () => {
       },
     });
 
-    await sender.enqueue(makePayout({ id: 'po_a', reference: 'claim-a', status: 'paid' }));
-    await sender.enqueue(makePayout({ id: 'po_b', reference: 'claim-b', status: 'paid' }));
+    sender.publish(makePayout({ id: 'po_a', reference: 'claim-a', status: 'paid' }));
+    sender.publish(makePayout({ id: 'po_b', reference: 'claim-b', status: 'paid' }));
+    await scheduler.flush();
 
     const deliveries = sender.deliveries();
     expect(deliveries).toHaveLength(2);
@@ -275,9 +283,9 @@ describe('createWebhookSender', () => {
   });
 
   it('D12 sends only the allowed event keys and never copies payout metadata', async () => {
-    const { sender, requests } = setup({ responder: okResponse });
+    const { sender, scheduler, requests } = setup({ responder: okResponse });
 
-    await sender.enqueue(
+    sender.publish(
       makePayout({
         id: 'po_priv',
         reference: 'claim-priv',
@@ -290,6 +298,7 @@ describe('createWebhookSender', () => {
         },
       }),
     );
+    await scheduler.flush();
 
     const request = at(requests, 0);
     const parsed = webhookEventSchema.parse(JSON.parse(request.body));
@@ -314,7 +323,7 @@ describe('createWebhookSender', () => {
       responder: () => new Response('{}', { status: 500 }),
     });
 
-    await expect(sender.enqueue(PAID)).resolves.toBeUndefined();
+    expect(() => sender.publish(PAID)).not.toThrow();
     await scheduler.advanceBy(100 * 60 * 60_000);
 
     expect(secret.length).toBeGreaterThan(0);
