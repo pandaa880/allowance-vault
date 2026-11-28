@@ -1,0 +1,269 @@
+import { parseCreatePayoutRequest } from './schemas.js';
+import type { PartnerHttpStatus, PayoutStore } from './ports.js';
+import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
+import {
+  DEFAULT_KEY_TTL_MS,
+  MAX_IDEMPOTENCY_KEY_LENGTH,
+  canonicalJson,
+  type CreatePayoutRequest,
+  type NewPayoutOutcome,
+  type PartnerMode,
+  type Payout,
+  type TimeoutFault,
+} from '../domain/payout.js';
+
+export interface PayoutServiceConfig {
+  readonly mode: PartnerMode;
+  readonly store: PayoutStore;
+  readonly newPayoutId: () => string;
+  readonly now?: () => number;
+  readonly keyTtlMs?: number;
+  readonly enquiryNotFoundDelayMs?: number;
+  readonly timeout?: TimeoutFault;
+  readonly outcome?: NewPayoutOutcome;
+  readonly onExecute?: (ctx: {
+    readonly reference: string;
+    readonly idempotencyKey: string | undefined;
+  }) => Promise<void>;
+}
+
+export interface SubmitPayoutCommand {
+  readonly rawBody: unknown;
+  readonly idempotencyKey: string | undefined;
+  readonly faultHeader: TimeoutFault | undefined;
+}
+
+export type HttpResponseResult =
+  | {
+      readonly kind: 'json';
+      readonly status: PartnerHttpStatus;
+      readonly body: unknown;
+      readonly headers?: Readonly<Record<string, string>>;
+      readonly fault: TimeoutFault;
+    }
+  | {
+      readonly kind: 'json_error';
+      readonly status: PartnerHttpStatus;
+      readonly body: PartnerErrorBody;
+      readonly headers?: Readonly<Record<string, string>>;
+    };
+
+export interface PayoutService {
+  submitPayout(cmd: SubmitPayoutCommand): Promise<HttpResponseResult>;
+  getPayoutById(id: string): Promise<HttpResponseResult>;
+  getPayoutByReference(reference: string): Promise<HttpResponseResult>;
+  forgetKey(key: string): Promise<void>;
+  forgetReference(reference: string): Promise<void>;
+}
+
+function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBody {
+  return { error: { code, message } };
+}
+
+export function createPayoutService(config: PayoutServiceConfig): PayoutService {
+  const now = config.now ?? Date.now;
+  const keyTtlMs = config.keyTtlMs ?? DEFAULT_KEY_TTL_MS;
+  const enquiryNotFoundDelayMs = config.enquiryNotFoundDelayMs ?? 0;
+  const defaultTimeout = config.timeout ?? 'none';
+  const outcome = config.outcome ?? 'paid';
+
+  async function executeNewPayout(
+    request: CreatePayoutRequest,
+    idempotencyKey: string | undefined,
+    registerDedupe: boolean,
+  ): Promise<
+    | { readonly status: 201; readonly body: Payout }
+    | { readonly status: 500; readonly body: PartnerErrorBody }
+  > {
+    try {
+      if (config.onExecute) {
+        await config.onExecute({
+          reference: request.reference,
+          idempotencyKey,
+        });
+      }
+      const payout: Payout = {
+        id: config.newPayoutId(),
+        amount: request.amount,
+        currency: request.currency,
+        reference: request.reference,
+        status: outcome,
+        metadata: request.metadata,
+        createdAt: now(),
+      };
+      await config.store.savePayout(payout, { registerDedupe });
+      return { status: 201, body: payout };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'internal partner error';
+      return { status: 500, body: makeErrorBody('internal_error', message) };
+    }
+  }
+
+  async function handleStrongSubmit(
+    request: CreatePayoutRequest,
+    idempotencyKey: string | undefined,
+    fault: TimeoutFault,
+  ): Promise<HttpResponseResult> {
+    if (idempotencyKey === undefined) {
+      const result = await executeNewPayout(request, undefined, false);
+      if (result.status === 500) {
+        return { kind: 'json_error', status: 500, body: result.body };
+      }
+      return { kind: 'json', status: 201, body: result.body, fault };
+    }
+
+    const requestHash = canonicalJson(request);
+    const startedAt = now();
+    const claim = await config.store.claimIdempotencyKey(
+      {
+        key: idempotencyKey,
+        requestHash,
+        createdAt: startedAt,
+        expiresAt: startedAt + keyTtlMs,
+      },
+      startedAt,
+    );
+
+    if (claim.outcome === 'exists') {
+      if (claim.record.requestHash !== requestHash) {
+        return {
+          kind: 'json_error',
+          status: 409,
+          body: makeErrorBody(
+            'idempotency_conflict',
+            'Idempotency-Key was already used with a different request payload',
+          ),
+        };
+      }
+      if (claim.record.state === 'in_progress') {
+        return {
+          kind: 'json_error',
+          status: 409,
+          headers: { 'Retry-After': '1' },
+          body: makeErrorBody(
+            'in_progress',
+            'A request with this Idempotency-Key is currently in progress',
+          ),
+        };
+      }
+      return {
+        kind: 'json',
+        status: claim.record.responseStatus,
+        body: claim.record.responseBody,
+        fault: claim.record.responseStatus >= 500 ? 'none' : fault,
+      };
+    }
+
+    const result = await executeNewPayout(request, idempotencyKey, false);
+    await config.store.completeIdempotencyKey(
+      idempotencyKey,
+      startedAt,
+      result.status,
+      result.body,
+    );
+    if (result.status === 500) {
+      return { kind: 'json_error', status: 500, body: result.body };
+    }
+    return { kind: 'json', status: 201, body: result.body, fault };
+  }
+
+  async function handleWeakSubmit(
+    request: CreatePayoutRequest,
+    idempotencyKey: string | undefined,
+    fault: TimeoutFault,
+  ): Promise<HttpResponseResult> {
+    const existing = await config.store.findDedupedPayoutByReference(request.reference);
+    if (existing) {
+      return { kind: 'json', status: 200, body: existing, fault };
+    }
+
+    const result = await executeNewPayout(request, idempotencyKey, true);
+    if (result.status === 500) {
+      return { kind: 'json_error', status: 500, body: result.body };
+    }
+    return { kind: 'json', status: 201, body: result.body, fault };
+  }
+
+  return {
+    async submitPayout(cmd) {
+      if (config.mode === 'strong' && cmd.idempotencyKey !== undefined) {
+        if (
+          cmd.idempotencyKey.length === 0 ||
+          cmd.idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH
+        ) {
+          return {
+            kind: 'json_error',
+            status: 400,
+            body: makeErrorBody(
+              'validation_error',
+              `Idempotency-Key must be between 1 and ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
+            ),
+          };
+        }
+      }
+
+      const parsed = parseCreatePayoutRequest(cmd.rawBody);
+      if (!parsed.ok) {
+        return {
+          kind: 'json_error',
+          status: 400,
+          body: makeErrorBody('validation_error', parsed.message),
+        };
+      }
+
+      const fault = cmd.faultHeader ?? defaultTimeout;
+      if (config.mode === 'strong') {
+        return handleStrongSubmit(parsed.data, cmd.idempotencyKey, fault);
+      }
+      return handleWeakSubmit(parsed.data, cmd.idempotencyKey, fault);
+    },
+
+    async getPayoutById(id) {
+      if (id.length === 0) {
+        return {
+          kind: 'json_error',
+          status: 400,
+          body: makeErrorBody('validation_error', 'payout id is required'),
+        };
+      }
+      const payout = await config.store.findPayoutById(id);
+      if (!payout) {
+        return {
+          kind: 'json_error',
+          status: 404,
+          body: makeErrorBody('not_found', `payout ${id} not found`),
+        };
+      }
+      return { kind: 'json', status: 200, body: payout, fault: 'none' };
+    },
+
+    async getPayoutByReference(reference) {
+      if (reference.length === 0) {
+        return {
+          kind: 'json_error',
+          status: 400,
+          body: makeErrorBody('validation_error', 'reference query parameter is required'),
+        };
+      }
+      const payout = await config.store.findLatestPayoutByReference(reference);
+      if (!payout) {
+        return {
+          kind: 'json_error',
+          status: 404,
+          body: makeErrorBody('not_found', `payout for reference ${reference} not found`),
+        };
+      }
+      if (config.mode === 'weak' && now() - payout.createdAt < enquiryNotFoundDelayMs) {
+        return {
+          kind: 'json_error',
+          status: 404,
+          body: makeErrorBody('not_found', `payout for reference ${reference} not found`),
+        };
+      }
+      return { kind: 'json', status: 200, body: payout, fault: 'none' };
+    },
+
+    forgetKey: (key) => config.store.forgetIdempotencyKey(key),
+    forgetReference: (reference) => config.store.forgetReferenceDedupe(reference),
+  };
+}
