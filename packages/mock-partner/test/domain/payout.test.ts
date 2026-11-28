@@ -18,10 +18,12 @@ describe('canonicalJson', () => {
     expect(canonicalJson(first)).toBe(canonicalJson(second));
   });
 
-  it('distinguishes different values and omits undefined properties', () => {
+  it('distinguishes different values, omits undefined properties, and always returns a string', () => {
     expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1}');
     expect(canonicalJson({ a: '100' })).not.toBe(canonicalJson({ a: '200' }));
     expect(canonicalJson([1, undefined, { y: 2, x: 1 }])).toBe('[1,null,{"x":1,"y":2}]');
+    expect(typeof canonicalJson(undefined)).toBe('string');
+    expect(canonicalJson(undefined)).toBe('null');
   });
 });
 

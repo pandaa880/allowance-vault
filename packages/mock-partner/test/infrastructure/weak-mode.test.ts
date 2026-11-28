@@ -108,4 +108,42 @@ describe('Mock partner — weak mode (bank-style)', () => {
     expect(checkFirst.status).toBe(200);
     expect(checkSecond.status).toBe(200);
   });
+
+  it('can create two payouts when concurrent POSTs share the same reference (intended dedupe race)', async () => {
+    let calls = 0;
+    let markFirstInExecute: (() => void) | undefined;
+    let releaseFirst: (() => void) | undefined;
+    const firstInExecute = new Promise<void>((resolve) => {
+      markFirstInExecute = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const partner = createMockPartner({
+      mode: 'weak',
+      onExecute: async () => {
+        calls += 1;
+        if (calls === 1) {
+          markFirstInExecute?.();
+          await gate;
+          return;
+        }
+        releaseFirst?.();
+      },
+    });
+
+    const firstPromise = postPayout(partner.app, 'claim-race', 'key-race-1');
+    await firstInExecute;
+
+    const secondPromise = postPayout(partner.app, 'claim-race', 'key-race-2');
+    const [firstRes, secondRes] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(firstRes.status).toBe(201);
+    expect(secondRes.status).toBe(201);
+    const firstPayout = await firstRes.json();
+    const secondPayout = await secondRes.json();
+    expect(secondPayout.id).not.toBe(firstPayout.id);
+    expect(await partner.store.listPayoutsByReference('claim-race')).toHaveLength(2);
+  });
 });

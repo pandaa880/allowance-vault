@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createMockPartner, MAX_IDEMPOTENCY_KEY_LENGTH } from '../../src/index.js';
+import {
+  createMockPartner,
+  createPayoutService,
+  DEFAULT_KEY_TTL_MS,
+  InMemoryPayoutStore,
+  MAX_IDEMPOTENCY_KEY_LENGTH,
+} from '../../src/index.js';
 
 function makePayload(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
@@ -143,30 +149,100 @@ describe('Mock partner — strong mode (Stripe v1 semantics)', () => {
     expect(await afterDoneRes.json()).toEqual(firstBody);
   });
 
-  it('replays a 5xx response once execution began', async () => {
-    let executions = 0;
+  it('returns 409 idempotency_conflict (not in_progress) when same key and different body arrive in flight', async () => {
+    let markEntered: (() => void) | undefined;
+    let releaseFirst: (() => void) | undefined;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
     const partner = createMockPartner({
       mode: 'strong',
       onExecute: async () => {
-        executions += 1;
+        markEntered?.();
+        await gate;
+      },
+    });
+
+    const firstPromise = postPayout(
+      partner.app,
+      makePayload({ amount: '10000' }),
+      'key-inflight-conflict',
+    );
+    await entered;
+
+    const conflictRes = await postPayout(
+      partner.app,
+      makePayload({ amount: '20000' }),
+      'key-inflight-conflict',
+    );
+    expect(conflictRes.status).toBe(409);
+    expect(await conflictRes.json()).toMatchObject({
+      error: { code: 'idempotency_conflict' },
+    });
+
+    releaseFirst?.();
+    const firstRes = await firstPromise;
+    expect(firstRes.status).toBe(201);
+    expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(1);
+  });
+
+  it('replays a 5xx response once execution began with kind json_error matching the original', async () => {
+    let serviceExecutions = 0;
+    const service = createPayoutService({
+      mode: 'strong',
+      store: new InMemoryPayoutStore(),
+      newPayoutId: () => 'po_err_1',
+      onExecute: async () => {
+        serviceExecutions += 1;
         throw new Error('downstream bank gateway failed');
       },
     });
 
-    const firstRes = await postPayout(partner.app, makePayload(), 'key-500');
-    expect(firstRes.status).toBe(500);
-    const firstBody = await firstRes.json();
-    expect(firstBody).toMatchObject({
-      error: { code: 'internal_error', message: 'downstream bank gateway failed' },
+    const firstOutcome = await service.submitPayout({
+      rawBody: makePayload(),
+      idempotencyKey: 'key-500-svc',
+      faultHeader: undefined,
+    });
+    expect(firstOutcome).toEqual({
+      kind: 'json_error',
+      status: 500,
+      body: {
+        error: { code: 'internal_error', message: 'downstream bank gateway failed' },
+      },
     });
 
-    const retryRes = await postPayout(partner.app, makePayload(), 'key-500');
+    const replayOutcome = await service.submitPayout({
+      rawBody: makePayload(),
+      idempotencyKey: 'key-500-svc',
+      faultHeader: undefined,
+    });
+    expect(replayOutcome).toEqual(firstOutcome);
+    expect(serviceExecutions).toBe(1);
+
+    let httpExecutions = 0;
+    const partner = createMockPartner({
+      mode: 'strong',
+      onExecute: async () => {
+        httpExecutions += 1;
+        throw new Error('downstream bank gateway failed');
+      },
+    });
+
+    const firstRes = await postPayout(partner.app, makePayload(), 'key-500-http');
+    expect(firstRes.status).toBe(500);
+    const firstBody = await firstRes.json();
+
+    const retryRes = await postPayout(partner.app, makePayload(), 'key-500-http');
     expect(retryRes.status).toBe(500);
     expect(await retryRes.json()).toEqual(firstBody);
-    expect(executions).toBe(1);
+    expect(httpExecutions).toBe(1);
   });
 
-  it('returns 400 for validation errors and does not save them under the idempotency key', async () => {
+  it('returns 400 for validation errors (including unknown top-level keys) and does not save them under the key', async () => {
     const partner = createMockPartner({ mode: 'strong' });
 
     const invalidAmountRes = await postPayout(
@@ -179,6 +255,16 @@ describe('Mock partner — strong mode (Stripe v1 semantics)', () => {
       error: { code: 'validation_error' },
     });
 
+    const unknownKeyRes = await postPayout(
+      partner.app,
+      makePayload({ extraTopLevelField: 'not-allowed' }),
+      'key-val',
+    );
+    expect(unknownKeyRes.status).toBe(400);
+    expect(await unknownKeyRes.json()).toMatchObject({
+      error: { code: 'validation_error' },
+    });
+
     const malformedJsonRes = await postPayout(partner.app, '{not-json', 'key-val');
     expect(malformedJsonRes.status).toBe(400);
 
@@ -186,8 +272,14 @@ describe('Mock partner — strong mode (Stripe v1 semantics)', () => {
     expect(retryValidRes.status).toBe(201);
   });
 
-  it('rejects Idempotency-Key over 255 characters with 400 and accepts 255 characters', async () => {
+  it('rejects empty or >255 char Idempotency-Key with 400 and accepts 255 characters', async () => {
     const partner = createMockPartner({ mode: 'strong' });
+
+    const emptyRes = await postPayout(partner.app, makePayload(), '');
+    expect(emptyRes.status).toBe(400);
+    expect(await emptyRes.json()).toMatchObject({
+      error: { code: 'validation_error' },
+    });
 
     const tooLongKey = 'k'.repeat(MAX_IDEMPOTENCY_KEY_LENGTH + 1);
     const rejectedRes = await postPayout(partner.app, makePayload(), tooLongKey);
@@ -199,6 +291,30 @@ describe('Mock partner — strong mode (Stripe v1 semantics)', () => {
     const maxKey = 'k'.repeat(MAX_IDEMPOTENCY_KEY_LENGTH);
     const acceptedRes = await postPayout(partner.app, makePayload(), maxKey);
     expect(acceptedRes.status).toBe(201);
+  });
+
+  it('defaults key TTL to 24h when keyTtlMs is omitted (replays just before, new just after)', async () => {
+    let nowMs = 1_000_000;
+    const partner = createMockPartner({
+      mode: 'strong',
+      now: () => nowMs,
+    });
+
+    const firstRes = await postPayout(partner.app, makePayload(), 'key-default-ttl');
+    expect(firstRes.status).toBe(201);
+    const firstPayout = await firstRes.json();
+
+    nowMs += DEFAULT_KEY_TTL_MS - 1;
+    const beforeExpiryRes = await postPayout(partner.app, makePayload(), 'key-default-ttl');
+    expect(beforeExpiryRes.status).toBe(201);
+    expect(await beforeExpiryRes.json()).toEqual(firstPayout);
+
+    nowMs += 1;
+    const afterExpiryRes = await postPayout(partner.app, makePayload(), 'key-default-ttl');
+    expect(afterExpiryRes.status).toBe(201);
+    const secondPayout = await afterExpiryRes.json();
+    expect(secondPayout.id).not.toBe(firstPayout.id);
+    expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(2);
   });
 
   it('expires keys after keyTtlMs using the injected clock and treats expired keys as new', async () => {

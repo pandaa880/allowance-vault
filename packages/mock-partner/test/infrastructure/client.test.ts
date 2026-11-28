@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  InMemoryPayoutStore,
   InvalidRequest,
   MockPartnerClient,
   type FetchLike,
@@ -24,6 +25,18 @@ const badSchemaFetch: FetchLike = async () =>
   });
 
 const nonJsonFetch: FetchLike = async () => new Response('not json', { status: 200 });
+
+function streamErrorResponse(error: unknown, status = 200): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(error);
+    },
+  });
+  return new Response(stream, {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
 
 describe('MockPartnerClient (against real in-process @hono/node-server)', () => {
   it('submits a payout and enquires it cleanly', async () => {
@@ -145,10 +158,35 @@ describe('MockPartnerClient (against real in-process @hono/node-server)', () => 
   });
 
   it('returns typed Timeout error when server hangs past client timeoutMs', async () => {
-    runningServer = await startTestPartner({ mode: 'strong', timeout: 'hang' });
+    const store = new InMemoryPayoutStore();
+    let markCompleted: (() => void) | undefined;
+    const completed = new Promise<void>((resolve) => {
+      markCompleted = resolve;
+    });
+    const originalComplete = store.completeIdempotencyKey.bind(store);
+    store.completeIdempotencyKey = async (key, startedAt, responseStatus, responseBody) => {
+      await originalComplete(key, startedAt, responseStatus, responseBody);
+      markCompleted?.();
+    };
+
+    runningServer = await startTestPartner({ mode: 'strong', timeout: 'hang', store });
+    const deterministicTimeoutFetch: FetchLike = (input, init) => {
+      const controller = new AbortController();
+      const signal = init?.signal
+        ? AbortSignal.any([init.signal, controller.signal])
+        : controller.signal;
+      if (init?.method === 'POST') {
+        void completed.then(() => {
+          controller.abort(new DOMException('client timed out', 'TimeoutError'));
+        });
+      }
+      return globalThis.fetch(input, { ...init, signal });
+    };
+
     const client = new MockPartnerClient({
       baseUrl: runningServer.baseUrl,
-      timeoutMs: 30,
+      timeoutMs: 5_000,
+      fetch: deterministicTimeoutFetch,
     });
 
     const result = await client.submit({
@@ -253,6 +291,167 @@ describe('MockPartnerClient (against real in-process @hono/node-server)', () => 
     expect(enquireResult).toMatchObject({
       ok: false,
       error: { kind: 'MalformedResponse', status: 200 },
+    });
+
+    const non2xxNonJsonClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => new Response('<html>502 Bad Gateway</html>', { status: 502 }),
+    });
+    expect(
+      await non2xxNonJsonClient.submit({
+        idempotencyKey: 'k-502-html',
+        amount: '1000',
+        currency: 'INR',
+        reference: 'claim-502',
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { kind: 'MalformedResponse', status: 502 },
+    });
+  });
+
+  it('maps body-read errors in #readJson to Timeout, MalformedResponse (SyntaxError), or TransportError', async () => {
+    const intent = {
+      idempotencyKey: 'k-read-err',
+      amount: '1000',
+      currency: 'INR',
+      reference: 'claim-read-err',
+    };
+
+    const timeoutBodyClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => streamErrorResponse(new DOMException('body timed out', 'TimeoutError')),
+    });
+    expect(await timeoutBodyClient.submit(intent)).toMatchObject({
+      ok: false,
+      error: { kind: 'Timeout' },
+    });
+
+    const abortBodyClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => streamErrorResponse(new DOMException('body aborted', 'AbortError')),
+    });
+    expect(await abortBodyClient.enquire('claim-read-err')).toMatchObject({
+      ok: false,
+      error: { kind: 'Timeout' },
+    });
+
+    const transportBodyClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => streamErrorResponse(new TypeError('stream reset')),
+    });
+    expect(await transportBodyClient.submit(intent)).toMatchObject({
+      ok: false,
+      error: { kind: 'TransportError' },
+    });
+  });
+
+  it('maps ValidationError on 400 and InProgress with missing or non-numeric Retry-After to null', async () => {
+    const intent = {
+      idempotencyKey: 'k-unit-errors',
+      amount: '1000',
+      currency: 'INR',
+      reference: 'claim-unit-errors',
+    };
+
+    const validationClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({ error: { code: 'validation_error', message: 'invalid field' } }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+    expect(await validationClient.submit(intent)).toEqual({
+      ok: false,
+      error: { kind: 'ValidationError', message: 'invalid field' },
+    });
+
+    const missingRetryAfterClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: 'in_progress', message: 'still running' } }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect(await missingRetryAfterClient.submit(intent)).toEqual({
+      ok: false,
+      error: { kind: 'InProgress', retryAfterSeconds: null, message: 'still running' },
+    });
+
+    const nonNumericRetryAfterClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: 'in_progress', message: 'still running' } }), {
+          status: 409,
+          headers: { 'content-type': 'application/json', 'Retry-After': 'Wed, 21 Oct 2015' },
+        }),
+    });
+    expect(await nonNumericRetryAfterClient.submit(intent)).toEqual({
+      ok: false,
+      error: { kind: 'InProgress', retryAfterSeconds: null, message: 'still running' },
+    });
+  });
+
+  it('returns UnexpectedStatus, Timeout, and TransportError from enquire (and bounds cyclic cause walk)', async () => {
+    const unexpectedClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: 'internal_error', message: 'db down' } }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect(await unexpectedClient.enquire('claim-500')).toEqual({
+      ok: false,
+      error: { kind: 'UnexpectedStatus', status: 500, code: 'internal_error', message: 'db down' },
+    });
+
+    const timeoutClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => {
+        throw new DOMException('request timed out', 'TimeoutError');
+      },
+    });
+    expect(await timeoutClient.enquire('claim-timeout')).toMatchObject({
+      ok: false,
+      error: { kind: 'Timeout' },
+    });
+
+    const transportClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => {
+        throw new TypeError('connection refused');
+      },
+    });
+    expect(await transportClient.enquire('claim-drop')).toMatchObject({
+      ok: false,
+      error: { kind: 'TransportError' },
+    });
+
+    const cyclicError = new TypeError('cyclic failure');
+    Object.defineProperty(cyclicError, 'cause', { value: cyclicError });
+    const cyclicClient = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch: async () => {
+        throw cyclicError;
+      },
+    });
+    expect(await cyclicClient.enquire('claim-cyclic')).toMatchObject({
+      ok: false,
+      error: { kind: 'TransportError', message: 'cyclic failure' },
     });
   });
 

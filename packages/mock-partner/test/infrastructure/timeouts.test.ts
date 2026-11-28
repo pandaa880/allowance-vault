@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { InMemoryPayoutStore } from '../../src/index.js';
 import { startTestPartner, type StartedTestPartner } from '../support/http-server.js';
 
 let runningServer: StartedTestPartner | undefined;
@@ -24,6 +25,66 @@ function makeBody(reference: string): string {
     reference,
     metadata: { claimId: reference },
   });
+}
+
+function createSignalingStore(): {
+  readonly store: InMemoryPayoutStore;
+  waitForCompleted(key: string): Promise<void>;
+} {
+  const waiters = new Map<string, () => void>();
+  const completed = new Set<string>();
+  const store = new InMemoryPayoutStore();
+  const originalComplete = store.completeIdempotencyKey.bind(store);
+  store.completeIdempotencyKey = async (key, startedAt, responseStatus, responseBody) => {
+    await originalComplete(key, startedAt, responseStatus, responseBody);
+    completed.add(key);
+    waiters.get(key)?.();
+    waiters.delete(key);
+  };
+  return {
+    store,
+    waitForCompleted(key: string): Promise<void> {
+      if (completed.has(key)) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        waiters.set(key, resolve);
+      });
+    },
+  };
+}
+
+async function postHungAndAbort(options: {
+  readonly baseUrl: string;
+  readonly reference: string;
+  readonly idempotencyKey: string;
+  readonly faultHeader?: string;
+  readonly waitUntilReady: () => Promise<void>;
+}): Promise<unknown> {
+  const controller = new AbortController();
+  activeControllers.add(controller);
+
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'Idempotency-Key': options.idempotencyKey,
+  };
+  if (options.faultHeader !== undefined) {
+    headers['X-Mock-Fault'] = options.faultHeader;
+  }
+
+  const requestError = fetch(`${options.baseUrl}/payouts`, {
+    method: 'POST',
+    headers,
+    body: makeBody(options.reference),
+    signal: controller.signal,
+  }).then(
+    () => new Error('expected hung request to abort instead of resolving'),
+    (error: unknown) => error,
+  );
+
+  await options.waitUntilReady();
+  controller.abort();
+  return requestError;
 }
 
 describe('Mock partner — debit-then-timeout faults', () => {
@@ -52,37 +113,21 @@ describe('Mock partner — debit-then-timeout faults', () => {
   });
 
   it('hang via config records the payout and never sends a response', async () => {
-    runningServer = await startTestPartner({ mode: 'strong', timeout: 'hang' });
-
-    const controller = new AbortController();
-    activeControllers.add(controller);
-
-    const requestPromise = fetch(`${runningServer.baseUrl}/payouts`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'Idempotency-Key': 'key-hang-cfg',
-      },
-      body: makeBody('claim-hang-cfg'),
-      signal: controller.signal,
+    const signaling = createSignalingStore();
+    runningServer = await startTestPartner({
+      mode: 'strong',
+      timeout: 'hang',
+      store: signaling.store,
     });
 
-    // Wait briefly until the payout has been recorded in the store before aborting the hung fetch.
-    await new Promise<void>((resolve) => {
-      const check = (): void => {
-        void runningServer?.partner.store.listPayoutsByReference('claim-hang-cfg').then((items) => {
-          if (items.length > 0) {
-            resolve();
-            return;
-          }
-          setTimeout(check, 5);
-        });
-      };
-      check();
+    const abortedError = await postHungAndAbort({
+      baseUrl: runningServer.baseUrl,
+      reference: 'claim-hang-cfg',
+      idempotencyKey: 'key-hang-cfg',
+      waitUntilReady: () => signaling.waitForCompleted('key-hang-cfg'),
     });
-
-    controller.abort();
-    await expect(requestPromise).rejects.toThrow(/abort/i);
+    expect(abortedError).toBeInstanceOf(Error);
+    expect(abortedError).toMatchObject({ name: 'AbortError' });
 
     const byRefRes = await fetch(`${runningServer.baseUrl}/payouts?reference=claim-hang-cfg`);
     expect(byRefRes.status).toBe(200);
@@ -93,8 +138,13 @@ describe('Mock partner — debit-then-timeout faults', () => {
     expect(byIdRes.status).toBe(200);
   });
 
-  it('drop and hang via X-Mock-Fault header record the payout and give no response', async () => {
-    runningServer = await startTestPartner({ mode: 'strong', timeout: 'none' });
+  it('strong mode: drop and hang via X-Mock-Fault record once and replay the original payout on retry', async () => {
+    const signaling = createSignalingStore();
+    runningServer = await startTestPartner({
+      mode: 'strong',
+      timeout: 'none',
+      store: signaling.store,
+    });
 
     await expect(
       fetch(`${runningServer.baseUrl}/payouts`, {
@@ -110,38 +160,67 @@ describe('Mock partner — debit-then-timeout faults', () => {
 
     const dropCheck = await fetch(`${runningServer.baseUrl}/payouts?reference=claim-drop-hdr`);
     expect(dropCheck.status).toBe(200);
+    const droppedPayout = await dropCheck.json();
 
-    const controller = new AbortController();
-    activeControllers.add(controller);
-    const hangPromise = fetch(`${runningServer.baseUrl}/payouts`, {
+    const dropRetryRes = await fetch(`${runningServer.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'Idempotency-Key': 'key-drop-hdr',
+      },
+      body: makeBody('claim-drop-hdr'),
+    });
+    expect(dropRetryRes.status).toBe(201);
+    expect(await dropRetryRes.json()).toEqual(droppedPayout);
+    expect(await runningServer.partner.store.listPayoutsByReference('claim-drop-hdr')).toHaveLength(
+      1,
+    );
+
+    const abortedError = await postHungAndAbort({
+      baseUrl: runningServer.baseUrl,
+      reference: 'claim-hang-hdr',
+      idempotencyKey: 'key-hang-hdr',
+      faultHeader: 'hang',
+      waitUntilReady: () => signaling.waitForCompleted('key-hang-hdr'),
+    });
+    expect(abortedError).toBeInstanceOf(Error);
+    expect(abortedError).toMatchObject({ name: 'AbortError' });
+
+    const hangCheck = await fetch(`${runningServer.baseUrl}/payouts?reference=claim-hang-hdr`);
+    expect(hangCheck.status).toBe(200);
+    const hungPayout = await hangCheck.json();
+
+    const hangRetryRes = await fetch(`${runningServer.baseUrl}/payouts`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'Idempotency-Key': 'key-hang-hdr',
-        'X-Mock-Fault': 'hang',
       },
       body: makeBody('claim-hang-hdr'),
-      signal: controller.signal,
     });
+    expect(hangRetryRes.status).toBe(201);
+    expect(await hangRetryRes.json()).toEqual(hungPayout);
+    expect(await runningServer.partner.store.listPayoutsByReference('claim-hang-hdr')).toHaveLength(
+      1,
+    );
+  });
 
-    await new Promise<void>((resolve) => {
-      const check = (): void => {
-        void runningServer?.partner.store.listPayoutsByReference('claim-hang-hdr').then((items) => {
-          if (items.length > 0) {
-            resolve();
-            return;
-          }
-          setTimeout(check, 5);
-        });
-      };
-      check();
+  it('returns 400 validation_error for an invalid X-Mock-Fault header value', async () => {
+    runningServer = await startTestPartner({ mode: 'strong' });
+
+    const res = await fetch(`${runningServer.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'Idempotency-Key': 'key-bad-fault',
+        'X-Mock-Fault': 'slow',
+      },
+      body: makeBody('claim-bad-fault'),
     });
-
-    controller.abort();
-    await expect(hangPromise).rejects.toThrow(/abort/i);
-
-    const hangCheck = await fetch(`${runningServer.baseUrl}/payouts?reference=claim-hang-hdr`);
-    expect(hangCheck.status).toBe(200);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'validation_error' },
+    });
   });
 
   it('X-Mock-Fault header overrides config.timeout', async () => {
