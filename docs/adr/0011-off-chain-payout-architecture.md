@@ -155,3 +155,16 @@ exposure. Both defaults above are placeholders, not industry standards.
 - A real partner whose enquiry is never consistent, or that offers no way to look up by reference.
 - Temporal history growth or cost becoming a problem at the volumes we test.
 - A decision to use a real partner sandbox (then the capability descriptor is revisited).
+
+## Addendum 2026-11-29: webhook signature format (PR 2b)
+- The mock partner signs webhooks with the [Standard Webhooks](https://www.standardwebhooks.com/)
+  `v1` scheme through the `standardwebhooks` package (pinned 1.3.0). This fixes the "timestamp
+  header" left open above: headers `webhook-id`, `webhook-timestamp`, `webhook-signature`;
+  HMAC-SHA256 over `id.timestamp.rawBody`; 5 minute window both ways; several signatures for
+  secret rotation.
+- `webhook-id` is the event id and stays the same across retries, so the receiver dedupes on it.
+  Each retry is signed again with a fresh timestamp.
+- Webhooks use a shared secret because only our server checks them and they only say "go check
+  payout X". Signed receipts need a key pair the chain can check (Ed25519, slice 3, FR-26).
+- Delivery runs in the background: a slow or failing receiver never delays or fails the payout
+  response. Every non-2xx answer is retried (5 s, 5 min, 30 min, 2 h, 5 h, then 10 h) for up to 72 h.
