@@ -3,6 +3,18 @@
 One short entry per session or PR: the goal, what AI did, what was decided, and what was changed by
 hand. Details live in the ADRs and plans. Newest first.
 
+## 2026-11-29 — Signed partner webhooks (PR 2b)
+- **Goal:** the mock partner signs `payout.paid` / `payout.failed` webhooks (FR-21) and ships a
+  `verifyWebhook` helper for the receiver.
+- **AI:** Claude Code wrote the plan and the test cases as text, reviewed the code against them and
+  ran the gates; DeepSeek v4.1 flash (via OpenCode Go) wrote the code and tests; one fix round
+  (background delivery, an event port instead of an import across layers, smaller modules), then
+  Claude Code fixed the last lint error and comments.
+- **Decided (user):** receipts move to slice 3; Standard Webhooks package instead of a hand-written
+  HMAC; helper only, receiver later; fault knobs wait for slice 2; Claude writes the test cases,
+  a cheaper model implements.
+- **By hand:** `[YOU: what you reviewed or changed]`
+
 ## 2026-11-29 — Mock partner core (PR 2)
 - **Goal:** a mock payout partner that can debit and then time out (FR-21), with strong and weak
   idempotency modes, before the payout workflow is built.

@@ -1,5 +1,5 @@
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
-import type { PartnerHttpStatus, PayoutStore } from './ports.js';
+import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
 import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
@@ -21,6 +21,7 @@ export interface PayoutServiceConfig {
   readonly enquiryNotFoundDelayMs?: number;
   readonly timeout?: TimeoutFault;
   readonly outcome?: NewPayoutOutcome;
+  readonly events?: PayoutEventSink;
   readonly onExecute?: (ctx: {
     readonly reference: string;
     readonly idempotencyKey: string | undefined;
@@ -92,6 +93,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         createdAt: now(),
       };
       await config.store.savePayout(payout, { registerDedupe });
+      // Publish after the payout is durably saved: a debit-then-timeout caller still gets its HTTP
+      // silence, but the receiver learns the outcome from the event. `publish` only builds the event
+      // and schedules the first attempt; network work runs later, so a slow or failing receiver
+      // cannot delay this response or turn a saved debit into a 500.
+      config.events?.publish(payout);
       return { status: 201, body: payout };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'internal partner error';

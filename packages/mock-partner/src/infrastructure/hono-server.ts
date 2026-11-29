@@ -8,6 +8,7 @@ import {
   type TimeoutFault,
 } from '../domain/payout.js';
 import { InMemoryPayoutStore } from './in-memory-payout-store.js';
+import { createWebhookSender, type WebhookSenderConfig } from './webhook-sender.js';
 
 // Structural typing keeps src/ independent of @types/node while still matching @hono/node-server HttpBindings.
 interface NodeHttpBindings {
@@ -32,6 +33,7 @@ export interface MockPartnerConfig {
   readonly enquiryNotFoundDelayMs?: number;
   readonly timeout?: TimeoutFault;
   readonly outcome?: NewPayoutOutcome;
+  readonly webhook?: WebhookSenderConfig;
   readonly store?: PayoutStore;
   readonly newPayoutId?: () => string;
   readonly onExecute?: (ctx: {
@@ -63,6 +65,7 @@ function alreadySentResponse(): Response {
 
 export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle {
   const store = config.store ?? new InMemoryPayoutStore();
+  const events = config.webhook ? createWebhookSender(config.webhook) : undefined;
   let counter = 0;
   const defaultNewId = (): string => {
     counter += 1;
@@ -80,6 +83,7 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
       : {}),
     ...(config.timeout !== undefined ? { timeout: config.timeout } : {}),
     ...(config.outcome !== undefined ? { outcome: config.outcome } : {}),
+    ...(events !== undefined ? { events } : {}),
     ...(config.onExecute ? { onExecute: config.onExecute } : {}),
   });
 
