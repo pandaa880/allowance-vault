@@ -474,4 +474,26 @@ describe('MockPartnerClient (against real in-process @hono/node-server)', () => 
       }),
     ).rejects.toBeInstanceOf(InvalidRequest);
   });
+
+  it('forces metadata.claimId to the reference instead of trusting a caller-supplied value', async () => {
+    runningServer = await startTestPartner({ mode: 'strong' });
+    const client = new MockPartnerClient({
+      baseUrl: runningServer.baseUrl,
+      timeoutMs: 2_000,
+    });
+
+    const result = await client.submit({
+      idempotencyKey: 'client-key-claimid',
+      amount: '12000',
+      currency: 'INR',
+      reference: 'claim-authoritative',
+      metadata: { claimId: 'caller-supplied', note: 'kept' },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const stored =
+      await runningServer.partner.store.findLatestPayoutByReference('claim-authoritative');
+    expect(stored?.metadata).toEqual({ claimId: 'claim-authoritative', note: 'kept' });
+  });
 });

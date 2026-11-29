@@ -357,4 +357,57 @@ describe('Mock partner — strong mode (Stripe v1 semantics)', () => {
     expect(secondPayout.id).not.toBe(firstPayout.id);
     expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(2);
   });
+
+  it('rejects metadata.claimId that differs from reference with 400 and does not save the key', async () => {
+    const partner = createMockPartner({ mode: 'strong' });
+
+    const mismatchRes = await postPayout(
+      partner.app,
+      makePayload({ metadata: { claimId: 'different-claim' } }),
+      'key-claimid-mismatch',
+    );
+    expect(mismatchRes.status).toBe(400);
+    expect(await mismatchRes.json()).toMatchObject({
+      error: { code: 'validation_error' },
+    });
+    expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(0);
+
+    const validRes = await postPayout(partner.app, makePayload(), 'key-claimid-mismatch');
+    expect(validRes.status).toBe(201);
+    expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(1);
+  });
+
+  it('accepts keyless POSTs (Stripe v1) and creates a separate payout for each', async () => {
+    const partner = createMockPartner({ mode: 'strong' });
+
+    const firstRes = await postPayout(partner.app, makePayload());
+    const secondRes = await postPayout(partner.app, makePayload());
+    expect(firstRes.status).toBe(201);
+    expect(secondRes.status).toBe(201);
+    const firstPayout = await firstRes.json();
+    const secondPayout = await secondRes.json();
+
+    expect(secondPayout.id).not.toBe(firstPayout.id);
+    expect(await partner.store.listPayoutsByReference('claim-1')).toHaveLength(2);
+  });
+
+  it('returns 404 not_found for GET /payouts/<never-created id>', async () => {
+    const partner = createMockPartner({ mode: 'strong' });
+
+    const res = await partner.app.request('/payouts/po_never_created');
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'not_found' },
+    });
+  });
+
+  it('returns 400 validation_error for GET /payouts without a reference query', async () => {
+    const partner = createMockPartner({ mode: 'strong' });
+
+    const res = await partner.app.request('/payouts');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'validation_error' },
+    });
+  });
 });
