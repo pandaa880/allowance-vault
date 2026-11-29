@@ -3,6 +3,15 @@
 One short entry per session or PR: the goal, what AI did, what was decided, and what was changed by
 hand. Details live in the ADRs and plans. Newest first.
 
+## 2026-11-29 — Mock partner core (PR 2)
+- **Goal:** a mock payout partner that can debit and then time out (FR-21), with strong and weak
+  idempotency modes, before the payout workflow is built.
+- **AI:** Claude Code wrote the brief and checked the result; agy (Gemini 4 Hydrogen) wrote the
+  code and tests; a second agy Hydrogen run reviewed it independently; one fix round applied.
+- **Decided (user):** two PRs (signed webhooks and receipts split out to PR 2b, not delegated);
+  Hono; in-memory store; typed client in the package; both timeout forms (drop, hang).
+- **By hand:** `[YOU: what you reviewed or changed]`
+
 ## 2026-11-26 — LiteSVM fix (PR 3) and ledger `Result` unions (PR 4)
 - **Goal:** make the template LiteSVM test load SBPF v3 builds; return expected ledger refusals
   as values before the payout workflow uses the ledger.
