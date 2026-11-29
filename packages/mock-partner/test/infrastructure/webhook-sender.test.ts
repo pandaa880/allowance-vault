@@ -3,6 +3,7 @@ import {
   createWebhookSender,
   generateWebhookSecret,
   verifyWebhook,
+  WebhookConfigError,
   webhookEventSchema,
   type FetchLike,
   type WebhookSender,
@@ -41,6 +42,7 @@ interface SetupOptions {
   readonly retryDelaysMs?: readonly number[];
   readonly maxAgeMs?: number;
   readonly attemptTimeoutMs?: number;
+  readonly maxDeliveries?: number;
 }
 
 interface Setup extends RecordingFetch {
@@ -67,6 +69,7 @@ function setup(options: SetupOptions): Setup {
     ...(options.attemptTimeoutMs !== undefined
       ? { attemptTimeoutMs: options.attemptTimeoutMs }
       : {}),
+    ...(options.maxDeliveries !== undefined ? { maxDeliveries: options.maxDeliveries } : {}),
   });
 
   return { sender, scheduler, secret, fetch: recorder.fetch, requests: recorder.requests };
@@ -419,5 +422,60 @@ describe('createWebhookSender', () => {
     await scheduler.flush();
 
     expect(at(sender.deliveries(), 0).lastError).toBe('timeout');
+  });
+
+  it('D17 keeps the default cap of 500 deliveries, dropping the oldest', async () => {
+    const { sender, scheduler } = setup({ responder: okResponse });
+
+    for (let i = 0; i < 501; i += 1) {
+      sender.publish(makePayout({ id: `po_${i}`, reference: `claim-${i}`, status: 'paid' }));
+    }
+    await scheduler.flush();
+
+    const deliveries = sender.deliveries();
+    expect(deliveries).toHaveLength(500);
+    expect(at(deliveries, 0).eventId).toBe('evt_2');
+    expect(at(deliveries, 499).eventId).toBe('evt_501');
+  });
+
+  it('D18 keeps only the newest maxDeliveries once older ones are finished', async () => {
+    const { sender, scheduler } = setup({ responder: okResponse, maxDeliveries: 2 });
+
+    for (let i = 0; i < 3; i += 1) {
+      sender.publish(makePayout({ id: `po_${i}`, reference: `claim-${i}`, status: 'paid' }));
+    }
+    await scheduler.flush();
+
+    expect(sender.deliveries().map((delivery) => delivery.eventId)).toEqual(['evt_2', 'evt_3']);
+  });
+
+  it('D19 never evicts a pending delivery, then trims to the newest once they finish', async () => {
+    let failing = true;
+    const { sender, scheduler } = setup({
+      responder: () => (failing ? new Response('{}', { status: 500 }) : okResponse()),
+      maxDeliveries: 2,
+    });
+
+    for (let i = 0; i < 3; i += 1) {
+      sender.publish(makePayout({ id: `po_${i}`, reference: `claim-${i}`, status: 'paid' }));
+      await scheduler.flush();
+    }
+
+    const pending = sender.deliveries();
+    expect(pending.map((delivery) => delivery.eventId)).toEqual(['evt_1', 'evt_2', 'evt_3']);
+    expect(pending.every((delivery) => delivery.state === 'pending')).toBe(true);
+
+    failing = false;
+    await scheduler.advanceBy(5_000);
+
+    expect(sender.deliveries().map((delivery) => delivery.eventId)).toEqual(['evt_2', 'evt_3']);
+  });
+
+  it('D20 rejects a maxDeliveries that is not a positive safe integer', () => {
+    for (const maxDeliveries of [0, -1, 1.5, Number.NaN]) {
+      expect(() =>
+        createWebhookSender({ url: URL, secret: generateWebhookSecret(), maxDeliveries }),
+      ).toThrow(WebhookConfigError);
+    }
   });
 });

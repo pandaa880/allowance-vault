@@ -17,6 +17,8 @@ export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [
 ];
 export const DEFAULT_MAX_AGE_MS = 72 * 60 * 60_000;
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 10_000;
+/** Default cap on retained delivery records. */
+export const DEFAULT_MAX_DELIVERIES = 500;
 
 export type DeliveryState = 'pending' | 'delivered' | 'exhausted';
 
@@ -38,6 +40,12 @@ export interface WebhookSenderConfig {
   readonly retryDelaysMs?: readonly number[];
   readonly maxAgeMs?: number;
   readonly attemptTimeoutMs?: number;
+  /**
+   * Cap on retained delivery records. When the list grows past this, the oldest finished
+   * (`delivered` or `exhausted`) records are dropped first. A `pending` record is never dropped,
+   * so the list can stay above the cap while more than this many deliveries are still retrying.
+   */
+  readonly maxDeliveries?: number;
 }
 
 export interface WebhookSender extends PayoutEventSink {
@@ -98,8 +106,34 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
   }
   const maxAgeMs = config.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
   const attemptTimeoutMs = config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
+  const maxDeliveries = config.maxDeliveries ?? DEFAULT_MAX_DELIVERIES;
+  if (!Number.isSafeInteger(maxDeliveries) || maxDeliveries <= 0) {
+    throw new WebhookConfigError('maxDeliveries must be a positive safe integer');
+  }
 
   const deliveriesList: InternalDelivery[] = [];
+
+  /**
+   * Drops the oldest finished records until the list fits. A `pending` record is never dropped, so
+   * a burst of retries can leave the list above the cap. Removing a record only forgets it for
+   * `deliveries()`; a scheduled retry still holds its own reference and keeps delivering.
+   */
+  function prune(): void {
+    while (deliveriesList.length > maxDeliveries) {
+      const index = deliveriesList.findIndex(
+        (delivery) => delivery.state === 'delivered' || delivery.state === 'exhausted',
+      );
+      if (index === -1) {
+        return;
+      }
+      deliveriesList.splice(index, 1);
+    }
+  }
+
+  function markFinished(delivery: InternalDelivery, state: 'delivered' | 'exhausted'): void {
+    delivery.state = state;
+    prune();
+  }
 
   function nextDelay(attempts: number): number | undefined {
     return retryDelaysMs[Math.min(attempts - 1, retryDelaysMs.length - 1)];
@@ -146,12 +180,12 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
   function scheduleRetry(delivery: InternalDelivery): void {
     const delay = nextDelay(delivery.attempts);
     if (delay === undefined) {
-      delivery.state = 'exhausted';
+      markFinished(delivery, 'exhausted');
       return;
     }
     const nextStartAt = now() + delay;
     if (nextStartAt - delivery.firstAttemptAt > maxAgeMs) {
-      delivery.state = 'exhausted';
+      markFinished(delivery, 'exhausted');
       return;
     }
     schedule(() => attempt(delivery), delay);
@@ -168,8 +202,8 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
     );
     const outcome = await postOnce(delivery, timestampSeconds, signature);
     if (outcome.ok) {
-      delivery.state = 'delivered';
       delivery.lastError = undefined;
+      markFinished(delivery, 'delivered');
       return;
     }
     delivery.lastError = outcome.reason;
@@ -195,6 +229,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
         lastError: undefined,
       };
       deliveriesList.push(delivery);
+      prune();
       schedule(() => attempt(delivery), 0);
     },
 
