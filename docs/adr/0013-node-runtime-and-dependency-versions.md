@@ -39,7 +39,9 @@ install scripts stay off (`allowBuilds: false` for `@swc/core` and `protobufjs`)
 - **Harder:** upgrades are manual; Temporal's packages must be bumped together (they must share one
   version). Node 24 gets security fixes only, no new features.
 - **Keeping the move to 26 cheap:** `@types/node` matches the runtime, so no Node 26-only API can be
-  used by accident; `tsconfig` keeps `lib: ES2023`. Moving is then five config lines plus a
+  used by accident; `tsconfig` uses `target` and `lib` ES2025 (2026-11-30: the newest numbered
+  target in TypeScript 7 and fully supported by Node 24; not `ESNext`, which types APIs Node 24
+  lacks). Moving is then five config lines plus a
   reinstall. Note: Node 26's built-in `Temporal` (a date and time API) is unrelated to Temporal.io
   (`@temporalio/*`), the workflow engine used here.
 
