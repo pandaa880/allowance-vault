@@ -24,6 +24,10 @@ function toHeaderRecord(
 /**
  * Only a `WebhookVerificationError` is an expected refusal. Anything else is a bug and is
  * rethrown, so it cannot masquerade as a bad signature.
+ *
+ * The messages compared below are the library's exact wording. `standardwebhooks` is pinned to one
+ * exact version; if an upgrade rewords any of them, tests V6, V9 and V10 fail, so this mapping is
+ * re-checked before the pin moves.
  */
 function mapVerificationError(error: unknown): WebhookVerifyError {
   if (!(error instanceof WebhookVerificationError)) {

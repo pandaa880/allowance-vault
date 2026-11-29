@@ -24,6 +24,8 @@ export interface WebhookDelivery {
   readonly eventId: string;
   readonly attempts: number;
   readonly state: DeliveryState;
+  /** Why the most recent attempt failed, when it did; absent after a success. */
+  readonly lastError?: string;
 }
 
 export interface WebhookSenderConfig {
@@ -49,7 +51,11 @@ interface InternalDelivery {
   readonly firstAttemptAt: number;
   attempts: number;
   state: DeliveryState;
+  lastError: string | undefined;
 }
+
+/** Result of one delivery attempt: no throw, just success or a reason safe to expose. */
+type PostOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 function buildEvent(payout: Payout, eventId: string, createdAt: number): WebhookEvent | undefined {
   if (payout.status !== 'paid' && payout.status !== 'failed') {
@@ -103,7 +109,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
     delivery: InternalDelivery,
     timestampSeconds: number,
     signature: string,
-  ): Promise<boolean> {
+  ): Promise<PostOutcome> {
     try {
       const response = await doFetch(config.url, {
         method: 'POST',
@@ -117,10 +123,23 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
         signal: AbortSignal.timeout(attemptTimeoutMs),
       });
       // Every non-2xx status is retried, including 4xx: the receiver may be mid-deploy.
-      return response.status >= 200 && response.status < 300;
-    } catch {
+      if (response.status >= 200 && response.status < 300) {
+        return { ok: true };
+      }
+      return { ok: false, reason: `http ${response.status}` };
+    } catch (error) {
       // Rejected fetch (connection refused) and a timed-out abort both count as a failed attempt.
-      return false;
+      // Record only the error name: a message can carry the URL, headers or secret.
+      if (
+        error instanceof Error &&
+        (error.name === 'TimeoutError' || error.name === 'AbortError')
+      ) {
+        return { ok: false, reason: 'timeout' };
+      }
+      if (error instanceof Error) {
+        return { ok: false, reason: `network: ${error.name}` };
+      }
+      return { ok: false, reason: 'network: unknown' };
     }
   }
 
@@ -147,11 +166,13 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
       new Date(timestampSeconds * 1000),
       delivery.body,
     );
-    const delivered = await postOnce(delivery, timestampSeconds, signature);
-    if (delivered) {
+    const outcome = await postOnce(delivery, timestampSeconds, signature);
+    if (outcome.ok) {
       delivery.state = 'delivered';
+      delivery.lastError = undefined;
       return;
     }
+    delivery.lastError = outcome.reason;
     scheduleRetry(delivery);
   }
 
@@ -171,6 +192,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
         firstAttemptAt: createdAt,
         attempts: 0,
         state: 'pending',
+        lastError: undefined,
       };
       deliveriesList.push(delivery);
       schedule(() => attempt(delivery), 0);
@@ -181,6 +203,7 @@ export function createWebhookSender(config: WebhookSenderConfig): WebhookSender 
         eventId: delivery.eventId,
         attempts: delivery.attempts,
         state: delivery.state,
+        ...(delivery.lastError !== undefined ? { lastError: delivery.lastError } : {}),
       }));
     },
   };

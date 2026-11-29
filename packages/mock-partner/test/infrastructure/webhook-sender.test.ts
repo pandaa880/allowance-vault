@@ -240,7 +240,9 @@ describe('createWebhookSender', () => {
       0, 5_000, 305_000, 2_105_000, 9_305_000, 27_305_000, 63_305_000, 99_305_000, 135_305_000,
       171_305_000, 207_305_000, 243_305_000,
     ]);
-    expect(sender.deliveries()).toEqual([{ eventId: 'evt_1', attempts: 12, state: 'exhausted' }]);
+    expect(sender.deliveries()).toEqual([
+      { eventId: 'evt_1', attempts: 12, state: 'exhausted', lastError: 'http 500' },
+    ]);
     expect(scheduler.pendingCount()).toBe(0);
   });
 
@@ -255,7 +257,9 @@ describe('createWebhookSender', () => {
     await scheduler.advanceBy(10_000);
 
     expect(requests.map((request) => request.atMs - BASE)).toEqual([0, 1_000, 3_000, 5_000]);
-    expect(sender.deliveries()).toEqual([{ eventId: 'evt_1', attempts: 4, state: 'exhausted' }]);
+    expect(sender.deliveries()).toEqual([
+      { eventId: 'evt_1', attempts: 4, state: 'exhausted', lastError: 'http 500' },
+    ]);
     expect(scheduler.pendingCount()).toBe(0);
   });
 
@@ -319,11 +323,27 @@ describe('createWebhookSender', () => {
   it('D13 never leaks the secret through bodies, deliveries, errors or console', async () => {
     const consoleMethods = ['log', 'info', 'warn', 'error', 'debug'] as const;
     const spies = consoleMethods.map((method) => vi.spyOn(console, method));
+    // One delivery per failure mode: http, timeout and network.
     const { sender, scheduler, secret, requests } = setup({
-      responder: () => new Response('{}', { status: 500 }),
+      responder: (request) => {
+        const { reference } = webhookEventSchema.parse(JSON.parse(request.body)).data;
+        if (reference === 'claim-timeout') {
+          throw new DOMException('aborted', 'AbortError');
+        }
+        if (reference === 'claim-network') {
+          throw new TypeError('connect ECONNREFUSED https://user:pass@receiver.test');
+        }
+        return new Response('{}', { status: 500 });
+      },
     });
 
-    expect(() => sender.publish(PAID)).not.toThrow();
+    for (const [id, reference] of [
+      ['po_http', 'claim-http'],
+      ['po_timeout', 'claim-timeout'],
+      ['po_network', 'claim-network'],
+    ] as const) {
+      expect(() => sender.publish(makePayout({ id, reference, status: 'paid' }))).not.toThrow();
+    }
     await scheduler.advanceBy(100 * 60 * 60_000);
 
     expect(secret.length).toBeGreaterThan(0);
@@ -332,11 +352,72 @@ describe('createWebhookSender', () => {
       expect(request.body).not.toContain(secret);
       expect(Object.values(request.headers).join(' ')).not.toContain(secret);
     }
-    expect(JSON.stringify(sender.deliveries())).not.toContain(secret);
+    const deliveries = sender.deliveries();
+    expect(deliveries.map((delivery) => delivery.lastError)).toEqual([
+      'http 500',
+      'timeout',
+      'network: TypeError',
+    ]);
+    expect(JSON.stringify(deliveries)).not.toContain(secret);
     for (const spy of spies) {
       for (const call of spy.mock.calls) {
         expect(JSON.stringify(call)).not.toContain(secret);
       }
     }
+  });
+
+  it('D14 records a failure reason on a 500 and clears it after a later 2xx', async () => {
+    const { sender, scheduler } = setup({
+      responder: (_request, attempt) =>
+        attempt === 1 ? new Response('{}', { status: 500 }) : okResponse(),
+    });
+
+    sender.publish(PAID);
+    await scheduler.flush();
+
+    expect(at(sender.deliveries(), 0).lastError).toBe('http 500');
+
+    await scheduler.advanceBy(5_000);
+
+    const delivery = at(sender.deliveries(), 0);
+    expect(delivery).toMatchObject({ state: 'delivered', attempts: 2 });
+    expect('lastError' in delivery).toBe(false);
+  });
+
+  it('D15 records only the error name, never the message, when fetch rejects', async () => {
+    const { sender, scheduler } = setup({
+      responder: () => {
+        throw new TypeError('connect ECONNREFUSED https://user:pass@receiver.test');
+      },
+    });
+
+    sender.publish(PAID);
+    await scheduler.flush();
+
+    const delivery = at(sender.deliveries(), 0);
+    expect(delivery.lastError).toBe('network: TypeError');
+    const recorded = delivery.lastError ?? '';
+    expect(recorded).not.toContain('ECONNREFUSED');
+    expect(recorded).not.toContain('receiver.test');
+  });
+
+  it('D16 records a timeout when the attempt passes attemptTimeoutMs', async () => {
+    // Real timers so AbortSignal.timeout actually fires (same setup as D6).
+    vi.useRealTimers();
+    const scheduler = createManualScheduler();
+    const sender = createWebhookSender({
+      url: URL,
+      secret: generateWebhookSecret(),
+      fetch: hangingFetch,
+      now: () => Date.now(),
+      schedule: scheduler.schedule,
+      newEventId: () => 'evt_timeout',
+      attemptTimeoutMs: 10,
+    });
+
+    sender.publish(PAID);
+    await scheduler.flush();
+
+    expect(at(sender.deliveries(), 0).lastError).toBe('timeout');
   });
 });
