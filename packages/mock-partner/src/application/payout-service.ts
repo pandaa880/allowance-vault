@@ -111,6 +111,8 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     fault: TimeoutFault,
   ): Promise<HttpResponseResult> {
     if (idempotencyKey === undefined) {
+      // Matches Stripe v1: a POST without Idempotency-Key is accepted but gets no replay
+      // protection, so a retry creates a second payout.
       const result = await executeNewPayout(request, undefined, false);
       if (result.status === 500) {
         return { kind: 'json_error', status: 500, body: result.body };
@@ -162,11 +164,13 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
             : makeErrorBody('internal_error', 'stored error response is invalid'),
         };
       }
+      // A replay performs no new execution, so it must answer normally. The timeout fault only
+      // simulates a failure after a fresh execution, never on the replay itself.
       return {
         kind: 'json',
         status: claim.record.responseStatus,
         body: claim.record.responseBody,
-        fault,
+        fault: 'none',
       };
     }
 
@@ -192,7 +196,8 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     // under concurrency. Do not add locking here.
     const existing = await config.store.findDedupedPayoutByReference(request.reference);
     if (existing) {
-      return { kind: 'json', status: 200, body: existing, fault };
+      // A dedupe hit performs no new execution: answer normally, never apply the timeout fault.
+      return { kind: 'json', status: 200, body: existing, fault: 'none' };
     }
 
     const result = await executeNewPayout(request, idempotencyKey, true);

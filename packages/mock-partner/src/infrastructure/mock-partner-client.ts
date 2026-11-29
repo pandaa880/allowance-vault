@@ -103,8 +103,9 @@ export class MockPartnerClient implements PartnerPort {
       currency: parsedIntent.currency,
       reference: parsedIntent.reference,
       metadata: {
-        claimId: parsedIntent.reference,
         ...parsedIntent.metadata,
+        // The reference always wins: a caller's metadata.claimId must not override it.
+        claimId: parsedIntent.reference,
       },
     });
 

@@ -205,6 +205,101 @@ describe('Mock partner — debit-then-timeout faults', () => {
     );
   });
 
+  it('strong mode: a replay after a config drop answers normally with the same payout', async () => {
+    runningServer = await startTestPartner({ mode: 'strong', timeout: 'drop' });
+
+    await expect(
+      fetch(`${runningServer.baseUrl}/payouts`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'Idempotency-Key': 'key-drop-replay',
+        },
+        body: makeBody('claim-drop-replay'),
+      }),
+    ).rejects.toThrow(/fetch failed/);
+
+    const retryRes = await fetch(`${runningServer.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'Idempotency-Key': 'key-drop-replay',
+      },
+      body: makeBody('claim-drop-replay'),
+    });
+    expect(retryRes.status).toBe(201);
+    const replayed = await retryRes.json();
+
+    const stored =
+      await runningServer.partner.store.findLatestPayoutByReference('claim-drop-replay');
+    expect(stored?.id).toBe(replayed.id);
+    expect(
+      await runningServer.partner.store.listPayoutsByReference('claim-drop-replay'),
+    ).toHaveLength(1);
+  });
+
+  it('strong mode: a replay after a config hang answers normally with the same payout', async () => {
+    const signaling = createSignalingStore();
+    runningServer = await startTestPartner({
+      mode: 'strong',
+      timeout: 'hang',
+      store: signaling.store,
+    });
+
+    const abortedError = await postHungAndAbort({
+      baseUrl: runningServer.baseUrl,
+      reference: 'claim-hang-replay',
+      idempotencyKey: 'key-hang-replay',
+      waitUntilReady: () => signaling.waitForCompleted('key-hang-replay'),
+    });
+    expect(abortedError).toMatchObject({ name: 'AbortError' });
+
+    const retryRes = await fetch(`${runningServer.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'Idempotency-Key': 'key-hang-replay',
+      },
+      body: makeBody('claim-hang-replay'),
+    });
+    expect(retryRes.status).toBe(201);
+    const replayed = await retryRes.json();
+
+    const stored =
+      await runningServer.partner.store.findLatestPayoutByReference('claim-hang-replay');
+    expect(stored?.id).toBe(replayed.id);
+    expect(
+      await runningServer.partner.store.listPayoutsByReference('claim-hang-replay'),
+    ).toHaveLength(1);
+  });
+
+  it('weak mode: a dedupe hit after a config drop answers 200 normally with the same payout', async () => {
+    runningServer = await startTestPartner({ mode: 'weak', timeout: 'drop' });
+
+    await expect(
+      fetch(`${runningServer.baseUrl}/payouts`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: makeBody('claim-weak-drop-replay'),
+      }),
+    ).rejects.toThrow(/fetch failed/);
+
+    const retryRes = await fetch(`${runningServer.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: makeBody('claim-weak-drop-replay'),
+    });
+    expect(retryRes.status).toBe(200);
+    const replayed = await retryRes.json();
+
+    const stored =
+      await runningServer.partner.store.findLatestPayoutByReference('claim-weak-drop-replay');
+    expect(stored?.id).toBe(replayed.id);
+    expect(
+      await runningServer.partner.store.listPayoutsByReference('claim-weak-drop-replay'),
+    ).toHaveLength(1);
+  });
+
   it('returns 400 validation_error for an invalid X-Mock-Fault header value', async () => {
     runningServer = await startTestPartner({ mode: 'strong' });
 

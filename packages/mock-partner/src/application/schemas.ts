@@ -21,12 +21,18 @@ export const payoutMetadataSchema = z.looseObject({
   claimId: z.string().min(1),
 });
 
-export const createPayoutRequestSchema = z.strictObject({
-  amount: payoutAmountSchema,
-  currency: payoutCurrencySchema,
-  reference: payoutReferenceSchema,
-  metadata: payoutMetadataSchema,
-});
+export const createPayoutRequestSchema = z
+  .strictObject({
+    amount: payoutAmountSchema,
+    currency: payoutCurrencySchema,
+    reference: payoutReferenceSchema,
+    metadata: payoutMetadataSchema,
+  })
+  // The reference is authoritative: metadata.claimId must agree with it, never override it.
+  .refine((request) => request.metadata.claimId === request.reference, {
+    message: 'metadata.claimId must equal reference',
+    path: ['metadata', 'claimId'],
+  });
 
 export const payoutSchema = z.object({
   id: z.string().min(1),
