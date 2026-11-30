@@ -49,6 +49,12 @@ anchor build      # first run downloads crates
 cargo test        # LiteSVM tests
 ```
 
+## Releases
+One release per slice, one version for the whole repo, `0.x` until the hosted demo (slice 1 →
+`v0.1.0`). Feature PRs are squash-merged into `develop`. At the end of a slice, `develop` is
+merged into `main` (a merge commit, so each change keeps its own commit); release-please then
+opens a release PR with the version bump and `CHANGELOG.md`, and merging it tags the release.
+
 ## How this is built
 Design first, in public: each decision is an ADR in [`docs/adr/`](docs/adr/README.md). AI tools help
 build it (there is no AI in the product); [`docs/BUILD-LOG.md`](docs/BUILD-LOG.md) records what AI
