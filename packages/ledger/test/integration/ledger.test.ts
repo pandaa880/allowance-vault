@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  InvalidRequest,
-  LockTimeout,
-  UnbalancedTransaction,
-  type PostRejection,
-} from '../../src/domain/errors.js';
+import { InvalidRequest, LockTimeout, UnbalancedTransaction } from '../../src/domain/errors.js';
 import { MAX_AMOUNT, type EntryInput, type PostingRequest } from '../../src/domain/journal.js';
 import { err, type Result } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
@@ -45,7 +40,7 @@ const rowCount = (scope: string) => countOf(pool, inspect.journalRowsInScope, [s
 const keyCount = (key: string) => countOf(pool, inspect.keyRows, [key]);
 
 /** The value of a posting that went through; fails the test with the refusal otherwise. */
-const valueOf = <T>(outcome: Result<T, PostRejection>): T => {
+const valueOf = <T>(outcome: Result<T, { readonly kind: string }>): T => {
   if (!outcome.ok) throw new Error(`expected ok, got ${outcome.error.kind}`);
   return outcome.value;
 };
@@ -66,6 +61,14 @@ const fundedScope = async (): Promise<string> => {
   return scope;
 };
 const FUND_ROWS = 2;
+
+/** Row-level guards only fire on existing rows, so give every ledger table one, claims included. */
+const everyTableHasARow = async (): Promise<void> => {
+  const claimId = randomUUID();
+  const claim = { claimId, scope: await fundedScope(), currency: 'USDC', amount: 1n } as const;
+  valueOf(await ledger.openClaim(claim));
+  valueOf(await ledger.applyClaimEvent(claimId, { type: 'reserved' }));
+};
 
 const reserveRequest = (scope: string, amount: bigint): PostingRequest => ({
   idempotencyKey: randomUUID(),
@@ -179,14 +182,14 @@ describe('L2: every transaction balances', () => {
 
 describe('L2: append-only', () => {
   it.each(attacks.mutations)('2. rejected: %s', async (statement) => {
-    await fundedScope(); // make sure every table has a row to hit
+    await everyTableHasARow();
     await expect(pool.query(statement)).rejects.toThrow(/append-only/i);
   });
 
   it.each(attacks.mutations)(
     '2b. still rejected with triggers switched off (replica mode): %s',
     async (statement) => {
-      await fundedScope();
+      await everyTableHasARow();
       const client = await pool.connect();
       try {
         await client.query(attacks.replicaModeOn);

@@ -1,6 +1,14 @@
 import { z } from 'zod';
+import type { ClaimEvent } from '../domain/claim-lifecycle.js';
+import type { ClaimRecord } from '../domain/claims.js';
 import { InvalidRequest } from '../domain/errors.js';
-import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS, type PostingRequest } from '../domain/journal.js';
+import {
+  ACCOUNT_KINDS,
+  CURRENCIES,
+  DIRECTIONS,
+  MAX_AMOUNT,
+  type PostingRequest,
+} from '../domain/journal.js';
 
 /**
  * Boundary validation. Callers (a workflow activity, a script, anything that deserialised JSON)
@@ -44,13 +52,43 @@ const postingRequest = z.object({
   entries: z.array(entry),
 });
 
-/** Throws `InvalidRequest` (with the zod error as `cause`) when `input` is not a valid request. */
-export function parsePostingRequest(input: unknown): PostingRequest {
-  const parsed = postingRequest.safeParse(input);
+const claimId = z.string().regex(UUID_PATTERN);
+
+const claimRecord = z.object({
+  claimId,
+  scope: z.string().regex(SCOPE_PATTERN),
+  currency: z.enum(CURRENCIES),
+  amount: z.bigint().min(1n).max(MAX_AMOUNT),
+});
+
+const claimEvent = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('reserved') }),
+  z.object({ type: z.literal('reserve_refused') }),
+  z.object({ type: z.literal('submit_unknown') }),
+  z.object({ type: z.literal('partner_paid'), receiptVerified: z.boolean() }),
+  z.object({ type: z.literal('partner_failed') }),
+  z.object({ type: z.literal('reconciled') }),
+]);
+
+/** Parses with `schema`, or throws `InvalidRequest` naming `what`, with the zod error as `cause`. */
+function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
+  const parsed = schema.safeParse(input);
   if (!parsed.success) {
-    throw new InvalidRequest(`invalid posting request: ${z.prettifyError(parsed.error)}`, {
+    throw new InvalidRequest(`invalid ${what}: ${z.prettifyError(parsed.error)}`, {
       cause: parsed.error,
     });
   }
   return parsed.data;
 }
+
+/** Throws `InvalidRequest` (with the zod error as `cause`) when `input` is not a valid request. */
+export const parsePostingRequest = (input: unknown): PostingRequest =>
+  parseOrThrow(postingRequest, input, 'posting request');
+
+export const parseClaimRecord = (input: unknown): ClaimRecord =>
+  parseOrThrow(claimRecord, input, 'claim');
+
+export const parseClaimId = (input: unknown): string => parseOrThrow(claimId, input, 'claim id');
+
+export const parseClaimEvent = (input: unknown): ClaimEvent =>
+  parseOrThrow(claimEvent, input, 'claim event');

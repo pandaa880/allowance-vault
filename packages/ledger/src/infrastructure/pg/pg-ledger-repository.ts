@@ -5,12 +5,20 @@ import type {
   LedgerTx,
   NewTransaction,
 } from '../../application/ports.js';
+import type { ClaimRecord, ClaimTransitionRow } from '../../domain/claims.js';
 import { CurrencyMismatch, LockTimeout } from '../../domain/errors.js';
 import { touchedScopes, type AccountKind, type Totals } from '../../domain/journal.js';
 import { asError, isRetryable, LOCK_NOT_AVAILABLE, pgErrorCode } from './pg-errors.js';
 import { accountParams, entryParams, scopeParams } from './params.js';
 import { ledgerQueries, unitOfWork } from './queries.js';
-import { parseIdempotencyRows, parseLockKeyRows, parseTotalsRows } from './rows.js';
+import {
+  parseBalanceRows,
+  parseClaimRows,
+  parseClaimTransitionRows,
+  parseIdempotencyRows,
+  parseLockKeyRows,
+  parseTotalsRows,
+} from './rows.js';
 
 /**
  * Money never passes through a JS number: amounts are sent as strings into `::bigint[]`, and
@@ -99,6 +107,50 @@ class PgLedgerTx implements LedgerTx {
       else entry.credits = BigInt(row.total);
     }
     return totals;
+  }
+
+  /** Same advisory keyspace as the scope locks, under a `claim:` name (scopes are period names,
+   * so the two do not meet in practice; a shared key would only serialise, never corrupt). */
+  lockClaim(claimId: string): Promise<void> {
+    return this.lockScopes([`claim:${claimId}`]);
+  }
+
+  async insertClaim(claim: ClaimRecord): Promise<'inserted' | 'exists'> {
+    const { rowCount } = await this.client.query(ledgerQueries.insertClaim, [
+      claim.claimId,
+      claim.scope,
+      claim.currency,
+      claim.amount.toString(),
+    ]);
+    return rowCount === 1 ? 'inserted' : 'exists';
+  }
+
+  async findClaim(claimId: string): Promise<ClaimRecord | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findClaim, [claimId]);
+    return parseClaimRows(rows)[0];
+  }
+
+  async latestClaimTransition(claimId: string): Promise<ClaimTransitionRow | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.latestClaimTransition, [claimId]);
+    return parseClaimTransitionRows(rows)[0];
+  }
+
+  async insertClaimTransition(row: ClaimTransitionRow): Promise<void> {
+    await this.client.query(ledgerQueries.insertClaimTransition, [
+      row.claimId,
+      row.seq,
+      row.fromState,
+      row.event,
+      row.toState,
+      row.receiptVerified,
+      row.failureReason,
+    ]);
+  }
+
+  async claimReservedBalance(claimId: string): Promise<bigint> {
+    const { rows } = await this.client.query(ledgerQueries.claimReservedBalance, [claimId]);
+    const [row] = parseBalanceRows(rows);
+    return BigInt(row?.balance ?? '0');
   }
 }
 

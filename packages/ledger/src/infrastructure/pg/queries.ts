@@ -71,6 +71,35 @@ export const ledgerQueries = {
     FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
     WHERE a.scope = $1
     GROUP BY a.kind, e.direction`,
+
+  /** $1 claim id, $2 scope, $3 currency, $4 amount (string). rowCount 0 = the id is taken. */
+  insertClaim: `INSERT INTO ledger.claims (claim_id, scope, currency, amount_base_units)
+    VALUES ($1, $2, $3, $4::bigint)
+    ON CONFLICT (claim_id) DO NOTHING`,
+
+  /** $1 claim id. */
+  findClaim: `SELECT claim_id::text AS claim_id, scope, currency, amount_base_units::text AS amount
+    FROM ledger.claims WHERE claim_id = $1`,
+
+  /** $1 claim id. The current status is the row with the highest seq. */
+  latestClaimTransition: `SELECT claim_id::text AS claim_id, seq, from_state, event, to_state,
+      receipt_verified, failure_reason
+    FROM ledger.claim_transitions WHERE claim_id = $1
+    ORDER BY seq DESC LIMIT 1`,
+
+  /** $1 claim id, $2 seq, $3 from, $4 event, $5 to, $6 receipt verified, $7 failure reason. */
+  insertClaimTransition: `INSERT INTO ledger.claim_transitions
+      (claim_id, seq, from_state, event, to_state, receipt_verified, failure_reason)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+
+  /** $1 claim id. Debits minus credits on `reserved` accounts across the claim's postings; text so
+   * a large sum cannot lose precision. Sees the caller's own uncommitted entries. */
+  claimReservedBalance: `SELECT coalesce(sum(CASE e.direction
+        WHEN 'debit' THEN e.amount_base_units ELSE -e.amount_base_units END), 0)::text AS balance
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'reserved'`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above

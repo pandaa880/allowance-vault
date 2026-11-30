@@ -200,3 +200,10 @@ stateDiagram-v2
   settled --> [*]
   failed --> [*]
 ```
+
+## Addendum 2026-12-01: claim records and the L1 guard (plan 04a)
+- **Two append-only tables** (`0002_claims.sql`): `claims` (one row per claim: scope, currency, amount; the primary key is the second de-duplication guard after the workflow id) and `claim_transitions` (`claim_id, seq, from_state, event, to_state`, plus `receipt_verified` for `paid` and `failure_reason` for `failed`). Current status = the highest `seq`; no rows = `requested`. Same append-only triggers as 0001; CHECK lists tied to the TypeScript lists by the schema-agreement test.
+- **Status is written only through `transition()`.** `Ledger.applyClaimEvent` takes a per-claim advisory lock, reads the latest row, applies `transition()`, and stores a row only when the status changed. The lifecycle module moved from `payout-workflow` into the ledger domain so this is one database transaction; `payout-workflow` re-exports it.
+- **L1 in the ledger, not only in the workflow.** Every posting with a claim id that touches `reserved` takes the claim lock (order: scopes, then claim) and checks that the claim's own `reserved` balance stays within `0..amount`. A second settle, a release after a settle, a settle without a reserve, or a second reserve is refused (`ClaimNotReserved`, `ClaimOverReserved`) and rolled back.
+- **Settle key per partner payout.** `settle:<claimId>:<payoutId>`, not `settle:<claimId>`: with one key per claim, a second partner payout would replay silently; with a key per payout, it hits the guard and surfaces. Release stays `release:<claimId>`.
+- **Settle and release postings.** Settle: `reserved → released` (`unused` unchanged). Release: `reserved → source` (`unused` back up, the cap is restored).

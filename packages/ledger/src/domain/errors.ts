@@ -13,7 +13,21 @@ import type { Currency } from './journal.js';
 export type PostRejection =
   | { readonly kind: 'IdempotencyConflict'; readonly idempotencyKey: string }
   | { readonly kind: 'OverCommitted'; readonly scope: string; readonly unusedAfter: bigint }
-  | { readonly kind: 'CurrencyMismatch'; readonly currency: Currency };
+  | { readonly kind: 'CurrencyMismatch'; readonly currency: Currency }
+  /** L1: the posting would take more out of the claim's `reserved` than was put in. */
+  | { readonly kind: 'ClaimNotReserved'; readonly claimId: string; readonly reservedAfter: bigint }
+  /** L1: the posting would reserve more for the claim than the claim's amount. */
+  | {
+      readonly kind: 'ClaimOverReserved';
+      readonly claimId: string;
+      readonly reservedAfter: bigint;
+    };
+
+/** Refusals of the claim records themselves (not of a posting). */
+export type ClaimRejection =
+  | { readonly kind: 'UnknownClaim'; readonly claimId: string }
+  /** The claim id was opened before with a different scope, currency or amount. */
+  | { readonly kind: 'ClaimConflict'; readonly claimId: string };
 
 export class UnbalancedTransaction extends Error {
   override readonly name = 'UnbalancedTransaction';
@@ -35,6 +49,22 @@ export class OverCommitted extends Error {
     readonly unusedAfter: bigint,
   ) {
     super(`scope ${scope}: posting would over-commit by ${-unusedAfter}`);
+  }
+}
+
+/**
+ * Rollback signal for the two L1 refusals: the claim's `reserved` balance would leave the range
+ * 0..amount (`ClaimNotReserved` below, `ClaimOverReserved` above).
+ */
+export class ClaimReserveViolation extends Error {
+  override readonly name = 'ClaimReserveViolation';
+  constructor(
+    readonly kind: 'ClaimNotReserved' | 'ClaimOverReserved',
+    readonly claimId: string,
+    /** The claim's `reserved` balance the posting would have left. */
+    readonly reservedAfter: bigint,
+  ) {
+    super(`claim ${claimId}: ${kind}, reserved would be ${reservedAfter}`);
   }
 }
 

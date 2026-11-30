@@ -30,10 +30,12 @@ afterAll(async () => {
 
 describe('migrate() on an empty database', () => {
   it('applies every migration once, creating the ledger tables', async () => {
-    expect(await migrate(fresh)).toEqual(['0001_init.sql']);
+    expect(await migrate(fresh)).toEqual(['0001_init.sql', '0002_claims.sql']);
     const { rows } = await fresh.query<{ table_name: string }>(inspect.ledgerTables);
     expect(rows.map((r) => r.table_name)).toEqual([
       'accounts',
+      'claim_transitions',
+      'claims',
       'idempotency_keys',
       'journal_entries',
       'scopes',
@@ -44,7 +46,7 @@ describe('migrate() on an empty database', () => {
   it('records what it applied, and a second run does nothing', async () => {
     expect(await migrate(fresh)).toEqual([]);
     const { rows } = await fresh.query<{ name: string }>(migrationQueries.listApplied);
-    expect(rows.map((r) => r.name)).toEqual(['0001_init.sql']);
+    expect(rows.map((r) => r.name)).toEqual(['0001_init.sql', '0002_claims.sql']);
   });
 
   it('leaves the migration lock released, so the next run does not hang', async () => {

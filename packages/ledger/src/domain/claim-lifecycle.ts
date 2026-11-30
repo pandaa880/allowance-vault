@@ -1,7 +1,9 @@
 import { err, ok, type Result } from './result.js';
 
 /**
- * Off-chain claim lifecycle for the partner route, slice 1 (ADR 0012, plan 03).
+ * Off-chain claim lifecycle for the partner route, slice 1 (ADR 0012, plans 03 and 04). It lives in
+ * the ledger because the claim's status is written only through `transition`, inside the same
+ * database transaction that reads the current status (`Ledger.applyClaimEvent`).
  *
  * Partner events arrive at least once and out of order, so a repeated or stale event is a no-op
  * (`changed: false`, post nothing), not an error. An event that contradicts the state is refused:
@@ -34,7 +36,18 @@ export type ClaimStatus =
  * ever sent, so a later partner event is a contradiction (someone submitted a payout we never
  * reserved), not a repeat.
  */
-export type FailureReason = 'reserve_refused' | 'partner_failed';
+export const FAILURE_REASONS = ['reserve_refused', 'partner_failed'] as const;
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
+/** Every event type, as a value list (SQL CHECK and input validation use it). */
+export const CLAIM_EVENT_TYPES = [
+  'reserved',
+  'reserve_refused',
+  'submit_unknown',
+  'partner_paid',
+  'partner_failed',
+  'reconciled',
+] as const;
 
 export type ClaimEvent =
   /** The ledger posted the reserve. */
@@ -50,6 +63,11 @@ export type ClaimEvent =
   /** A statement line confirms the payout. */
   | { readonly type: 'reconciled' };
 export type ClaimEventType = ClaimEvent['type'];
+
+// Compile-time check that the value list and the union name the same event types.
+type SameMembers<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+const eventListMatchesUnion: SameMembers<(typeof CLAIM_EVENT_TYPES)[number], ClaimEventType> = true;
+void eventListMatchesUnion;
 
 export type TransitionRejection =
   | {

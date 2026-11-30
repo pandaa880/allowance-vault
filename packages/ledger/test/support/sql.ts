@@ -57,6 +57,12 @@ export const attacks = {
     "UPDATE ledger.scopes SET currency = 'INR'",
     'DELETE FROM ledger.scopes',
     'TRUNCATE ledger.scopes CASCADE',
+    'UPDATE ledger.claims SET amount_base_units = 1',
+    'DELETE FROM ledger.claims',
+    'TRUNCATE ledger.claims CASCADE',
+    "UPDATE ledger.claim_transitions SET to_state = 'settled'",
+    'DELETE FROM ledger.claim_transitions',
+    'TRUNCATE ledger.claim_transitions',
   ],
   /** Switches ordinary triggers off for this session (superuser only). */
   replicaModeOn: 'SET session_replication_role = replica',
