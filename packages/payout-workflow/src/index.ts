@@ -6,6 +6,7 @@ export {
   type ClaimEventType,
   type ClaimState,
   type ClaimStatus,
+  type FailureReason,
   type TransitionOutcome,
   type TransitionRejection,
 } from './domain/claim-lifecycle.js';

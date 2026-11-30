@@ -10,7 +10,8 @@ import {
 } from '../../src/domain/claim-lifecycle.js';
 import { err, ok, type Result } from '../../src/domain/result.js';
 
-// Every status a claim can be in. `paid` is split by whether its receipt is a signed webhook.
+// Every status a claim can be in. `paid` is split by whether its receipt is a signed webhook,
+// `failed` by its path: the reserve was refused, or the partner failed the payout.
 const STATUS_LABELS = [
   'requested',
   'reserved',
@@ -18,7 +19,8 @@ const STATUS_LABELS = [
   'paid✓',
   'paid?',
   'settled',
-  'failed',
+  'failed:refused',
+  'failed:partner',
 ] as const;
 type StatusLabel = (typeof STATUS_LABELS)[number];
 const STATUSES: Readonly<Record<StatusLabel, ClaimStatus>> = {
@@ -28,7 +30,8 @@ const STATUSES: Readonly<Record<StatusLabel, ClaimStatus>> = {
   'paid✓': { state: 'paid', receiptVerified: true },
   'paid?': { state: 'paid', receiptVerified: false },
   settled: { state: 'settled' },
-  failed: { state: 'failed' },
+  'failed:refused': { state: 'failed', reason: 'reserve_refused' },
+  'failed:partner': { state: 'failed', reason: 'partner_failed' },
 };
 
 const EVENT_LABELS = [
@@ -62,14 +65,15 @@ const EVENTS: Readonly<Record<EventLabel, ClaimEvent>> = {
 type Expected = StatusLabel | 'noop' | 'illegal' | 'receipt';
 // prettier-ignore
 const MATRIX: Readonly<Record<StatusLabel, readonly Expected[]>> = {
-  //               reserved    reserve_refused  submit_unknown    paid✓      paid?      partner_failed  reconciled
-  requested:      ['reserved', 'failed',        'illegal',        'illegal', 'illegal', 'illegal',      'illegal'],
-  reserved:       ['noop',     'illegal',       'payout_unknown', 'paid✓',   'paid?',   'failed',       'illegal'],
-  payout_unknown: ['noop',     'illegal',       'noop',           'paid✓',   'paid?',   'failed',       'illegal'],
-  'paid✓':        ['noop',     'illegal',       'noop',           'noop',    'noop',    'illegal',      'settled'],
-  'paid?':        ['noop',     'illegal',       'noop',           'paid✓',   'noop',    'illegal',      'receipt'],
-  settled:        ['noop',     'illegal',       'noop',           'noop',    'noop',    'illegal',      'noop'],
-  failed:         ['noop',     'noop',          'noop',           'illegal', 'illegal', 'noop',         'illegal'],
+  //                 reserved    reserve_refused   submit_unknown    paid✓      paid?      partner_failed    reconciled
+  requested:        ['reserved', 'failed:refused', 'illegal',        'illegal', 'illegal', 'illegal',        'illegal'],
+  reserved:         ['noop',     'illegal',        'payout_unknown', 'paid✓',   'paid?',   'failed:partner', 'illegal'],
+  payout_unknown:   ['noop',     'illegal',        'noop',           'paid✓',   'paid?',   'failed:partner', 'illegal'],
+  'paid✓':          ['noop',     'illegal',        'noop',           'noop',    'noop',    'illegal',        'settled'],
+  'paid?':          ['noop',     'illegal',        'noop',           'paid✓',   'noop',    'illegal',        'receipt'],
+  settled:          ['noop',     'illegal',        'noop',           'noop',    'noop',    'illegal',        'noop'],
+  'failed:refused': ['illegal',  'noop',           'illegal',        'illegal', 'illegal', 'illegal',        'illegal'],
+  'failed:partner': ['noop',     'illegal',        'noop',           'illegal', 'illegal', 'noop',           'illegal'],
 };
 
 function expectedResult(

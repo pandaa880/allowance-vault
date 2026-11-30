@@ -25,8 +25,16 @@ export type ClaimState = (typeof CLAIM_STATES)[number];
  * never calls a payout confirmed on our own word.
  */
 export type ClaimStatus =
-  | { readonly state: Exclude<ClaimState, 'paid'> }
-  | { readonly state: 'paid'; readonly receiptVerified: boolean };
+  | { readonly state: Exclude<ClaimState, 'paid' | 'failed'> }
+  | { readonly state: 'paid'; readonly receiptVerified: boolean }
+  | { readonly state: 'failed'; readonly reason: FailureReason };
+
+/**
+ * Why a claim failed. The two paths absorb different events: after a refused reserve nothing was
+ * ever sent, so a later partner event is a contradiction (someone submitted a payout we never
+ * reserved), not a repeat.
+ */
+export type FailureReason = 'reserve_refused' | 'partner_failed';
 
 export type ClaimEvent =
   /** The ledger posted the reserve. */
@@ -70,15 +78,25 @@ const MOVES: Readonly<Record<ClaimState, Partial<Record<ClaimEventType, ClaimSta
   failed: {},
 };
 
-/** Events each state has already absorbed: a repeat or a late arrival changes nothing. */
-const ALREADY_APPLIED: Readonly<Record<ClaimState, readonly ClaimEventType[]>> = {
-  requested: [],
-  reserved: ['reserved'],
-  payout_unknown: ['reserved', 'submit_unknown'],
-  paid: ['reserved', 'submit_unknown', 'partner_paid'],
-  settled: ['reserved', 'submit_unknown', 'partner_paid', 'reconciled'],
-  failed: ['reserved', 'reserve_refused', 'submit_unknown', 'partner_failed'],
+/**
+ * Events each status has already absorbed: a repeat or a late arrival changes nothing. Only events
+ * on the path that led here count, so `failed` is split by its reason.
+ */
+const ALREADY_APPLIED: Readonly<Record<Exclude<ClaimState, 'failed'>, readonly ClaimEventType[]>> =
+  {
+    requested: [],
+    reserved: ['reserved'],
+    payout_unknown: ['reserved', 'submit_unknown'],
+    paid: ['reserved', 'submit_unknown', 'partner_paid'],
+    settled: ['reserved', 'submit_unknown', 'partner_paid', 'reconciled'],
+  };
+const FAILED_ALREADY_APPLIED: Readonly<Record<FailureReason, readonly ClaimEventType[]>> = {
+  reserve_refused: ['reserve_refused'],
+  partner_failed: ['reserved', 'submit_unknown', 'partner_failed'],
 };
+
+const alreadyApplied = (status: ClaimStatus): readonly ClaimEventType[] =>
+  status.state === 'failed' ? FAILED_ALREADY_APPLIED[status.reason] : ALREADY_APPLIED[status.state];
 
 export const isFinal = (state: ClaimState): boolean => FINAL_STATES.has(state);
 
@@ -93,7 +111,7 @@ export function transition(
   }
   const next = MOVES[status.state][event.type];
   if (next) return ok({ status: enter(next, event), changed: true });
-  if (ALREADY_APPLIED[status.state].includes(event.type)) return ok({ status, changed: false });
+  if (alreadyApplied(status).includes(event.type)) return ok({ status, changed: false });
   return err({ kind: 'IllegalTransition', from: status.state, event: event.type });
 }
 
@@ -112,6 +130,15 @@ function transitionFromPaid(
 }
 
 function enter(state: ClaimState, event: ClaimEvent): ClaimStatus {
-  if (state !== 'paid') return { state };
-  return { state, receiptVerified: event.type === 'partner_paid' && event.receiptVerified };
+  if (state === 'paid') {
+    return { state, receiptVerified: event.type === 'partner_paid' && event.receiptVerified };
+  }
+  if (state === 'failed') return { state, reason: failureReason(event) };
+  return { state };
+}
+
+function failureReason(event: ClaimEvent): FailureReason {
+  if (event.type === 'reserve_refused' || event.type === 'partner_failed') return event.type;
+  // Unreachable while MOVES sends only these two events to `failed`: a programming error.
+  throw new Error(`event ${event.type} cannot fail a claim`);
 }
