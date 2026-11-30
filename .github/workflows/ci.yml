@@ -30,8 +30,8 @@ jobs:
           --health-interval 2s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
       # Exact pnpm from package.json `packageManager` (ADR 0013: exact versions).
@@ -51,10 +51,12 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
       - name: Format
         run: cargo fmt --all --check
+      # Library only: the LiteSVM tests embed target/deploy/*.so, which needs an SBF build
+      # (Solana toolchain) that CI does not have yet. Lint all targets once it does.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --lib -- -D warnings
