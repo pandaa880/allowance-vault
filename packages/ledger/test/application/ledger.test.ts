@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createLedger } from '../../src/application/ledger.js';
 import type { LedgerRepository } from '../../src/application/ports.js';
 import {
+  ClaimMismatch,
   ClaimReserveViolation,
   CurrencyMismatch,
   IdempotencyConflict,
@@ -43,7 +44,7 @@ const accepting: LedgerRepository = {
       findClaim: () => Promise.resolve(undefined),
       latestClaimTransition: () => Promise.resolve(undefined),
       insertClaimTransition: () => Promise.resolve(),
-      claimReservedBalance: () => Promise.resolve(0n),
+      claimReservedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
     }),
 };
 
@@ -66,6 +67,11 @@ describe('expected refusals come back as values', () => {
   it('CurrencyMismatch, with the currency that was refused', async () => {
     const outcome = await fund(failingWith(new CurrencyMismatch('USDC', 'scope holds INR')));
     expect(outcome).toEqual(err({ kind: 'CurrencyMismatch', currency: 'USDC' }));
+  });
+
+  it.each(['ClaimMismatch', 'UnknownClaim'] as const)('%s, with the claim', async (kind) => {
+    const outcome = await fund(failingWith(new ClaimMismatch('c-1', kind)));
+    expect(outcome).toEqual(err({ kind, claimId: 'c-1' }));
   });
 
   it.each(['ClaimNotReserved', 'ClaimOverReserved'] as const)(

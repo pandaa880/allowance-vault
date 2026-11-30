@@ -21,7 +21,11 @@ export type PostRejection =
       readonly kind: 'ClaimOverReserved';
       readonly claimId: string;
       readonly reservedAfter: bigint;
-    };
+    }
+  /** The posting names another scope, currency or amount than the opened claim. */
+  | { readonly kind: 'ClaimMismatch'; readonly claimId: string }
+  /** The posting moves `reserved` for a claim that was never opened. */
+  | { readonly kind: 'UnknownClaim'; readonly claimId: string };
 
 /** Refusals of the claim records themselves (not of a posting). */
 export type ClaimRejection =
@@ -49,6 +53,21 @@ export class OverCommitted extends Error {
     readonly unusedAfter: bigint,
   ) {
     super(`scope ${scope}: posting would over-commit by ${-unusedAfter}`);
+  }
+}
+
+/** Rollback signal for `ClaimMismatch` (posting differs from the claim) or `UnknownClaim`. */
+export class ClaimMismatch extends Error {
+  override readonly name = 'ClaimMismatch';
+  constructor(
+    readonly claimId: string,
+    readonly kind: 'ClaimMismatch' | 'UnknownClaim' = 'ClaimMismatch',
+  ) {
+    super(
+      kind === 'UnknownClaim'
+        ? `claim ${claimId}: posting moves reserved for a claim that was never opened`
+        : `claim ${claimId}: posting does not match the claim's scope, currency or amount`,
+    );
   }
 }
 

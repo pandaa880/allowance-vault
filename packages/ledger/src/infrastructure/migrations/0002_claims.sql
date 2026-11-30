@@ -43,7 +43,11 @@ CREATE TABLE ledger.claim_transitions (
   -- `paid` carries the receipt flag and `failed` its reason; no other state carries either.
   CONSTRAINT claim_transitions_detail_ck CHECK (
     (to_state = 'paid') = (receipt_verified IS NOT NULL)
-    AND (to_state = 'failed') = (failure_reason IS NOT NULL))
+    AND (to_state = 'failed') = (failure_reason IS NOT NULL)),
+  -- A failure is named after the event that caused it. The full transition table stays in
+  -- `transition()`: the only writer is applyClaimEvent, and the table is append-only.
+  CONSTRAINT claim_transitions_failure_event_ck CHECK (
+    to_state <> 'failed' OR failure_reason = event)
 );
 
 -- Postings that belong to a claim are summed per claim to guard L1 (a claim's money leaves

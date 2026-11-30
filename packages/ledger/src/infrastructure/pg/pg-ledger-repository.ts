@@ -12,7 +12,7 @@ import { asError, isRetryable, LOCK_NOT_AVAILABLE, pgErrorCode } from './pg-erro
 import { accountParams, entryParams, scopeParams } from './params.js';
 import { ledgerQueries, unitOfWork } from './queries.js';
 import {
-  parseBalanceRows,
+  parseTotalsPairRows,
   parseClaimRows,
   parseClaimTransitionRows,
   parseIdempotencyRows,
@@ -38,6 +38,9 @@ export interface PgLedgerOptions {
   /** Attempts per unit of work for deadlock, serialization and lock-timeout failures. */
   readonly maxAttempts?: number;
 }
+
+/** First int of the two-int claim locks (the migration lock uses 7265). */
+export const CLAIM_LOCK_NAMESPACE = 7266;
 
 const DEFAULTS = {
   lockTimeout: '5s',
@@ -109,10 +112,8 @@ class PgLedgerTx implements LedgerTx {
     return totals;
   }
 
-  /** Same advisory keyspace as the scope locks, under a `claim:` name (scopes are period names,
-   * so the two do not meet in practice; a shared key would only serialise, never corrupt). */
-  lockClaim(claimId: string): Promise<void> {
-    return this.lockScopes([`claim:${claimId}`]);
+  async lockClaim(claimId: string): Promise<void> {
+    await this.client.query(ledgerQueries.claimLock, [CLAIM_LOCK_NAMESPACE, claimId]);
   }
 
   async insertClaim(claim: ClaimRecord): Promise<'inserted' | 'exists'> {
@@ -147,10 +148,10 @@ class PgLedgerTx implements LedgerTx {
     ]);
   }
 
-  async claimReservedBalance(claimId: string): Promise<bigint> {
-    const { rows } = await this.client.query(ledgerQueries.claimReservedBalance, [claimId]);
-    const [row] = parseBalanceRows(rows);
-    return BigInt(row?.balance ?? '0');
+  async claimReservedTotals(claimId: string): Promise<Totals> {
+    const { rows } = await this.client.query(ledgerQueries.claimReservedTotals, [claimId]);
+    const [row] = parseTotalsPairRows(rows);
+    return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
   }
 }
 

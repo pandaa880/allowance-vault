@@ -8,9 +8,11 @@ import {
   sameClaim,
   statusOf,
   transitionRow,
+  type ClaimRecord,
   type ClaimView,
 } from '../domain/claims.js';
 import {
+  ClaimMismatch,
   ClaimReserveViolation,
   CurrencyMismatch,
   IdempotencyConflict,
@@ -111,6 +113,7 @@ function asRejection(error: unknown): PostRejection | undefined {
   if (error instanceof ClaimReserveViolation) {
     return { kind: error.kind, claimId: error.claimId, reservedAfter: error.reservedAfter };
   }
+  if (error instanceof ClaimMismatch) return { kind: error.kind, claimId: error.claimId };
   return undefined;
 }
 
@@ -135,17 +138,37 @@ const movesClaimReserve = (request: PostingRequest): boolean =>
   request.claimId !== null && request.entries.some((e) => e.account.kind === 'reserved');
 
 /**
- * L1 at the ledger: a claim's money can leave `reserved` at most once, and a claim can never hold
- * more in `reserved` than its amount. So a second settle (a double payout reported with a new
- * key), a release after a settle, or a second reserve is refused and rolled back. The caller holds
- * the claim lock. A posting for a claim that was never opened is checked for the lower bound only.
+ * A posting that moves a claim's `reserved` needs the opened claim, and must move exactly the
+ * claim's amount, in its currency, within its scope. Otherwise the guard below could net a reserve
+ * in one scope against a settle in another, or split an exit into parts (found in review of 04a).
  */
-async function assertClaimReserveInRange(tx: LedgerTx, claimId: string): Promise<void> {
-  const reserved = await tx.claimReservedBalance(claimId);
-  if (reserved < 0n) throw new ClaimReserveViolation('ClaimNotReserved', claimId, reserved);
-  const claim = await tx.findClaim(claimId);
-  if (claim && reserved > claim.amount) {
-    throw new ClaimReserveViolation('ClaimOverReserved', claimId, reserved);
+function assertMatchesClaim(
+  request: PostingRequest,
+  claimId: string,
+  claim: ClaimRecord | undefined,
+): asserts claim is ClaimRecord {
+  if (!claim) throw new ClaimMismatch(claimId, 'UnknownClaim');
+  const matches =
+    request.currency === claim.currency &&
+    request.entries.every((e) => e.account.scope === claim.scope && e.amount === claim.amount);
+  if (!matches) throw new ClaimMismatch(claimId);
+}
+
+/**
+ * L1 at the ledger, on cumulative totals (not the net, which a re-reserve after an exit would
+ * reset): at most the claim's amount is ever set aside (`ClaimOverReserved`), and no more leaves
+ * than was set aside (`ClaimNotReserved`). With exact amounts that is one reserve and one exit per
+ * claim: a second settle, a release after a settle, or a reserve-settle-reserve-settle is refused.
+ * The caller holds the claim lock. `reservedAfter` is the net for the first refusal and the total
+ * ever set aside for the second.
+ */
+async function assertClaimReserveInRange(tx: LedgerTx, claim: ClaimRecord): Promise<void> {
+  const { debits: setAside, credits: left } = await tx.claimReservedTotals(claim.claimId);
+  if (left > setAside) {
+    throw new ClaimReserveViolation('ClaimNotReserved', claim.claimId, setAside - left);
+  }
+  if (setAside > claim.amount) {
+    throw new ClaimReserveViolation('ClaimOverReserved', claim.claimId, setAside);
   }
 }
 
@@ -170,10 +193,16 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   async function post(tx: LedgerTx, request: PostingRequest): Promise<PostResult> {
     const scopes = touchedScopes(request.entries);
     await tx.lockScopes(scopes);
-    const guardedClaim = movesClaimReserve(request) ? request.claimId : null;
-    // Lock order is always scopes, then claim (applyClaimEvent takes the claim lock only), so
-    // two writers of one claim serialise even if they name different scopes.
-    if (guardedClaim !== null) await tx.lockClaim(guardedClaim);
+    const guardedClaimId = movesClaimReserve(request) ? request.claimId : null;
+    let guardedClaim: ClaimRecord | undefined;
+    if (guardedClaimId !== null) {
+      // Lock order is always scopes, then claim (applyClaimEvent takes the claim lock only), so
+      // two writers of one claim serialise even if they name different scopes.
+      await tx.lockClaim(guardedClaimId);
+      const found = await tx.findClaim(guardedClaimId);
+      assertMatchesClaim(request, guardedClaimId, found);
+      guardedClaim = found;
+    }
 
     const hash = requestHash(request);
     const txnId = newId();
@@ -194,7 +223,7 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       const { unused } = summarize(await tx.scopeTotals(scope));
       if (unused < 0n) throw new OverCommitted(scope, unused);
     }
-    if (guardedClaim !== null) await assertClaimReserveInRange(tx, guardedClaim);
+    if (guardedClaim) await assertClaimReserveInRange(tx, guardedClaim);
     return { status: 'created', txnId };
   }
 

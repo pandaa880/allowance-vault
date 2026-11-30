@@ -7,7 +7,7 @@ import { err, ok, type Result } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate, type ClaimPosting } from '../../src/index.js';
 import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl } from '../support/db.js';
-import { holdScopeLock } from '../support/raw.js';
+import { holdClaimLock, holdScopeLock } from '../support/raw.js';
 
 let pool: Pool;
 let ledger: ReturnType<typeof createPgLedger>;
@@ -109,6 +109,20 @@ describe('applyClaimEvent stores status changes only', () => {
     });
   });
 
+  it('settling an unverified `paid` is refused, a later poll never downgrades a verified one', async () => {
+    const { claimId } = await openedClaim();
+    valueOf(await apply(claimId, { type: 'reserved' }));
+    valueOf(await apply(claimId, { type: 'partner_paid', receiptVerified: false }));
+    expect(await apply(claimId, { type: 'reconciled' })).toEqual(
+      err({ kind: 'ReceiptNotVerified' }),
+    );
+    valueOf(await apply(claimId, { type: 'partner_paid', receiptVerified: true }));
+    expect(await apply(claimId, { type: 'partner_paid', receiptVerified: false })).toEqual(
+      ok({ status: { state: 'paid', receiptVerified: true }, changed: false }),
+    );
+    expect((await statusOf(claimId)).seq).toBe(3);
+  });
+
   it('a signed receipt upgrades an unverified `paid` as a new row', async () => {
     const { claimId } = await openedClaim();
     valueOf(await apply(claimId, { type: 'reserved' }));
@@ -192,6 +206,46 @@ describe('L1: a claim pays out at most once (ledger guard)', () => {
     );
   });
 
+  it.each([
+    ['settle', (p: ClaimPosting) => ledger.settleClaim(p)],
+    ['release', (p: ClaimPosting) => ledger.releaseClaim(p)],
+  ] as const)(
+    'a re-reserve after a %s is refused, so no second exit is possible',
+    async (_n, exit) => {
+      const claim = await openedClaim(100n, 1000n);
+      valueOf(await ledger.reserveClaim(claim.posting()));
+      valueOf(await exit(claim.posting()));
+      expect(await ledger.reserveClaim(claim.posting())).toEqual(
+        err({ kind: 'ClaimOverReserved', claimId: claim.claimId, reservedAfter: 200n }),
+      );
+      expect(await ledger.settleClaim(claim.posting())).toMatchObject(
+        err({ kind: 'ClaimNotReserved' }),
+      );
+    },
+  );
+
+  it('a posting that moves reserved for a claim that was never opened is refused', async () => {
+    const scope = `period-${randomUUID()}`;
+    valueOf(
+      await ledger.fundAllowance({
+        idempotencyKey: randomUUID(),
+        scope,
+        currency: 'USDC',
+        amount: 10n,
+      }),
+    );
+    const claimId = randomUUID();
+    const posting = {
+      idempotencyKey: randomUUID(),
+      scope,
+      claimId,
+      currency: 'USDC',
+      amount: 5n,
+    } as const;
+    expect(await ledger.reserveClaim(posting)).toEqual(err({ kind: 'UnknownClaim', claimId }));
+    expect(await ledger.periodSummary(scope)).toMatchObject({ reserved: 0n });
+  });
+
   it('a second reserve for an opened claim is refused', async () => {
     const claim = await openedClaim(100n, 1000n);
     valueOf(await ledger.reserveClaim(claim.posting()));
@@ -222,7 +276,7 @@ async function withClaimLockHeld<T>(claimId: string, work: () => Promise<T>): Pr
   const holder = await pool.connect();
   try {
     await holder.query(unitOfWork.begin);
-    await holdScopeLock(holder, `claim:${claimId}`);
+    await holdClaimLock(holder, claimId);
     return await work();
   } finally {
     await holder.query(unitOfWork.rollback);
@@ -261,6 +315,51 @@ describe('writers of one claim serialise on the claim lock, whatever scope they 
     );
     expect(funded.ok).toBe(true);
   });
+
+  it('a scope named after the claim does not share the claim lock (own keyspace)', async () => {
+    const claim = await openedClaim();
+    const holder = await pool.connect();
+    try {
+      await holder.query(unitOfWork.begin);
+      await holdScopeLock(holder, `claim:${claim.claimId}`);
+      const applied = await impatient().applyClaimEvent(claim.claimId, { type: 'reserved' });
+      expect(applied.ok).toBe(true);
+    } finally {
+      await holder.query(unitOfWork.rollback);
+      holder.release();
+    }
+  });
+});
+
+describe('a posting for an opened claim must match the claim', () => {
+  it.each([
+    ['another scope', { scope: 'period-other' }],
+    ['another amount', { amount: 99n }],
+  ] as const)('a settle with %s is refused and the reserve stays put', async (_name, change) => {
+    const claim = await openedClaim(100n, 1000n);
+    valueOf(await ledger.reserveClaim(claim.posting()));
+    expect(await ledger.settleClaim({ ...claim.posting(), ...change })).toEqual(
+      err({ kind: 'ClaimMismatch', claimId: claim.claimId }),
+    );
+    expect(await ledger.periodSummary(claim.scope)).toMatchObject({ reserved: 100n, released: 0n });
+    valueOf(await ledger.settleClaim(claim.posting()));
+  });
+
+  it('a settle in another currency is refused', async () => {
+    const claim = await openedClaim();
+    valueOf(await ledger.reserveClaim(claim.posting()));
+    expect(await ledger.settleClaim({ ...claim.posting(), currency: 'INR' })).toEqual(
+      err({ kind: 'ClaimMismatch', claimId: claim.claimId }),
+    );
+  });
+
+  it('a reserve with another amount is refused before it is written', async () => {
+    const claim = await openedClaim(100n, 1000n);
+    expect(await ledger.reserveClaim({ ...claim.posting(), amount: 50n })).toEqual(
+      err({ kind: 'ClaimMismatch', claimId: claim.claimId }),
+    );
+    expect(await ledger.periodSummary(claim.scope)).toMatchObject({ reserved: 0n });
+  });
 });
 
 const insertRow = (values: readonly unknown[]) =>
@@ -293,5 +392,22 @@ describe('the database refuses bad history on its own', () => {
     await expect(
       insertRow([randomUUID(), 1, 'requested', 'reserved', 'reserved', null, null]),
     ).rejects.toThrow(/claim_transitions_claim_fk/);
+  });
+
+  it.each([
+    ['a receipt flag on a state other than `paid`', [true, null]],
+    ['a failure reason on a state other than `failed`', [null, 'partner_failed']],
+  ] as const)('%s', async (_name, [flag, reason]) => {
+    const { claimId } = await openedClaim();
+    await expect(
+      insertRow([claimId, 1, 'requested', 'reserved', 'reserved', flag, reason]),
+    ).rejects.toThrow(/claim_transitions_detail_ck/);
+  });
+
+  it('a failure reason that is not the event that caused it', async () => {
+    const { claimId } = await openedClaim();
+    await expect(
+      insertRow([claimId, 1, 'reserved', 'partner_failed', 'failed', null, 'reserve_refused']),
+    ).rejects.toThrow(/claim_transitions_failure_event_ck/);
   });
 });

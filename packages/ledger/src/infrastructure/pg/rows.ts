@@ -59,8 +59,8 @@ const claimTransitionRow = z
     failureReason: r.failure_reason,
   }));
 
-const balanceRow = z.object({ balance: integerText });
+const totalsPairRow = z.object({ debits: integerText, credits: integerText });
 
 export const parseClaimRows = (rows: unknown) => z.array(claimRow).parse(rows);
 export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransitionRow).parse(rows);
-export const parseBalanceRows = (rows: unknown) => z.array(balanceRow).parse(rows);
+export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);

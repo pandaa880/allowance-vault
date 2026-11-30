@@ -38,10 +38,10 @@ export interface LedgerTx {
   latestClaimTransition(claimId: string): Promise<ClaimTransitionRow | undefined>;
   insertClaimTransition(row: ClaimTransitionRow): Promise<void>;
   /**
-   * Net of the claim's postings on `reserved` accounts (debits minus credits): what is still set
-   * aside for it. Must see the current unit of work's own writes.
+   * Totals of the claim's postings on `reserved` accounts: `debits` = everything ever set aside
+   * for it, `credits` = everything that ever left. Must see the current unit of work's own writes.
    */
-  claimReservedBalance(claimId: string): Promise<bigint>;
+  claimReservedTotals(claimId: string): Promise<Totals>;
 }
 
 /** Port: the use cases know this interface, never a database driver. */
