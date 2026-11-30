@@ -111,12 +111,36 @@ describe('transition: full state × event matrix', () => {
 const ALL_STATUSES = Object.values(STATUSES);
 const ALL_EVENTS = Object.values(EVENTS);
 
+// Keyed on the whole status (receipt flag and failure reason included), so `paid?` and both
+// `failed` paths are explored too, not only the first variant of each state that turns up.
+const statusKey = (status: ClaimStatus): string => JSON.stringify(status);
+
+/** Breadth-first walk from `requested`, trying events in the given order. */
+function reachable(events: readonly ClaimEvent[]): string[] {
+  const seen = new Set<string>([statusKey(STATUSES.requested)]);
+  let frontier: ClaimStatus[] = [STATUSES.requested];
+  while (frontier.length > 0) {
+    frontier = frontier.flatMap((status) =>
+      events.flatMap((event) => {
+        const result = transition(status, event);
+        if (!result.ok || seen.has(statusKey(result.value.status))) return [];
+        seen.add(statusKey(result.value.status));
+        return [result.value.status];
+      }),
+    );
+  }
+  return [...seen].toSorted();
+}
+
 describe('transition: properties', () => {
-  it('returns the same status object on a no-op, so callers can compare by reference', () => {
-    const status = STATUSES['paid✓'];
-    const result = transition(status, EVENTS['paid?']);
-    const returned = result.ok ? result.value.status : undefined;
-    expect(returned).toBe(status);
+  it('returns the same status object on every no-op, so callers can compare by reference', () => {
+    const noops = cases.filter(({ cell }) => cell === 'noop');
+    const copied = noops.filter(({ from, event }) => {
+      const result = transition(STATUSES[from], EVENTS[event]);
+      return !result.ok || result.value.status !== STATUSES[from];
+    });
+    expect(noops).toHaveLength(19);
+    expect(copied).toEqual([]);
   });
 
   it('never lets a later poll downgrade a verified receipt', () => {
@@ -134,20 +158,10 @@ describe('transition: properties', () => {
     expect(exits).toEqual([]);
   });
 
-  it('reaches every state from `requested`', () => {
-    const seen = new Set<string>(['requested']);
-    let frontier: ClaimStatus[] = [STATUSES.requested];
-    while (frontier.length > 0) {
-      frontier = frontier.flatMap((status) =>
-        ALL_EVENTS.flatMap((event) => {
-          const result = transition(status, event);
-          if (!result.ok || seen.has(result.value.status.state)) return [];
-          seen.add(result.value.status.state);
-          return [result.value.status];
-        }),
-      );
-    }
-    expect([...seen].toSorted()).toEqual([...CLAIM_STATES].toSorted());
+  it('reaches every status variant from `requested`, whatever the event order', () => {
+    const all = ALL_STATUSES.map(statusKey).toSorted();
+    expect(reachable(ALL_EVENTS)).toEqual(all);
+    expect(reachable(ALL_EVENTS.toReversed())).toEqual(all);
   });
 
   it('marks only `settled` and `failed` as final in slice 1', () => {
