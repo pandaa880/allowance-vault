@@ -1,13 +1,53 @@
-# Rust checks for the Anchor workspace. Untested until the first push.
-# Anchor build + LiteSVM tests get added in the first feature PR (needs Solana + Anchor in CI).
+# CI for the TypeScript packages and the Anchor workspace.
+# `ts` runs the same gates as local work, plus the ledger integration tests against a throwaway
+# Postgres that matches docker-compose.yml. `rust` is fmt + clippy; Anchor build + LiteSVM tests
+# are added once Solana + Anchor are installed in CI.
 name: ci
 
 on:
   pull_request:
   push:
     branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
+  ts:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: vault
+          POSTGRES_PASSWORD: vault
+          POSTGRES_DB: vault_test
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U vault -d vault_test"
+          --health-interval 2s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # Exact pnpm from package.json `packageManager` (ADR 0013: exact versions).
+      - name: Install pnpm
+        run: npm install --global pnpm@12.6.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Format
+        run: pnpm format:check
+      - name: Test (unit + ledger integration)
+        run: pnpm test
+
   rust:
     runs-on: ubuntu-latest
     steps:
