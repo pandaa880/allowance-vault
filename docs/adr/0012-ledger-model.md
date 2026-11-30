@@ -175,3 +175,27 @@ Two independent audits (a Postgres expert review and a TypeScript-guidelines rev
 - **Lock order is by lock key, not scope name**, taken in one fixed order, because two scope names can hash to the same 64-bit key. The migration lock uses the two-int advisory form, a separate keyspace, and must run over a direct (non-pooled) connection.
 - **Validation at the edge.** Every posting request is parsed with zod before it reaches the journal (and copied, so later changes by the caller do not matter); rows read back are parsed too. The SQL CHECK lists and the TypeScript value lists are tied together by a test.
 - **Still deferred:** database roles (the app runs as a superuser: add `ledger_owner` and a non-owner `ledger_app` with SELECT and INSERT only), `Result` unions for expected failures and branded types for ids and amounts (a follow-up PR before `payout-workflow` depends on the API), a CI job with a Postgres service, and enforcing "no inline SQL" in lint.
+
+## Addendum 2026-11-30: claim lifecycle as a transition table
+The claim states above are enforced by one pure function, `transition(status, event)` in `packages/payout-workflow/src/domain/claim-lifecycle.ts`, built from two plain tables: the events that move each state, and the events each state has already absorbed. It returns `Result<{ status, changed }, TransitionRejection>`, the same shape the ledger uses.
+- **No state-machine library in the backend.** XState was considered and kept for the slice 4 frontend only. Temporal already runs the process (timers, retries, history); the backend only needs "is this event allowed here", which a table answers and a test can enumerate. The full state × event matrix (49 cells) is written out in the test as the spec.
+- **Slice 1 states only:** `reversed` and post-settlement adjustments arrive in slice 2 with their own rows.
+- **Repeats are values, conflicts are refusals.** Partner events are at-least-once and unordered, so a repeated or stale event returns `ok` with `changed: false`, and the caller posts nothing (L3). An event that contradicts the state returns `IllegalTransition { from, event }`. The two that matter most: `partner_paid` after `failed` (money may have moved after the reserve was released) and `partner_paid` from `requested` (money moved without a reserve). Both stop the workflow and alert.
+- **Partner confirmed is a flag, not a state.** `paid` carries `receiptVerified`: true from a signed webhook, false from an unsigned poll answer. A later signed webhook upgrades it; a later poll never downgrades it. `reconciled` settles only a verified `paid`, otherwise `ReceiptNotVerified`.
+- **Persistence comes with `PayoutWorkflow`:** the claim status table is written only through this function.
+
+```mermaid
+stateDiagram-v2
+  [*] --> requested
+  requested --> reserved: reserved
+  requested --> failed: reserve_refused
+  reserved --> payout_unknown: submit_unknown
+  reserved --> paid: partner_paid
+  reserved --> failed: partner_failed
+  payout_unknown --> paid: partner_paid
+  payout_unknown --> failed: partner_failed
+  paid --> paid: partner_paid (receipt now verified)
+  paid --> settled: reconciled (verified receipt only)
+  settled --> [*]
+  failed --> [*]
+```

@@ -2,8 +2,12 @@
   "name": "@allowance-vault/payout-workflow",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@temporalio/activity": "1.26.0",
