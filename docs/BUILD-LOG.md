@@ -3,6 +3,17 @@
 One short entry per session or PR: the goal, what AI did, what was decided, and what was changed by
 hand. Details live in the ADRs and plans. Newest first.
 
+## 2026-11-30 — Claim lifecycle (PR 3)
+- **Goal:** one pure function decides which partner and ledger events may move a claim, before
+  `PayoutWorkflow` persists anything.
+- **AI:** Claude Code asked the design questions, wrote the plan, the 56-cell status × event matrix
+  test and the code; DeepSeek v4 pro (via OpenCode Go) reviewed it read-only and found one major
+  issue (`failed` treated two different histories as one), fixed by Claude Code.
+- **Decided (user):** slice-1 states only; "partner confirmed" is a `receiptVerified` flag on
+  `paid`; repeats are no-ops and contradictions are refusals; pure domain code, no table yet;
+  Claude implements, DeepSeek reviews.
+- **By hand:** `[YOU: what you reviewed or changed]`
+
 ## 2026-11-29 — Signed partner webhooks (PR 2b)
 - **Goal:** the mock partner signs `payout.paid` / `payout.failed` webhooks (FR-21) and ships a
   `verifyWebhook` helper for the receiver.
