@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { CLAIM_LOCK_NAMESPACE } from '../../src/infrastructure/pg/pg-ledger-repository.js';
 import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
-import { CHECK_VIOLATION } from './sql.js';
+import { attacks, CHECK_VIOLATION, LOCK_NOT_AVAILABLE } from './sql.js';
 
 /**
  * Raw writes that skip the use cases, so the database guards can be tested on their own. They
@@ -47,6 +48,42 @@ export async function dbAccepts(pool: Pool, sql: string, params: unknown[]): Pro
   } finally {
     await client.query(unitOfWork.rollback);
     client.release();
+  }
+}
+
+const pgCode = (error: unknown): unknown =>
+  typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+
+const LOCK_ATTEMPTS = 200;
+const LOCK_RETRY_MS = 25;
+
+/**
+ * Runs a mutation attack with every ledger table already locked, then always rolls back.
+ *
+ * A cascading truncate takes its ACCESS EXCLUSIVE locks one table at a time. Waiting for one
+ * while holding another can close a deadlock with a test file writing in parallel, and Postgres
+ * then aborts either side (CI saw "deadlock detected" instead of the guard's error). Taking all
+ * locks in one NOWAIT statement, and retrying while any is busy, means the attack never waits
+ * while it holds a lock, so it can never be part of a deadlock. The rollback also means a guard
+ * that regressed fails the test without emptying the shared test database.
+ */
+export async function attackWithTablesLocked(client: PoolClient, statement: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    await client.query(unitOfWork.begin);
+    try {
+      await client.query(attacks.lockLedgerTablesNowait);
+    } catch (error) {
+      await client.query(unitOfWork.rollback);
+      if (pgCode(error) !== LOCK_NOT_AVAILABLE || attempt >= LOCK_ATTEMPTS) throw error;
+      await delay(LOCK_RETRY_MS);
+      continue;
+    }
+    try {
+      await client.query(statement);
+      return;
+    } finally {
+      await client.query(unitOfWork.rollback);
+    }
   }
 }
 
