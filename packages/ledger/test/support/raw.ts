@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { CLAIM_LOCK_NAMESPACE } from '../../src/infrastructure/pg/pg-ledger-repository.js';
 import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { CHECK_VIOLATION } from './sql.js';
 
@@ -96,4 +97,9 @@ export const insertEntries = (db: Queryable, txnId: string, scope: string, ...am
 export async function holdScopeLock(db: Queryable, scope: string): Promise<void> {
   const { rows } = await db.query<{ key: string }>(ledgerQueries.scopeLockKeys, [[scope]]);
   for (const { key } of rows) await db.query(ledgerQueries.lockKey, [key]);
+}
+
+/** Takes the claim's lock the way the ledger does, held until `db`'s transaction ends. */
+export async function holdClaimLock(db: Queryable, claimId: string): Promise<void> {
+  await db.query(ledgerQueries.claimLock, [CLAIM_LOCK_NAMESPACE, claimId]);
 }

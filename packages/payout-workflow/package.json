@@ -10,6 +10,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@allowance-vault/ledger": "workspace:*",
     "@temporalio/activity": "1.26.0",
     "@temporalio/client": "1.26.0",
     "@temporalio/worker": "1.26.0",

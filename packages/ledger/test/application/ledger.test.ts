@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createLedger } from '../../src/application/ledger.js';
 import type { LedgerRepository } from '../../src/application/ports.js';
 import {
+  ClaimMismatch,
+  ClaimReserveViolation,
   CurrencyMismatch,
   IdempotencyConflict,
   InvalidRequest,
@@ -37,6 +39,12 @@ const accepting: LedgerRepository = {
       claimIdempotencyKey: () => Promise.resolve({ outcome: 'claimed' }),
       insertTransaction: () => Promise.resolve(),
       scopeTotals: () => Promise.resolve({}),
+      lockClaim: () => Promise.resolve(),
+      insertClaim: () => Promise.resolve('inserted'),
+      findClaim: () => Promise.resolve(undefined),
+      latestClaimTransition: () => Promise.resolve(undefined),
+      insertClaimTransition: () => Promise.resolve(),
+      claimReservedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
     }),
 };
 
@@ -59,6 +67,41 @@ describe('expected refusals come back as values', () => {
   it('CurrencyMismatch, with the currency that was refused', async () => {
     const outcome = await fund(failingWith(new CurrencyMismatch('USDC', 'scope holds INR')));
     expect(outcome).toEqual(err({ kind: 'CurrencyMismatch', currency: 'USDC' }));
+  });
+
+  it.each(['ClaimMismatch', 'UnknownClaim'] as const)('%s, with the claim', async (kind) => {
+    const outcome = await fund(failingWith(new ClaimMismatch('c-1', kind)));
+    expect(outcome).toEqual(err({ kind, claimId: 'c-1' }));
+  });
+
+  it.each(['ClaimNotReserved', 'ClaimOverReserved'] as const)(
+    '%s, with the claim and the balance it would have left',
+    async (kind) => {
+      const outcome = await fund(failingWith(new ClaimReserveViolation(kind, 'c-1', -5n)));
+      expect(outcome).toEqual(err({ kind, claimId: 'c-1', reservedAfter: -5n }));
+    },
+  );
+});
+
+describe('claim inputs are validated before the repository is used', () => {
+  it.each([
+    ['openClaim', () => ledgerOver(unreachable).openClaim({ claimId: 'not-a-uuid' })],
+    ['claimStatus', () => ledgerOver(unreachable).claimStatus('not-a-uuid')],
+    [
+      'applyClaimEvent (bad event)',
+      () => ledgerOver(unreachable).applyClaimEvent(randomUUID(), { type: 'paid' }),
+    ],
+    [
+      'applyClaimEvent (partner_paid without the receipt flag)',
+      () => ledgerOver(unreachable).applyClaimEvent(randomUUID(), { type: 'partner_paid' }),
+    ],
+  ])('%s throws InvalidRequest', async (_name, call) => {
+    await expect(call()).rejects.toBeInstanceOf(InvalidRequest);
+  });
+
+  it('openClaim refuses a zero amount', async () => {
+    const claim = { claimId: randomUUID(), scope: 'p1', currency: 'USDC', amount: 0n };
+    await expect(ledgerOver(unreachable).openClaim(claim)).rejects.toBeInstanceOf(InvalidRequest);
   });
 });
 

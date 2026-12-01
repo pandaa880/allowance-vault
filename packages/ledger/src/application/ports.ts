@@ -1,3 +1,4 @@
+import type { ClaimRecord, ClaimTransitionRow } from '../domain/claims.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
 export interface NewTransaction {
@@ -27,6 +28,20 @@ export interface LedgerTx {
    */
   insertTransaction(txn: NewTransaction): Promise<void>;
   scopeTotals(scope: string): Promise<Partial<Record<AccountKind, Totals>>>;
+
+  /** Serialises writers of one claim's status, until the unit of work ends. */
+  lockClaim(claimId: string): Promise<void>;
+  /** Writes the claim once; `exists` when the id is already taken (by any record). */
+  insertClaim(claim: ClaimRecord): Promise<'inserted' | 'exists'>;
+  findClaim(claimId: string): Promise<ClaimRecord | undefined>;
+  /** The claim's highest-`seq` transition, or undefined while it is still `requested`. */
+  latestClaimTransition(claimId: string): Promise<ClaimTransitionRow | undefined>;
+  insertClaimTransition(row: ClaimTransitionRow): Promise<void>;
+  /**
+   * Totals of the claim's postings on `reserved` accounts: `debits` = everything ever set aside
+   * for it, `credits` = everything that ever left. Must see the current unit of work's own writes.
+   */
+  claimReservedTotals(claimId: string): Promise<Totals>;
 }
 
 /** Port: the use cases know this interface, never a database driver. */

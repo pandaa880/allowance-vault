@@ -7,6 +7,11 @@ import {
   SCOPE_PATTERN,
   TXN_KIND_PATTERN,
 } from '../../src/application/schemas.js';
+import {
+  CLAIM_EVENT_TYPES,
+  CLAIM_STATES,
+  FAILURE_REASONS,
+} from '../../src/domain/claim-lifecycle.js';
 import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../src/domain/journal.js';
 import { createPgPool, migrate } from '../../src/index.js';
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
@@ -50,6 +55,11 @@ describe('value lists agree with the SQL CHECK constraints', () => {
     ['accounts_kind_ck', ACCOUNT_KINDS],
     ['scopes_currency_ck', CURRENCIES],
     ['journal_entries_direction_ck', DIRECTIONS],
+    ['claims_currency_ck', CURRENCIES],
+    ['claim_transitions_from_state_ck', CLAIM_STATES],
+    ['claim_transitions_to_state_ck', CLAIM_STATES],
+    ['claim_transitions_event_ck', CLAIM_EVENT_TYPES],
+    ['claim_transitions_failure_reason_ck', FAILURE_REASONS],
   ] as const)('%s lists exactly the TypeScript values', async (name, values) => {
     expect((await constraintWords(name)).toSorted()).toEqual([...values].toSorted());
   });
@@ -65,6 +75,26 @@ describe('format rules agree with the SQL CHECK constraints', () => {
     await fc.assert(
       fc.asyncProperty(scopeSample, async (scope) => {
         const dbOk = await dbAccepts(pool, ledgerQueries.insertScopes, [[scope], ['USDC']]);
+        expect(SCOPE_PATTERN.test(scope)).toBe(dbOk);
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it('claim scope: TypeScript accepts a string exactly when the database does', async () => {
+    const scopeSample = fc.oneof(
+      fc.stringMatching(/^[A-Za-z0-9._:-]{0,130}$/),
+      fc.string({ maxLength: 12 }),
+      fc.constantFrom('', 'a/b', 'x'.repeat(128), 'x'.repeat(129)),
+    );
+    await fc.assert(
+      fc.asyncProperty(scopeSample, async (scope) => {
+        const dbOk = await dbAccepts(pool, ledgerQueries.insertClaim, [
+          randomUUID(),
+          scope,
+          'USDC',
+          '1',
+        ]);
         expect(SCOPE_PATTERN.test(scope)).toBe(dbOk);
       }),
       { numRuns: 60 },

@@ -71,6 +71,42 @@ export const ledgerQueries = {
     FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
     WHERE a.scope = $1
     GROUP BY a.kind, e.direction`,
+
+  /** $1 namespace, $2 claim id. The two-int form is a keyspace apart from the single-bigint scope
+   * locks, so no scope name (not even "claim:<id>") can share a key with a claim and close a lock
+   * cycle. The namespace also differs from the migration lock's. Held until the transaction ends. */
+  claimLock: 'SELECT pg_advisory_xact_lock($1::int, hashtext($2))',
+
+  /** $1 claim id, $2 scope, $3 currency, $4 amount (string). rowCount 0 = the id is taken. */
+  insertClaim: `INSERT INTO ledger.claims (claim_id, scope, currency, amount_base_units)
+    VALUES ($1, $2, $3, $4::bigint)
+    ON CONFLICT (claim_id) DO NOTHING`,
+
+  /** $1 claim id. */
+  findClaim: `SELECT claim_id::text AS claim_id, scope, currency, amount_base_units::text AS amount
+    FROM ledger.claims WHERE claim_id = $1`,
+
+  /** $1 claim id. The current status is the row with the highest seq. */
+  latestClaimTransition: `SELECT claim_id::text AS claim_id, seq, from_state, event, to_state,
+      receipt_verified, failure_reason
+    FROM ledger.claim_transitions WHERE claim_id = $1
+    ORDER BY seq DESC LIMIT 1`,
+
+  /** $1 claim id, $2 seq, $3 from, $4 event, $5 to, $6 receipt verified, $7 failure reason. */
+  insertClaimTransition: `INSERT INTO ledger.claim_transitions
+      (claim_id, seq, from_state, event, to_state, receipt_verified, failure_reason)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+
+  /** $1 claim id. Cumulative debits and credits on `reserved` accounts across the claim's
+   * postings (not only the net: a re-reserve after an exit must stay visible); text so a large sum
+   * cannot lose precision. Sees the caller's own uncommitted entries. */
+  claimReservedTotals: `SELECT
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'debit'), 0)::text AS debits,
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'credit'), 0)::text AS credits
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'reserved'`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above

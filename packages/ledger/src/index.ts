@@ -9,13 +9,17 @@ import {
 
 export {
   createLedger,
+  type ClaimPosting,
   type FundAllowance,
   type Ledger,
+  type OpenClaimResult,
   type PostOutcome,
   type PostResult,
   type ReserveClaim,
 } from './application/ledger.js';
 export type { LedgerRepository, LedgerTx } from './application/ports.js';
+export * from './domain/claim-lifecycle.js';
+export type { ClaimRecord, ClaimView } from './domain/claims.js';
 export * from './domain/errors.js';
 export * from './domain/journal.js';
 export * from './domain/result.js';

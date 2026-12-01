@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  InvalidRequest,
-  LockTimeout,
-  UnbalancedTransaction,
-  type PostRejection,
-} from '../../src/domain/errors.js';
+import { InvalidRequest, LockTimeout, UnbalancedTransaction } from '../../src/domain/errors.js';
 import { MAX_AMOUNT, type EntryInput, type PostingRequest } from '../../src/domain/journal.js';
 import { err, type Result } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
@@ -45,19 +40,23 @@ const rowCount = (scope: string) => countOf(pool, inspect.journalRowsInScope, [s
 const keyCount = (key: string) => countOf(pool, inspect.keyRows, [key]);
 
 /** The value of a posting that went through; fails the test with the refusal otherwise. */
-const valueOf = <T>(outcome: Result<T, PostRejection>): T => {
+const valueOf = <T>(outcome: Result<T, { readonly kind: string }>): T => {
   if (!outcome.ok) throw new Error(`expected ok, got ${outcome.error.kind}`);
   return outcome.value;
 };
 
 const fund = async (scope: string, amount: bigint, idempotencyKey = randomUUID()) =>
   valueOf(await ledger.fundAllowance({ idempotencyKey, scope, currency: 'USDC', amount }));
-const reserve = (
+/** Opens the claim (a replay when it is already open), then reserves it. */
+const reserve = async (
   scope: string,
   amount: bigint,
   idempotencyKey = randomUUID(),
   claimId = randomUUID(),
-) => ledger.reserveClaim({ idempotencyKey, scope, claimId, currency: 'USDC', amount });
+) => {
+  valueOf(await ledger.openClaim({ claimId, scope, currency: 'USDC', amount }));
+  return ledger.reserveClaim({ idempotencyKey, scope, claimId, currency: 'USDC', amount });
+};
 
 /** A fresh scope with room for the small reserves the plain posting tests make. */
 const fundedScope = async (): Promise<string> => {
@@ -67,10 +66,19 @@ const fundedScope = async (): Promise<string> => {
 };
 const FUND_ROWS = 2;
 
+/** Row-level guards only fire on existing rows, so give every ledger table one, claims included. */
+const everyTableHasARow = async (): Promise<void> => {
+  const claimId = randomUUID();
+  const claim = { claimId, scope: await fundedScope(), currency: 'USDC', amount: 1n } as const;
+  valueOf(await ledger.openClaim(claim));
+  valueOf(await ledger.applyClaimEvent(claimId, { type: 'reserved' }));
+};
+
+// Posting mechanics only: no claim, so the per-claim guard (claims.test.ts) stays out of the way.
 const reserveRequest = (scope: string, amount: bigint): PostingRequest => ({
   idempotencyKey: randomUUID(),
   kind: 'reserve',
-  claimId: randomUUID(),
+  claimId: null,
   currency: 'USDC',
   entries: [
     { account: { scope, kind: 'reserved' }, direction: 'debit', amount },
@@ -179,14 +187,14 @@ describe('L2: every transaction balances', () => {
 
 describe('L2: append-only', () => {
   it.each(attacks.mutations)('2. rejected: %s', async (statement) => {
-    await fundedScope(); // make sure every table has a row to hit
+    await everyTableHasARow();
     await expect(pool.query(statement)).rejects.toThrow(/append-only/i);
   });
 
   it.each(attacks.mutations)(
     '2b. still rejected with triggers switched off (replica mode): %s',
     async (statement) => {
-      await fundedScope();
+      await everyTableHasARow();
       const client = await pool.connect();
       try {
         await client.query(attacks.replicaModeOn);
@@ -213,7 +221,7 @@ describe('request validation', () => {
   const base = (): Record<string, unknown> => ({
     idempotencyKey: randomUUID(),
     kind: 'reserve',
-    claimId: randomUUID(),
+    claimId: null,
     currency: 'USDC',
     entries: reserveRequest(scopeOf(), 5n).entries,
   });
@@ -396,15 +404,7 @@ describe('period cap: unused never goes negative, on every posting path', () => 
         }),
       );
       const attempts = await Promise.all(
-        Array.from({ length: 5 }, () =>
-          strictLedger.reserveClaim({
-            idempotencyKey: randomUUID(),
-            scope,
-            claimId: randomUUID(),
-            currency: 'USDC',
-            amount: 30n,
-          }),
-        ),
+        Array.from({ length: 5 }, () => strictLedger.postTransaction(reserveRequest(scope, 30n))),
       );
       expect(attempts.filter((a) => a.ok)).toHaveLength(3);
       expect((await strictLedger.periodSummary(scope)).unused).toBe(10n);
@@ -428,14 +428,7 @@ describe('locking', () => {
   it('9. a posting gives up with LockTimeout when another writer holds the scope too long', async () => {
     const scope = await fundedScope();
     const impatient = createPgLedger(pool, { lockTimeout: '200ms', maxAttempts: 1 });
-    const reserveOne = () =>
-      impatient.reserveClaim({
-        idempotencyKey: randomUUID(),
-        scope,
-        claimId: randomUUID(),
-        currency: 'USDC',
-        amount: 1n,
-      });
+    const reserveOne = () => impatient.postTransaction(reserveRequest(scope, 1n));
     const holder = await pool.connect();
     try {
       await holder.query(unitOfWork.begin);
@@ -455,13 +448,7 @@ describe('currency', () => {
     const scope = scopeOf();
     await fund(scope, 100n);
     expect(
-      await ledger.reserveClaim({
-        idempotencyKey: randomUUID(),
-        scope,
-        claimId: randomUUID(),
-        currency: 'INR',
-        amount: 10n,
-      }),
+      await ledger.postTransaction({ ...reserveRequest(scope, 10n), currency: 'INR' }),
     ).toEqual(err({ kind: 'CurrencyMismatch', currency: 'INR' }));
     expect(await rowCount(scope)).toBe(FUND_ROWS);
   });
