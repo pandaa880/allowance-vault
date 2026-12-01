@@ -6,10 +6,10 @@ import {
   type WorkflowClient,
 } from '@temporalio/client';
 import { Worker, type NativeConnection, type WorkflowBundleOption } from '@temporalio/worker';
-import { createPayoutActivities, parsePayoutClaim } from '../application/activities.js';
-import type { PayoutActivityDeps } from '../application/activities.js';
+import { createPayoutActivities, type PayoutActivityDeps } from '../application/activities.js';
+import { parsePayoutClaim } from '../application/payout-claim.js';
 import { payoutWorkflow } from '../application/workflows.js';
-import type { PayoutTiming } from '../domain/payout.js';
+import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
 
 export const PAYOUT_TASK_QUEUE = 'payouts';
 
@@ -49,13 +49,16 @@ export interface ClaimStarterOptions {
 /**
  * Starts `payout-<claimId>` for each `ClaimReleased`. The workflow id is the first dedupe layer
  * (ADR 0011): a duplicate event, during or after the payout, starts nothing. `REJECT_DUPLICATE`
- * keeps that true after the workflow has closed, even if it failed.
+ * keeps that true after the workflow has closed, even if it failed, for as long as Temporal keeps
+ * its history. After that the ledger is the backstop: the workflow reads the claim's status first.
  */
 export function createTemporalClaimStarter({
   client,
   taskQueue = PAYOUT_TASK_QUEUE,
   timing,
 }: ClaimStarterOptions): ClaimStarter {
+  const resolved = resolveTiming(timing);
+  if (!resolved.ok) throw new RangeError(resolved.reason);
   return {
     async start(event: ClaimReleased) {
       const claim = parsePayoutClaim(event);

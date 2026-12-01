@@ -44,6 +44,8 @@ export const FAST: PayoutTiming = {
   pollIntervalMs: 200,
   stuckAfterMs: 60_000,
   submitTimeoutMs: 5_000,
+  maxPollIntervalMs: 1_000,
+  maxPayCalls: 3,
 };
 
 /** A claim of an unequal, recognisable amount in a freshly funded period of its own. */
@@ -111,6 +113,7 @@ export async function startWorkerProcess(options: WorkerProcessOptions): Promise
   });
   return {
     async kill() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
       child.kill('SIGKILL');
       await exited;
     },
@@ -126,6 +129,8 @@ export interface ScenarioOptions {
   readonly knobs?: FakeSourceKnobs;
   /** Runs after each pay call reached the partner (and before the caller sees the reply). */
   readonly afterPayCall?: (call: number) => Promise<void>;
+  /** Pay calls (1-based) lost on the way: the partner never sees them, the caller gets an error. */
+  readonly lostPayCalls?: ReadonlySet<number>;
 }
 
 /**
@@ -141,14 +146,14 @@ export function scenario(options: ScenarioOptions) {
   let payCalls = 0;
   const fetch: FetchLike = async (input, init) => {
     const request = new Request(input, init);
-    const isPayCall = request.method === 'POST';
+    if (request.method !== 'POST') return partner.app.fetch(request);
+    payCalls += 1;
+    const call = payCalls;
+    if (options.lostPayCalls?.has(call)) throw new TypeError('fetch failed: lost on the way');
     try {
       return await partner.app.fetch(request);
     } finally {
-      if (isPayCall) {
-        payCalls += 1;
-        await options.afterPayCall?.(payCalls);
-      }
+      await options.afterPayCall?.(call);
     }
   };
   const client = new MockPartnerClient({

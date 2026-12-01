@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
 import type { PayoutStore } from '@allowance-vault/mock-partner';
+import { ApplicationFailure, WorkflowFailedError } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
   bundleWorkflowCode,
@@ -11,8 +12,8 @@ import {
   type WorkflowBundle,
 } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { payoutStatusQuery } from '../../src/application/workflows.js';
-import type { PayoutClaim, PayoutResult } from '../../src/domain/payout.js';
+import { payoutStatusQuery, payoutWorkflow } from '../../src/application/workflows.js';
+import { NEEDS_ATTENTION, type PayoutClaim, type PayoutResult } from '../../src/domain/payout.js';
 import { payoutWorkflowId, workflowsPath } from '../../src/infrastructure/temporal.js';
 import {
   FAST,
@@ -23,6 +24,7 @@ import {
   startTemporal,
   startWorkerProcess,
   type ScenarioOptions,
+  type WorkerProcess,
 } from '../support/harness.js';
 import { serveOverHttp } from '../support/http.js';
 
@@ -76,15 +78,40 @@ async function scheduledActivities(claim: PayoutClaim): Promise<string[]> {
 const payoutIds = async (store: PayoutStore, claim: PayoutClaim): Promise<string[]> =>
   (await store.listPayoutsByReference(claim.claimId)).map((p) => p.id);
 
-/** Paid once: the money left the period exactly once and nothing stays reserved (L1, L2). */
-async function expectPaidOnce(claim: PayoutClaim): Promise<void> {
+/**
+ * Paid once: the money left the period exactly once and nothing stays reserved (L1, L2). `path` is
+ * the stored history: `direct` = reserved, paid; `via_unknown` = reserved, payout_unknown, paid.
+ */
+async function expectPaidOnce(claim: PayoutClaim, path: 'direct' | 'via_unknown'): Promise<void> {
   const summary = await ledger.periodSummary(claim.scope);
   expect(summary.released).toBe(BigInt(claim.amount));
   expect(summary.reserved).toBe(0n);
   expect(summary.unused).toBe(10_000_000n - BigInt(claim.amount));
   const status = await ledger.claimStatus(claim.claimId);
   // Slice 1 ends at an unverified `paid`: a poll answer is not a signed receipt.
-  expect(status.ok && status.value.status).toEqual({ state: 'paid', receiptVerified: false });
+  expect(status.ok && status.value).toEqual({
+    status: { state: 'paid', receiptVerified: false },
+    seq: path === 'direct' ? 2 : 3,
+  });
+}
+
+/** Still reserved: the workflow stopped or waits, and no money was booked as gone. */
+async function expectStillReserved(claim: PayoutClaim): Promise<void> {
+  const summary = await ledger.periodSummary(claim.scope);
+  expect(summary).toMatchObject({ reserved: BigInt(claim.amount), released: 0n });
+}
+
+/** The failure type of a workflow that ended with a non-retryable error. */
+async function failureTypeOf(workflowId: string): Promise<string | undefined> {
+  const error: unknown = await env.client.workflow
+    .getHandle(workflowId)
+    .result()
+    .then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+  if (!(error instanceof WorkflowFailedError)) return undefined;
+  return error.cause instanceof ApplicationFailure ? (error.cause.type ?? undefined) : undefined;
 }
 
 describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
@@ -101,7 +128,7 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
 
     expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 1 });
     expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
-    await expectPaidOnce(claim);
+    await expectPaidOnce(claim, 'via_unknown');
     // A late duplicate after the payout finished starts nothing either.
     expect(await t.source.redeliver(releasedEvent(claim))).toEqual({
       claimId: claim.claimId,
@@ -124,7 +151,7 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
 
     expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 1 });
     expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
-    await expectPaidOnce(claim);
+    await expectPaidOnce(claim, 'via_unknown');
   });
 
   it('attack: weak partner forgets the reference and pays twice → the ledger refuses the second settle (L1)', async () => {
@@ -146,10 +173,11 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
       return resultOf(claim);
     });
 
-    expect(result).toMatchObject({ outcome: 'paid', payoutId: 'po_mock_2' });
+    // Pay calls: 1 creates po_mock_1 (then forgotten), 2 creates po_mock_2, 3 dedupes to po_mock_2.
+    expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_2', payCalls: 3 });
     expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1', 'po_mock_2']);
     await expect(t.activities.settleClaim(claim, 'po_mock_1')).rejects.toThrow(/ClaimNotReserved/);
-    await expectPaidOnce(claim);
+    await expectPaidOnce(claim, 'via_unknown');
   });
 
   it('kill-worker: SIGKILL the worker process after the debit → the next worker asks first → one payout', async () => {
@@ -160,8 +188,9 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
     });
     const http = await serveOverHttp(t.partner.app);
     const claim = await fundedClaim(ledger, 4_567_890n);
+    let first: WorkerProcess | undefined;
     try {
-      const first = await startWorkerProcess({
+      first = await startWorkerProcess({
         env,
         taskQueue: t.taskQueue,
         bundlePath,
@@ -183,10 +212,11 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
       expect(activities.filter((name) => name === 'submitPayout')).toHaveLength(1);
       expect(activities).toContain('enquirePayout');
     } finally {
+      await first?.kill();
       await http.close();
     }
     expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
-    await expectPaidOnce(claim);
+    await expectPaidOnce(claim, 'via_unknown');
   });
 
   it('a lost ClaimReleased pays nothing; a later redelivery pays once (OQ-03)', async () => {
@@ -204,7 +234,26 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
       return resultOf(claim);
     });
     expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 1 });
-    await expectPaidOnce(claim);
+    await expectPaidOnce(claim, 'direct');
+  });
+
+  it('a pay call lost before it reached the partner: not_found past the window → paid once on the second call', async () => {
+    const t = setup({
+      partner: { mode: 'strong' },
+      timing: { ...FAST, notFoundWindowMs: 500 },
+      lostPayCalls: new Set([1]),
+    });
+    const claim = await fundedClaim(ledger, 1_357_913n);
+    const worker = await t.newWorker();
+
+    const result = await worker.runUntil(async () => {
+      await t.source.publish([releasedEvent(claim)]);
+      return resultOf(claim);
+    });
+
+    expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 2 });
+    expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
+    await expectPaidOnce(claim, 'via_unknown');
   });
 });
 
@@ -245,10 +294,11 @@ describe('PayoutWorkflow: other endings', { timeout: 60_000 }, () => {
     expect(status.ok && status.value.status).toEqual({ state: 'failed', reason: 'partner_failed' });
   });
 
-  it('status query: reports payout_unknown while the partner is silent, then stuck', async () => {
+  it('status query: a payout that stays pending shows payout_unknown, then stuck; funds stay reserved', async () => {
+    // The partner never finishes the payout, so the state the test reads cannot slip away.
     const t = setup({
-      partner: { mode: 'weak', timeout: 'drop', enquiryNotFoundDelayMs: 2_000 },
-      timing: { ...FAST, notFoundWindowMs: 10_000, stuckAfterMs: 500 },
+      partner: { mode: 'strong', outcome: 'pending' },
+      timing: { ...FAST, stuckAfterMs: 500 },
     });
     const claim = await fundedClaim(ledger, 7_890_123n);
     const worker = await t.newWorker();
@@ -257,10 +307,55 @@ describe('PayoutWorkflow: other endings', { timeout: 60_000 }, () => {
     await worker.runUntil(async () => {
       await t.source.publish([releasedEvent(claim)]);
       await expect
-        .poll(() => handle.query(payoutStatusQuery), { timeout: 5_000, interval: 100 })
-        .toMatchObject({ phase: 'payout_unknown', stuck: true, payoutId: null });
-      await handle.result();
+        .poll(() => handle.query(payoutStatusQuery), { timeout: 10_000, interval: 100 })
+        .toMatchObject({ phase: 'payout_unknown', stuck: true, payoutId: 'po_mock_1' });
+      await expectStillReserved(claim);
+      await handle.terminate('test done');
     });
-    await expectPaidOnce(claim);
+    expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
+  });
+
+  it('attack: a partner that keeps losing payouts stops at the pay-call budget, funds still reserved', async () => {
+    // Every pay call is forgotten, so each retry pays again. The budget (3) bounds the damage and
+    // hands the claim to a human; the ledger books nothing as paid.
+    const t = setup({
+      partner: { mode: 'weak', timeout: 'drop', enquiryNotFoundDelayMs: 3_000 },
+      timing: { ...FAST, notFoundWindowMs: 300 },
+      afterPayCall: async () => t.partner.forgetReference(claim.claimId),
+    });
+    const claim = await fundedClaim(ledger, 8_901_234n);
+    const worker = await t.newWorker();
+
+    const failure = await worker.runUntil(async () => {
+      await t.source.publish([releasedEvent(claim)]);
+      return failureTypeOf(payoutWorkflowId(claim.claimId));
+    });
+
+    expect(failure).toBe(NEEDS_ATTENTION.partner);
+    expect(await payoutIds(t.partner.store, claim)).toHaveLength(3);
+    await expectStillReserved(claim);
+  });
+
+  it('a second run for a claim that was already paid (old history deleted) stops before paying', async () => {
+    const t = setup({ partner: { mode: 'strong' } });
+    const claim = await fundedClaim(ledger, 9_012_345n);
+    const worker = await t.newWorker();
+
+    const failure = await worker.runUntil(async () => {
+      await t.source.publish([releasedEvent(claim)]);
+      await resultOf(claim);
+      // Another workflow id stands for "the first run's id no longer blocks a new start".
+      const rerunId = `rerun-${claim.claimId}`;
+      await env.client.workflow.start(payoutWorkflow, {
+        workflowId: rerunId,
+        taskQueue: t.taskQueue,
+        args: [{ claim, timing: FAST }],
+      });
+      return failureTypeOf(rerunId);
+    });
+
+    expect(failure).toBe(NEEDS_ATTENTION.claim);
+    expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
+    await expectPaidOnce(claim, 'direct');
   });
 });

@@ -16,10 +16,10 @@ export {
 
 export {
   createPayoutActivities,
-  parsePayoutClaim,
   type PayoutActivities,
   type PayoutActivityDeps,
 } from './application/activities.js';
+export { InvalidPayoutClaim, parsePayoutClaim } from './application/payout-claim.js';
 export {
   payoutStatusQuery,
   payoutWorkflow,
@@ -29,10 +29,17 @@ export { answerToEnquiry, answerToSubmit } from './domain/partner-answers.js';
 export {
   DEFAULT_TIMING,
   NEEDS_ATTENTION,
+  alreadyHandled,
+  firstMove,
   isStuck,
   nextStep,
+  payoutIdOf,
   payoutKeys,
+  pollDelayMs,
+  resolveTiming,
   type NextStep,
+  type PayContext,
+  type ReserveOutcome,
   type PartnerAnswer,
   type PayoutClaim,
   type PayoutResult,
