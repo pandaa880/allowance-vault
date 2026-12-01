@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
 import type { PayoutStore } from '@allowance-vault/mock-partner';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
@@ -18,8 +21,10 @@ import {
   releasedEvent,
   scenario,
   startTemporal,
+  startWorkerProcess,
   type ScenarioOptions,
 } from '../support/harness.js';
+import { serveOverHttp } from '../support/http.js';
 
 // FR-20 and FR-22 (slice 1, "paid exactly once"): each test ends by checking the three places a
 // double payout would show: the partner's payouts for the reference, the ledger's period totals
@@ -27,6 +32,8 @@ import {
 
 let env: TestWorkflowEnvironment;
 let bundle: WorkflowBundle;
+let bundleDir: string | undefined;
+let bundlePath: string;
 let pool: ReturnType<typeof createPgPool>;
 let ledger: Ledger;
 
@@ -34,6 +41,10 @@ beforeAll(async () => {
   Runtime.install({ logger: new DefaultLogger('ERROR') });
   env = await startTemporal();
   bundle = await bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger('ERROR') });
+  // The same bundle as a file, for the worker running in a child process.
+  bundleDir = await mkdtemp(join(tmpdir(), 'payout-bundle-'));
+  bundlePath = join(bundleDir, 'workflows.js');
+  await writeFile(bundlePath, bundle.code);
   pool = createPgPool(databaseUrl);
   await migrate(pool);
   ledger = createPgLedger(pool);
@@ -42,6 +53,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await env?.teardown();
   await pool?.end();
+  if (bundleDir) await rm(bundleDir, { recursive: true, force: true });
 });
 
 type Setup = Omit<ScenarioOptions, 'env' | 'bundle' | 'ledger'>;
@@ -49,6 +61,17 @@ const setup = (options: Setup) => scenario({ env, bundle, ledger, ...options });
 
 const resultOf = (claim: PayoutClaim): Promise<PayoutResult> =>
   env.client.workflow.getHandle(payoutWorkflowId(claim.claimId)).result();
+
+/** Activity types the workflow scheduled, in order, from its event history. */
+async function scheduledActivities(claim: PayoutClaim): Promise<string[]> {
+  const history = await env.client.workflow
+    .getHandle(payoutWorkflowId(claim.claimId))
+    .fetchHistory();
+  return (history.events ?? []).flatMap((event) => {
+    const name = event.activityTaskScheduledEventAttributes?.activityType?.name;
+    return name ? [name] : [];
+  });
+}
 
 const payoutIds = async (store: PayoutStore, claim: PayoutClaim): Promise<string[]> =>
   (await store.listPayoutsByReference(claim.claimId)).map((p) => p.id);
@@ -129,36 +152,39 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
     await expectPaidOnce(claim);
   });
 
-  it('kill-worker: the worker stops mid pay call after the debit → the next worker asks first → one payout', async () => {
-    let debited!: () => void;
-    const debitedSeen = new Promise<void>((resolve) => (debited = resolve));
-    let thaw!: () => void;
-    const frozen = new Promise<void>((resolve) => (thaw = resolve));
+  it('kill-worker: SIGKILL the worker process after the debit → the next worker asks first → one payout', async () => {
+    // The partner debits, then holds the reply open (`hang`) until the caller goes away.
     const t = setup({
-      partner: { mode: 'strong' },
+      partner: { mode: 'strong', timeout: 'hang' },
       timing: { ...FAST, submitTimeoutMs: 2_000 },
-      // The partner has debited; the first worker never gets the reply back to Temporal.
-      afterPayCall: async (call) => {
-        if (call !== 1) return;
-        debited();
-        await frozen;
-      },
     });
+    const http = await serveOverHttp(t.partner.app);
     const claim = await fundedClaim(ledger, 4_567_890n);
+    try {
+      const first = await startWorkerProcess({
+        env,
+        taskQueue: t.taskQueue,
+        bundlePath,
+        partnerUrl: http.baseUrl,
+      });
+      await t.source.publish([releasedEvent(claim)]);
+      await expect
+        .poll(() => payoutIds(t.partner.store, claim), { timeout: 15_000, interval: 50 })
+        .toEqual(['po_mock_1']);
+      await first.kill();
 
-    const first = await t.newWorker();
-    const firstRun = first.run();
-    await t.source.publish([releasedEvent(claim)]);
-    await debitedSeen;
-    first.shutdown();
-
-    const second = await t.newWorker();
-    const result = await second.runUntil(resultOf(claim));
-    thaw();
-    await firstRun;
-
-    // The lost pay call counted as unknown; the second worker enquired and found the payout.
-    expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 1 });
+      // A new worker in this process. The killed pay call times out in Temporal, counts as
+      // unknown, and the workflow enquires instead of paying again.
+      const second = await t.newWorker();
+      const result = await second.runUntil(resultOf(claim));
+      expect(result).toEqual({ outcome: 'paid', payoutId: 'po_mock_1', payCalls: 1 });
+      // A strong partner would also absorb a blind retry; the history shows there was none.
+      const activities = await scheduledActivities(claim);
+      expect(activities.filter((name) => name === 'submitPayout')).toHaveLength(1);
+      expect(activities).toContain('enquirePayout');
+    } finally {
+      await http.close();
+    }
     expect(await payoutIds(t.partner.store, claim)).toEqual(['po_mock_1']);
     await expectPaidOnce(claim);
   });

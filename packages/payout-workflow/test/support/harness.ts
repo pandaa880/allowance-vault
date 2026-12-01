@@ -1,4 +1,7 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   createFakeClaimSource,
   type ClaimReleased,
@@ -58,6 +61,62 @@ export async function fundedClaim(ledger: Ledger, amount = 1_234_567n): Promise<
 
 export const releasedEvent = (claim: PayoutClaim): ClaimReleased => ({ ...claim });
 
+export interface WorkerProcessOptions {
+  readonly env: TestWorkflowEnvironment;
+  readonly taskQueue: string;
+  readonly bundlePath: string;
+  readonly partnerUrl: string;
+}
+
+export interface WorkerProcess {
+  /** Sends SIGKILL: no shutdown, no cleanup, the pay call in flight is simply gone. */
+  kill(): Promise<void>;
+}
+
+const support = (file: string): string => fileURLToPath(new URL(file, import.meta.url));
+
+/**
+ * Runs a payout worker in a child Node process (see `worker-process.ts`) and resolves once it is
+ * polling. Node runs the TypeScript sources itself: its type transform plus `ts-resolve.mjs`.
+ */
+export async function startWorkerProcess(options: WorkerProcessOptions): Promise<WorkerProcess> {
+  const child = spawn(
+    process.execPath,
+    [
+      '--experimental-transform-types',
+      '--disable-warning=ExperimentalWarning',
+      '--import',
+      pathToFileURL(support('./ts-resolve.mjs')).href,
+      support('./worker-process.ts'),
+    ],
+    {
+      env: {
+        ...process.env,
+        TEMPORAL_ADDRESS: options.env.address,
+        TEMPORAL_NAMESPACE: options.env.namespace ?? 'default',
+        TASK_QUEUE: options.taskQueue,
+        WORKFLOW_BUNDLE_PATH: options.bundlePath,
+        PARTNER_URL: options.partnerUrl,
+        DATABASE_URL: databaseUrl,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  );
+  const exited = once(child, 'exit');
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (chunk.toString().includes('ready')) resolve();
+    });
+    void exited.then(([code]) => reject(new Error(`worker process exited early (${code})`)));
+  });
+  return {
+    async kill() {
+      child.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
 export interface ScenarioOptions {
   readonly env: TestWorkflowEnvironment;
   readonly bundle: WorkflowBundle;
@@ -104,6 +163,7 @@ export function scenario(options: ScenarioOptions) {
   });
 
   return {
+    taskQueue,
     partner,
     source,
     /** The activities as a worker runs them, for calling one directly (as reconciliation would). */

@@ -5,7 +5,7 @@ import {
   WorkflowIdReusePolicy,
   type WorkflowClient,
 } from '@temporalio/client';
-import { Worker, type NativeConnection, type WorkflowBundle } from '@temporalio/worker';
+import { Worker, type NativeConnection, type WorkflowBundleOption } from '@temporalio/worker';
 import { createPayoutActivities, parsePayoutClaim } from '../application/activities.js';
 import type { PayoutActivityDeps } from '../application/activities.js';
 import { payoutWorkflow } from '../application/workflows.js';
@@ -25,8 +25,8 @@ export interface PayoutWorkerOptions extends PayoutActivityDeps {
   readonly connection: NativeConnection;
   readonly namespace?: string;
   readonly taskQueue?: string;
-  /** A prebuilt bundle (tests reuse one across workers); bundled from source when omitted. */
-  readonly workflowBundle?: WorkflowBundle;
+  /** A prebuilt bundle, as code or a file path; bundled from source when omitted. */
+  readonly workflowBundle?: WorkflowBundleOption;
 }
 
 export function createPayoutWorker(options: PayoutWorkerOptions): Promise<Worker> {
