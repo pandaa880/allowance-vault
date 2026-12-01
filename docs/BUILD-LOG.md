@@ -3,6 +3,15 @@
 One short entry per session or PR: the goal, what AI did, what was decided, and what was changed by
 hand. Details live in the ADRs and plans. Newest first.
 
+## 2026-12-01 — Payout workflow and fake event source (PR 04b)
+- **Goal:** close slice 1: `PayoutWorkflow(claimId)` pays exactly once through timeouts after a
+  debit, a lagging partner, a forgotten reference and a stopped worker (FR-20, FR-22).
+- **AI:** Claude Code wrote the workflow, activities, `packages/events` and the integration tests
+  (real Temporal dev server and Postgres) from plan 04.
+- **Decided (user):** plan 04's eight answers (two PRs, poll only, unverified `paid` ends slice 1,
+  `@temporalio/testing` install, four exactly-once tests, minimal stuck warning).
+- **By hand:** `[YOU: what you reviewed or changed]`
+
 ## 2026-11-30 — Claim lifecycle (PR 3)
 - **Goal:** one pure function decides which partner and ledger events may move a claim, before
   `PayoutWorkflow` persists anything.

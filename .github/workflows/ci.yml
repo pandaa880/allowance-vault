@@ -47,7 +47,7 @@ jobs:
         run: pnpm lint
       - name: Format
         run: pnpm format:check
-      - name: Test (unit + ledger integration)
+      - name: Test (unit, ledger and payout workflow integration)
         run: pnpm test
 
   rust:

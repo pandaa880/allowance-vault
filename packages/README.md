@@ -1,6 +1,6 @@
-# packages (planned)
+# packages
 
-Created slice by slice (v2+ plan §3). Nothing is scaffolded yet.
+Created slice by slice (v2+ plan §3). Slice 1 packages exist: `ledger`, `mock-partner`, `payout-workflow`, `events`.
 
 | Package            | Slice | What                                                                                                                                                                                      |
 | ------------------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
