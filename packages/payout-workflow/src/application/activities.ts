@@ -1,6 +1,7 @@
 import { ApplicationFailure } from '@temporalio/activity';
 import {
   InvalidAmount,
+  UnbalancedTransaction,
   InvalidRequest as LedgerInvalidRequest,
   type ClaimEvent,
   type ClaimStatus,
@@ -38,6 +39,7 @@ async function finalOnBug<T>(work: () => Promise<T>): Promise<T> {
       error instanceof InvalidPayoutClaim ||
       error instanceof LedgerInvalidRequest ||
       error instanceof InvalidAmount ||
+      error instanceof UnbalancedTransaction ||
       error instanceof PartnerInvalidRequest
     ) {
       throw ApplicationFailure.nonRetryable(error.message, NEEDS_ATTENTION.input);

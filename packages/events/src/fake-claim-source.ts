@@ -24,7 +24,7 @@ export interface Delivery {
 export interface FakeClaimSource {
   /** Delivers a batch through the knobs and reports what happened to every copy. */
   publish(events: readonly ClaimReleased[]): Promise<readonly Delivery[]>;
-  /** Delivers one event once, ignoring the knobs: a late redelivery after a loss. */
+  /** Delivers one event once (only `delayMs` applies): a late redelivery after a loss. */
   redeliver(event: ClaimReleased): Promise<Delivery>;
 }
 

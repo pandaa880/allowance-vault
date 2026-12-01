@@ -277,22 +277,31 @@ describe('PayoutWorkflow: other endings', { timeout: 60_000 }, () => {
     });
   });
 
-  it('partner fails the payout: the reserve goes back to the cap', async () => {
-    const t = setup({ partner: { mode: 'strong', outcome: 'failed' } });
-    const claim = await fundedClaim(ledger, 6_789_012n);
-    const worker = await t.newWorker();
+  it.each([
+    ['in the pay-call reply', 'none'],
+    ['found by enquiry after the reply was dropped', 'drop'],
+  ] as const)(
+    'partner fails the payout (%s): the reserve goes back to the cap',
+    async (_how, timeout) => {
+      const t = setup({ partner: { mode: 'strong', outcome: 'failed', timeout } });
+      const claim = await fundedClaim(ledger, 6_789_012n);
+      const worker = await t.newWorker();
 
-    const result = await worker.runUntil(async () => {
-      await t.source.publish([releasedEvent(claim)]);
-      return resultOf(claim);
-    });
+      const result = await worker.runUntil(async () => {
+        await t.source.publish([releasedEvent(claim)]);
+        return resultOf(claim);
+      });
 
-    expect(result).toEqual({ outcome: 'failed', payoutId: 'po_mock_1', payCalls: 1 });
-    const summary = await ledger.periodSummary(claim.scope);
-    expect(summary).toMatchObject({ reserved: 0n, released: 0n, unused: 10_000_000n });
-    const status = await ledger.claimStatus(claim.claimId);
-    expect(status.ok && status.value.status).toEqual({ state: 'failed', reason: 'partner_failed' });
-  });
+      expect(result).toEqual({ outcome: 'failed', payoutId: 'po_mock_1', payCalls: 1 });
+      const summary = await ledger.periodSummary(claim.scope);
+      expect(summary).toMatchObject({ reserved: 0n, released: 0n, unused: 10_000_000n });
+      const status = await ledger.claimStatus(claim.claimId);
+      expect(status.ok && status.value.status).toEqual({
+        state: 'failed',
+        reason: 'partner_failed',
+      });
+    },
+  );
 
   it('status query: a payout that stays pending shows payout_unknown, then stuck; funds stay reserved', async () => {
     // The partner never finishes the payout, so the state the test reads cannot slip away.

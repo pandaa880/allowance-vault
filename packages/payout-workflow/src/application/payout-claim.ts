@@ -1,4 +1,4 @@
-import { CURRENCIES, type ClaimRecord } from '@allowance-vault/ledger';
+import { CURRENCIES, MAX_AMOUNT, SCOPE_PATTERN, type ClaimRecord } from '@allowance-vault/ledger';
 import { z } from 'zod';
 import type { PayoutClaim } from '../domain/payout.js';
 
@@ -7,12 +7,23 @@ export class InvalidPayoutClaim extends Error {
   override readonly name = 'InvalidPayoutClaim';
 }
 
-/** Workflow input is untrusted JSON: parsed before it reaches the ledger or the partner. */
+const POSITIVE_INTEGER = /^[1-9]\d*$/;
+
+/**
+ * Workflow input is untrusted JSON: parsed before it reaches the ledger or the partner, with the
+ * ledger's own bounds. A claim the ledger would refuse must be refused here, at the starter:
+ * otherwise its workflow starts and fails, and `REJECT_DUPLICATE` then blocks a corrected event.
+ */
 const payoutClaimSchema = z.strictObject({
   claimId: z.uuid(),
-  scope: z.string().min(1),
+  scope: z.string().regex(SCOPE_PATTERN),
   currency: z.enum(CURRENCIES),
-  amount: z.string().regex(/^[1-9]\d*$/, 'amount must be a positive integer string'),
+  amount: z
+    .string()
+    .refine(
+      (amount) => POSITIVE_INTEGER.test(amount) && BigInt(amount) <= MAX_AMOUNT,
+      `amount must be a positive integer string up to ${MAX_AMOUNT}`,
+    ),
 });
 
 export function parsePayoutClaim(input: unknown): PayoutClaim {
