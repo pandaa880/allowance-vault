@@ -8,6 +8,7 @@ import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
 import { unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl } from '../support/db.js';
 import {
+  attackWithTablesLocked,
   countOf,
   holdScopeLock,
   inRawTransaction,
@@ -185,10 +186,29 @@ describe('L2: every transaction balances', () => {
   });
 });
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 describe('L2: append-only', () => {
+  it('the attack lock covers every ledger table', async () => {
+    const { rows } = await pool.query(inspect.ledgerTables);
+    const tables = rows.map((row: { table_name: string }) => row.table_name);
+    const locked = [...attacks.lockLedgerTablesNowait.matchAll(/ledger\.(\w+)/g)].map(
+      (m) => m[1] ?? '',
+    );
+    // Both sides sorted the same way here: the database's collation is not JavaScript's.
+    expect(locked.toSorted(byCodePoint)).toEqual(tables.toSorted(byCodePoint));
+    // The fix relies on the mode: one all-or-nothing exclusive lock that never waits.
+    expect(attacks.lockLedgerTablesNowait).toMatch(/IN ACCESS EXCLUSIVE MODE NOWAIT\s*$/);
+  });
+
   it.each(attacks.mutations)('2. rejected: %s', async (statement) => {
     await everyTableHasARow();
-    await expect(pool.query(statement)).rejects.toThrow(/append-only/i);
+    const client = await pool.connect();
+    try {
+      await expect(attackWithTablesLocked(client, statement)).rejects.toThrow(/append-only/i);
+    } finally {
+      client.release();
+    }
   });
 
   it.each(attacks.mutations)(
@@ -198,7 +218,7 @@ describe('L2: append-only', () => {
       const client = await pool.connect();
       try {
         await client.query(attacks.replicaModeOn);
-        await expect(client.query(statement)).rejects.toThrow(/append-only/i);
+        await expect(attackWithTablesLocked(client, statement)).rejects.toThrow(/append-only/i);
       } finally {
         await client.query(attacks.replicaModeOff);
         client.release();

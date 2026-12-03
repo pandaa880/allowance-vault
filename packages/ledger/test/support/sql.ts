@@ -64,6 +64,14 @@ export const attacks = {
     'DELETE FROM ledger.claim_transitions',
     'TRUNCATE ledger.claim_transitions',
   ],
+  /**
+   * Every ledger table in one statement, all or nothing, never waiting. Taken before a mutation
+   * attack so a `TRUNCATE ... CASCADE` never waits for one table while holding another (see
+   * `attackWithTablesLocked`). The schema-agreement of this list is checked by a test.
+   */
+  lockLedgerTablesNowait: `LOCK TABLE ledger.scopes, ledger.accounts, ledger.transactions,
+    ledger.journal_entries, ledger.idempotency_keys, ledger.claims, ledger.claim_transitions
+    IN ACCESS EXCLUSIVE MODE NOWAIT`,
   /** Switches ordinary triggers off for this session (superuser only). */
   replicaModeOn: 'SET session_replication_role = replica',
   replicaModeOff: 'RESET session_replication_role',
