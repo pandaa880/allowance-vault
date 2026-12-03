@@ -186,6 +186,8 @@ describe('L2: every transaction balances', () => {
   });
 });
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 describe('L2: append-only', () => {
   it('the attack lock covers every ledger table', async () => {
     const { rows } = await pool.query(inspect.ledgerTables);
@@ -193,7 +195,10 @@ describe('L2: append-only', () => {
     const locked = [...attacks.lockLedgerTablesNowait.matchAll(/ledger\.(\w+)/g)].map(
       (m) => m[1] ?? '',
     );
-    expect(locked.toSorted((a, b) => a.localeCompare(b))).toEqual(tables);
+    // Both sides sorted the same way here: the database's collation is not JavaScript's.
+    expect(locked.toSorted(byCodePoint)).toEqual(tables.toSorted(byCodePoint));
+    // The fix relies on the mode: one all-or-nothing exclusive lock that never waits.
+    expect(attacks.lockLedgerTablesNowait).toMatch(/IN ACCESS EXCLUSIVE MODE NOWAIT\s*$/);
   });
 
   it.each(attacks.mutations)('2. rejected: %s', async (statement) => {

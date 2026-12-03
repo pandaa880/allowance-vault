@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
+import { LOCK_NOT_AVAILABLE, pgErrorCode } from '../../src/infrastructure/pg/pg-errors.js';
 import { CLAIM_LOCK_NAMESPACE } from '../../src/infrastructure/pg/pg-ledger-repository.js';
 import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
-import { attacks, CHECK_VIOLATION, LOCK_NOT_AVAILABLE } from './sql.js';
+import { attacks, CHECK_VIOLATION } from './sql.js';
 
 /**
  * Raw writes that skip the use cases, so the database guards can be tested on their own. They
@@ -51,9 +52,6 @@ export async function dbAccepts(pool: Pool, sql: string, params: unknown[]): Pro
   }
 }
 
-const pgCode = (error: unknown): unknown =>
-  typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
-
 const LOCK_ATTEMPTS = 200;
 const LOCK_RETRY_MS = 25;
 
@@ -74,7 +72,17 @@ export async function attackWithTablesLocked(client: PoolClient, statement: stri
       await client.query(attacks.lockLedgerTablesNowait);
     } catch (error) {
       await client.query(unitOfWork.rollback);
-      if (pgCode(error) !== LOCK_NOT_AVAILABLE || attempt >= LOCK_ATTEMPTS) throw error;
+      if (pgErrorCode(error) !== LOCK_NOT_AVAILABLE) throw error;
+      if (attempt >= LOCK_ATTEMPTS) {
+        // Contention, not a guard failure: say so instead of surfacing a bare 55P03.
+        const seconds = (LOCK_ATTEMPTS * LOCK_RETRY_MS) / 1000;
+        throw new Error(
+          `could not lock every ledger table within ${seconds} s; the attack never ran`,
+          {
+            cause: error,
+          },
+        );
+      }
       await delay(LOCK_RETRY_MS);
       continue;
     }

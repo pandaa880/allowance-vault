@@ -94,8 +94,6 @@ export const admin = {
 
 /** Postgres error code for a CHECK constraint violation. */
 export const CHECK_VIOLATION = '23514';
-/** Postgres error code for a `NOWAIT` lock request that found the lock taken. */
-export const LOCK_NOT_AVAILABLE = '55P03';
 /** A request hash the schema accepts (64 lowercase hex characters). */
 export const VALID_HASH = 'a'.repeat(64);
 /** The migration lock, as `[namespace, key]`. */
