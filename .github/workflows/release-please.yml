@@ -1,0 +1,22 @@
+# One release per slice. `main` only receives the develop → main release merge at the end of a
+# slice; on that push, release-please opens (or updates) a release PR with the version bump and
+# CHANGELOG.md from the conventional commits. Merging that PR tags vX.Y.Z and creates the release.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main

@@ -1,0 +1,66 @@
+import { z } from 'zod';
+import { CLAIM_EVENT_TYPES, CLAIM_STATES, FAILURE_REASONS } from '../../domain/claim-lifecycle.js';
+import type { ClaimRecord, ClaimTransitionRow } from '../../domain/claims.js';
+import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../domain/journal.js';
+
+/**
+ * Rows come back from the database as untyped data, so each query's result is parsed against a
+ * schema instead of being trusted through a `query<T>()` type argument (which is only a cast).
+ * A row that does not match throws at the edge, not later inside the domain.
+ */
+
+const idempotencyRow = z.object({ request_hash: z.string(), txn_id: z.string() });
+const totalsRow = z.object({
+  kind: z.enum(ACCOUNT_KINDS),
+  direction: z.enum(DIRECTIONS),
+  total: z.string().regex(/^\d+$/),
+});
+const lockKeyRow = z.object({ key: z.string().regex(/^-?\d+$/) });
+const nameRow = z.object({ name: z.string() });
+
+export const parseIdempotencyRows = (rows: unknown) => z.array(idempotencyRow).parse(rows);
+export const parseTotalsRows = (rows: unknown) => z.array(totalsRow).parse(rows);
+export const parseLockKeyRows = (rows: unknown) => z.array(lockKeyRow).parse(rows);
+export const parseNameRows = (rows: unknown) => z.array(nameRow).parse(rows);
+
+const integerText = z.string().regex(/^-?\d+$/);
+
+const claimRow = z
+  .object({
+    claim_id: z.string(),
+    scope: z.string(),
+    currency: z.enum(CURRENCIES),
+    amount: integerText,
+  })
+  .transform((r): ClaimRecord => ({
+    claimId: r.claim_id,
+    scope: r.scope,
+    currency: r.currency,
+    amount: BigInt(r.amount),
+  }));
+
+const claimTransitionRow = z
+  .object({
+    claim_id: z.string(),
+    seq: z.number().int().positive(),
+    from_state: z.enum(CLAIM_STATES),
+    event: z.enum(CLAIM_EVENT_TYPES),
+    to_state: z.enum(CLAIM_STATES),
+    receipt_verified: z.boolean().nullable(),
+    failure_reason: z.enum(FAILURE_REASONS).nullable(),
+  })
+  .transform((r): ClaimTransitionRow => ({
+    claimId: r.claim_id,
+    seq: r.seq,
+    fromState: r.from_state,
+    event: r.event,
+    toState: r.to_state,
+    receiptVerified: r.receipt_verified,
+    failureReason: r.failure_reason,
+  }));
+
+const totalsPairRow = z.object({ debits: integerText, credits: integerText });
+
+export const parseClaimRows = (rows: unknown) => z.array(claimRow).parse(rows);
+export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransitionRow).parse(rows);
+export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);

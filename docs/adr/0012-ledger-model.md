@@ -79,6 +79,12 @@ receipt; the ledger waits for the statement before calling it final.
 | `PayoutFailed` | `failed` |
 | after `PartnerConfirmed` | `reversed` and post-settlement adjustments, shown as events, not new FR-12 states |
 
+**Post-settlement adjustments (decided 2026-11-23).** A return after `settled` is a new linked
+`post_settlement_adjustment` record; `settled` stays final. Reason codes: `bank_return`,
+`partner_recall`, `legal_hold` (a named placeholder, not built), `other`, with an opaque reference.
+It is posted automatically only from a partner's signed event or statement line; otherwise it is
+manual, needs approval, and leaves an audit entry.
+
 **Balanced in the database (FR-32).** A deferred constraint trigger checks that the entries of a
 journal transaction sum to zero per currency at commit.
 
@@ -149,3 +155,55 @@ loosening after one day. The ledger only records which rule version was active f
 
 ## Addendum 2026-11-24: Postgres client
 The TypeScript packages use `pg` (node-postgres) with hand-written SQL migrations. Reasons: the ledger invariants (append-only, balanced entries, idempotency-key uniqueness) live in the database as SQL, and a raw-SQL client keeps `FOR UPDATE`, `ON CONFLICT` and SQLSTATE `23505` handling visible and testable. Alternatives considered: `postgres` (porsager), Kysely, Drizzle. `int8` columns are parsed to `BigInt` in one place, so base units never pass through a float.
+
+## Addendum 2026-11-24: as built in PR 1, and what is deferred
+- **Idempotency table:** a global `key` primary key with `request_hash` and `txn_id`. No `(scope, key)` pair, no stored response and no expiry yet; those belong to the partner request keys in slice 2.
+- **One posting path:** every posting takes the touched scopes locks in sorted order, claims the key, writes, then re-derives `unused` per scope and rolls back with `OverCommitted` if one went negative. This holds for generic postings too, so lowering `authorized` below what is reserved is refused.
+- **Isolation:** each unit of work starts `READ COMMITTED` explicitly. Under REPEATABLE READ the snapshot is taken before the lock wait and two reserves could both pass the cap check (test 6e runs with that as the server default).
+- **Database guards:** deferred balance check per currency with a two-entry minimum, closed transactions reject later entries, every table (accounts included) blocks UPDATE, DELETE and TRUNCATE, and `accounts.id` must equal `scope/kind`.
+- **Deferred (slice 1 risk accepted):** the application connects as a superuser and table owner, so it could disable triggers (`session_replication_role`) or alter tables. The text "the application role has no such grant" is not yet true. Before any hosted deploy: migrate as the owner, run the app as a non-owner role with only SELECT and INSERT. Tracked in the private BACKLOG.
+
+## Addendum 2026-11-25: changes after the database and TypeScript audits
+Two independent audits (a Postgres expert review and a TypeScript-guidelines review) changed the schema before PR 1 merged, so `0001_init.sql` was edited in place.
+- **`ledger` schema, pinned search_path.** Every table is `ledger.<name>`; every PL/pgSQL function sets `search_path = pg_catalog, pg_temp` and names its tables with the schema. Before, a session could shadow `transactions` with a temporary table and slip entries into a closed transaction (replayed on a weakened copy of the function: the attack worked; with the pin it is blocked). `REVOKE TEMPORARY ... FROM PUBLIC` is part of the migration.
+- **Currency belongs to the scope.** A new `scopes(scope, currency)` table, and `accounts` has a composite foreign key to it, so one scope can never mix USDC micro-units with paise even if a script skips the application check. This goes beyond the data model drawn above; the app-side check stays so callers get `CurrencyMismatch` instead of a foreign-key error.
+- **Account id stays a text `scope/kind` on purpose** (not a bigint surrogate): simpler and readable in audits, at about 52 bytes per entry. Changing it later means rewriting the append-only tables, so this is a deliberate choice. Scopes may not contain "/", so the id is unambiguous.
+- **Closed-transaction guard uses the database transaction id (`xid8`)**, not `now()`: timestamps can repeat within a microsecond or step backwards, ids cannot.
+- **Balance check once per transaction, not per entry.** The per-entry trigger cost quadratic time and was redundant: the new-transaction trigger checks all entries at commit, and the closed-transaction guard stops entries being added afterwards.
+- **Guards survive replica mode.** The append-only and closed-transaction triggers are `ENABLE ALWAYS`, so `session_replication_role = replica` does not switch them off. Every table, `scopes` included, blocks UPDATE, DELETE and TRUNCATE.
+- **Timeouts and retry.** Each unit of work sets `lock_timeout` (5s), `statement_timeout` (15s) and `idle_in_transaction_session_timeout` (30s) locally, and retries up to 3 times on deadlock, serialization failure or lock timeout (safe: the idempotency key makes a repeat a replay). A lock timeout surfaces as `LockTimeout`.
+- **Lock order is by lock key, not scope name**, taken in one fixed order, because two scope names can hash to the same 64-bit key. The migration lock uses the two-int advisory form, a separate keyspace, and must run over a direct (non-pooled) connection.
+- **Validation at the edge.** Every posting request is parsed with zod before it reaches the journal (and copied, so later changes by the caller do not matter); rows read back are parsed too. The SQL CHECK lists and the TypeScript value lists are tied together by a test.
+- **Still deferred:** database roles (the app runs as a superuser: add `ledger_owner` and a non-owner `ledger_app` with SELECT and INSERT only), `Result` unions for expected failures and branded types for ids and amounts (a follow-up PR before `payout-workflow` depends on the API), a CI job with a Postgres service, and enforcing "no inline SQL" in lint.
+
+## Addendum 2026-11-30: claim lifecycle as a transition table
+The claim states above are enforced by one pure function, `transition(status, event)` in `packages/payout-workflow/src/domain/claim-lifecycle.ts`, built from two plain tables: the events that move each state, and the events each state has already absorbed. It returns `Result<{ status, changed }, TransitionRejection>`, the same shape the ledger uses.
+- **No state-machine library in the backend.** XState was considered and kept for the slice 4 frontend only. Temporal already runs the process (timers, retries, history); the backend only needs "is this event allowed here", which a table answers and a test can enumerate. The full status × event matrix (56 cells: `paid` and `failed` each split in two) is written out in the test as the spec.
+- **Slice 1 states only:** `reversed` and post-settlement adjustments arrive in slice 2 with their own rows.
+- **Repeats are values, conflicts are refusals.** Partner events are at-least-once and unordered, so a repeated or stale event returns `ok` with `changed: false`, and the caller posts nothing (L3). An event that contradicts the state returns `IllegalTransition { from, event }`. The two that matter most: `partner_paid` after `failed` (money may have moved after the reserve was released) and `partner_paid` from `requested` (money moved without a reserve). Both stop the workflow and alert.
+- **Partner confirmed is a flag, not a state.** `paid` carries `receiptVerified`: true from a signed webhook, false from an unsigned poll answer. A later signed webhook upgrades it; a later poll never downgrades it. `reconciled` settles only a verified `paid`, otherwise `ReceiptNotVerified`.
+- **`failed` records its path.** `failed` carries `reason`: `reserve_refused` (nothing was ever sent) or `partner_failed` (reserved, then the partner failed it). Each path absorbs only its own events. A partner event or a `reserved` after a refused reserve is an `IllegalTransition`, because it means a payout exists that we never reserved. Found in review: one shared no-op list for `failed` had hidden that case.
+- **Persistence comes with `PayoutWorkflow`:** the claim status table is written only through this function.
+
+```mermaid
+stateDiagram-v2
+  [*] --> requested
+  requested --> reserved: reserved
+  requested --> failed: reserve_refused
+  reserved --> payout_unknown: submit_unknown
+  reserved --> paid: partner_paid
+  reserved --> failed: partner_failed
+  payout_unknown --> paid: partner_paid
+  payout_unknown --> failed: partner_failed
+  paid --> paid: partner_paid (receipt now verified)
+  paid --> settled: reconciled (verified receipt only)
+  settled --> [*]
+  failed --> [*]
+```
+
+## Addendum 2026-12-01: claim records and the L1 guard (plan 04a)
+- **Two append-only tables** (`0002_claims.sql`): `claims` (one row per claim: scope, currency, amount; the primary key is the second de-duplication guard after the workflow id) and `claim_transitions` (`claim_id, seq, from_state, event, to_state`, plus `receipt_verified` for `paid` and `failure_reason` for `failed`). Current status = the highest `seq`; no rows = `requested`. Same append-only triggers as 0001; CHECK lists tied to the TypeScript lists by the schema-agreement test.
+- **Status is written only through `transition()`.** `Ledger.applyClaimEvent` takes a per-claim advisory lock (a two-int keyspace of its own, so no scope name can share its key), reads the latest row, applies `transition()`, and stores a row only when the status changed. The lifecycle module moved from `payout-workflow` into the ledger domain so this is one database transaction; `payout-workflow` re-exports it. SQL backstops: the detail CHECK, `failure_reason = event`, and the `(claim_id, seq)` key; the full transition table is not repeated in SQL.
+- **L1 in the ledger, not only in the workflow.** Every posting with a claim id that touches `reserved` takes the claim lock (order: scopes, then claim) and needs the opened claim (`UnknownClaim` otherwise). It must move exactly the claim's amount, in its currency and scope (`ClaimMismatch`), and the claim's **cumulative** totals must stay within bounds: ever set aside ≤ amount (`ClaimOverReserved`), ever left ≤ ever set aside (`ClaimNotReserved`). So one reserve and one exit per claim: a second settle, a release after a settle, a settle without a reserve, a second reserve, and reserve → settle → reserve → settle are all refused and rolled back. Checking the net balance alone was not enough (it resets after an exit; found in review).
+- **Settle key per partner payout.** `settle:<claimId>:<payoutId>`, not `settle:<claimId>`: with one key per claim, a second partner payout would replay silently; with a key per payout, it hits the guard and surfaces. Release stays `release:<claimId>`.
+- **Settle and release postings.** Settle: `reserved → released` (`unused` unchanged). Release: `reserved → source` (`unused` back up, the cap is restored).
