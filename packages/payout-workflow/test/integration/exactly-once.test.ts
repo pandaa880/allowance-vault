@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
-import type { PayoutStore } from '@allowance-vault/mock-partner';
+import { serveMockPartner, type PayoutStore } from '@allowance-vault/mock-partner';
 import { ApplicationFailure, WorkflowFailedError } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
@@ -26,7 +26,6 @@ import {
   type ScenarioOptions,
   type WorkerProcess,
 } from '../support/harness.js';
-import { serveOverHttp } from '../support/http.js';
 
 // FR-20 and FR-22 (slice 1, "paid exactly once"): each test ends by checking the three places a
 // double payout would show: the partner's payouts for the reference, the ledger's period totals
@@ -186,7 +185,7 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
       partner: { mode: 'strong', timeout: 'hang' },
       timing: { ...FAST, submitTimeoutMs: 2_000 },
     });
-    const http = await serveOverHttp(t.partner.app);
+    const http = await serveMockPartner(t.partner);
     const claim = await fundedClaim(ledger, 4_567_890n);
     let first: WorkerProcess | undefined;
     try {
