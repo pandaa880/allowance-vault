@@ -60,6 +60,11 @@ export {
   type MockPartnerConfig,
   type MockPartnerHandle,
 } from './infrastructure/hono-server.js';
+export {
+  serveMockPartner,
+  type ServedMockPartner,
+  type ServeOptions,
+} from './infrastructure/http-server.js';
 export { InMemoryPayoutStore } from './infrastructure/in-memory-payout-store.js';
 export {
   MockPartnerClient,

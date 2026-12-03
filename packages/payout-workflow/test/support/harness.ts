@@ -1,0 +1,185 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  createFakeClaimSource,
+  type ClaimReleased,
+  type FakeSourceKnobs,
+} from '@allowance-vault/events';
+import type { Ledger } from '@allowance-vault/ledger';
+import {
+  createMockPartner,
+  MockPartnerClient,
+  type FetchLike,
+  type MockPartnerConfig,
+} from '@allowance-vault/mock-partner';
+import { TestWorkflowEnvironment } from '@temporalio/testing';
+import type { Worker, WorkflowBundle } from '@temporalio/worker';
+import type { PayoutClaim, PayoutTiming } from '../../src/domain/payout.js';
+import { createPayoutActivities } from '../../src/application/activities.js';
+import {
+  createPayoutWorker,
+  createTemporalClaimStarter,
+} from '../../src/infrastructure/temporal.js';
+
+/** The throwaway test Postgres from docker compose (same default as the ledger's tests). */
+export const databaseUrl: string =
+  process.env['DATABASE_URL'] ?? 'postgres://vault:vault@localhost:54329/vault_test';
+
+/**
+ * A local Temporal dev server. Uses `TEMPORAL_CLI_PATH` when set (a local install), otherwise the
+ * SDK downloads the CLI once and caches it (CI).
+ */
+export function startTemporal(): Promise<TestWorkflowEnvironment> {
+  const path = process.env['TEMPORAL_CLI_PATH'];
+  return TestWorkflowEnvironment.createLocal(
+    path ? { server: { executable: { type: 'existing-path', path } } } : {},
+  );
+}
+
+/** Test timings: seconds, not minutes. The stuck limit is out of reach unless a test lowers it. */
+export const FAST: PayoutTiming = {
+  notFoundWindowMs: 5_000,
+  pollIntervalMs: 200,
+  stuckAfterMs: 60_000,
+  submitTimeoutMs: 5_000,
+  maxPollIntervalMs: 1_000,
+  maxPayCalls: 3,
+};
+
+/** A claim of an unequal, recognisable amount in a freshly funded period of its own. */
+export async function fundedClaim(ledger: Ledger, amount = 1_234_567n): Promise<PayoutClaim> {
+  const scope = `period-${randomUUID()}`;
+  const funded = await ledger.fundAllowance({
+    idempotencyKey: randomUUID(),
+    scope,
+    currency: 'USDC',
+    amount: 10_000_000n,
+  });
+  if (!funded.ok) throw new Error(`funding failed: ${funded.error.kind}`);
+  return { claimId: randomUUID(), scope, currency: 'USDC', amount: amount.toString() };
+}
+
+export const releasedEvent = (claim: PayoutClaim): ClaimReleased => ({ ...claim });
+
+export interface WorkerProcessOptions {
+  readonly env: TestWorkflowEnvironment;
+  readonly taskQueue: string;
+  readonly bundlePath: string;
+  readonly partnerUrl: string;
+}
+
+export interface WorkerProcess {
+  /** Sends SIGKILL: no shutdown, no cleanup, the pay call in flight is simply gone. */
+  kill(): Promise<void>;
+}
+
+const support = (file: string): string => fileURLToPath(new URL(file, import.meta.url));
+
+/**
+ * Runs a payout worker in a child Node process (see `worker-process.ts`) and resolves once it is
+ * polling. Node runs the TypeScript sources itself: its type transform plus `ts-resolve.mjs`.
+ */
+export async function startWorkerProcess(options: WorkerProcessOptions): Promise<WorkerProcess> {
+  const child = spawn(
+    process.execPath,
+    [
+      '--experimental-transform-types',
+      '--disable-warning=ExperimentalWarning',
+      '--import',
+      pathToFileURL(support('./ts-resolve.mjs')).href,
+      support('./worker-process.ts'),
+    ],
+    {
+      env: {
+        ...process.env,
+        TEMPORAL_ADDRESS: options.env.address,
+        TEMPORAL_NAMESPACE: options.env.namespace ?? 'default',
+        TASK_QUEUE: options.taskQueue,
+        WORKFLOW_BUNDLE_PATH: options.bundlePath,
+        PARTNER_URL: options.partnerUrl,
+        DATABASE_URL: databaseUrl,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  );
+  const exited = once(child, 'exit');
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (chunk.toString().includes('ready')) resolve();
+    });
+    void exited.then(([code]) => reject(new Error(`worker process exited early (${code})`)));
+  });
+  return {
+    async kill() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
+export interface ScenarioOptions {
+  readonly env: TestWorkflowEnvironment;
+  readonly bundle: WorkflowBundle;
+  readonly ledger: Ledger;
+  readonly partner: MockPartnerConfig;
+  readonly timing?: Partial<PayoutTiming>;
+  readonly knobs?: FakeSourceKnobs;
+  /** Runs after each pay call reached the partner (and before the caller sees the reply). */
+  readonly afterPayCall?: (call: number) => Promise<void>;
+  /** Pay calls (1-based) lost on the way: the partner never sees them, the caller gets an error. */
+  readonly lostPayCalls?: ReadonlySet<number>;
+}
+
+/**
+ * One isolated payout setup: its own task queue, an in-process mock partner reached through an
+ * injected `fetch` (no sockets: a `drop` fault surfaces as a transport error after the debit), the
+ * fake source and a way to start workers.
+ */
+export function scenario(options: ScenarioOptions) {
+  const { env, bundle, ledger, timing = FAST } = options;
+  const taskQueue = `payouts-${randomUUID()}`;
+  const partner = createMockPartner(options.partner);
+
+  let payCalls = 0;
+  const fetch: FetchLike = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method !== 'POST') return partner.app.fetch(request);
+    payCalls += 1;
+    const call = payCalls;
+    if (options.lostPayCalls?.has(call)) throw new TypeError('fetch failed: lost on the way');
+    try {
+      return await partner.app.fetch(request);
+    } finally {
+      await options.afterPayCall?.(call);
+    }
+  };
+  const client = new MockPartnerClient({
+    baseUrl: 'http://mock-partner.test',
+    timeoutMs: 1_000,
+    fetch,
+  });
+  const starter = createTemporalClaimStarter({ client: env.client.workflow, taskQueue, timing });
+  const source = createFakeClaimSource({
+    starter,
+    ...(options.knobs ? { knobs: options.knobs } : {}),
+  });
+
+  return {
+    taskQueue,
+    partner,
+    source,
+    /** The activities as a worker runs them, for calling one directly (as reconciliation would). */
+    activities: createPayoutActivities({ ledger, partner: client }),
+    newWorker: (): Promise<Worker> =>
+      createPayoutWorker({
+        connection: env.nativeConnection,
+        taskQueue,
+        workflowBundle: bundle,
+        ledger,
+        partner: client,
+      }),
+  };
+}
