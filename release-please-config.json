@@ -3,6 +3,7 @@
   "release-type": "simple",
   "bootstrap-sha": "a331533b237e547e8120e0a6ce37a63da42fce0f",
   "bump-minor-pre-major": true,
+  "initial-version": "0.1.0",
   "include-component-in-tag": false,
   "packages": {
     ".": {
