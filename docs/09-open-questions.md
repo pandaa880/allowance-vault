@@ -319,7 +319,19 @@ is also what interviewers probe.
 2. How does the README word the boundary?
 3. Is a server-restart test worth adding?
 
-**Your answer:** `[YOU]`
+**Decided (2026-12-07, the user accepted the proposal written after slice 1):**
+1. Injected in slice 1: debit then a lost reply (strong and weak partner), a weak partner's
+   enquiry lagging its writes, a weak partner forgetting the reference and paying twice, SIGKILL of
+   the worker process after the debit, a pay call lost before the partner, duplicate / lost /
+   redelivered events, a re-run after the workflow history is gone, over-cap reserve, partner
+   failure, a partner that keeps losing payouts. Not injected: Temporal server loss, Postgres loss
+   or failover, a network split, a lying partner, partner key expiry, webhooks, clock skew, load.
+2. The README states two guarantees: the workflow never repeats a pay call on an unknown outcome,
+   and the ledger books at most one payout per claim. A partner paying twice on its own is caught
+   (second settle refused), not prevented. L1 in `05-invariants.md` is reworded to match.
+3. Yes, in slice 2: it needs a persistent dev server, more setup than the slice 1 docs carry.
+
+**Your answer in your own words:** `[YOU]`
 
 ## OQ-13 · How do you know a claim is stuck? (R21)
 **Concept: observability.** The three tools are logs (what happened), metrics (how often, how long),

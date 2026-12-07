@@ -3,6 +3,15 @@
 One short entry per session or PR: the goal, what AI did, what was decided, and what was changed by
 hand. Details live in the ADRs and plans. Newest first.
 
+## 2026-12-07 — Slice 1 write-up (v0.1.0)
+- **Goal:** say in the README what "paid exactly once" proves and what it does not (OQ-12).
+- **AI:** Claude Code listed the failures the tests inject and the ones they don't, found that L1
+  claimed more than slice 1 proves (a faulty partner can still pay twice; the ledger refuses the
+  second settle), and wrote the README section, diagram and reworded L1.
+- **Decided (user):** accepted the proposed boundary wording, the L1 rewording, and a
+  server-restart test in slice 2.
+- **By hand:** `[YOU: what you reviewed or changed]`
+
 ## 2026-12-01 — Payout workflow and fake event source (PR 04b)
 - **Goal:** close slice 1: `PayoutWorkflow(claimId)` pays exactly once through timeouts after a
   debit, a lagging partner, a forgotten reference and a stopped worker (FR-20, FR-22).

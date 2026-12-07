@@ -34,7 +34,7 @@ faults. Each gets a name and a failing test first.
 
 | # | Invariant | Slice |
 |---|---|---|
-| L1 | Paid at most once: one claim id produces at most one partner payout, whatever the retries, crashes or duplicate webhooks | 1 |
+| L1 | Booked at most once: the ledger releases at most one payout per claim id, whatever the retries, crashes or duplicate events; a second payout's settle is refused and the claim stops for a person. The workflow never repeats a pay call on an unknown outcome (only on "not found" after the window, same key and reference, at most 3 calls). A partner paying twice on its own is caught here, not prevented; reconciliation is L6 (reworded 2026-12-07, OQ-12) | 1 |
 | L2 | Every ledger transaction balances (debits = credits) and entries are append-only | 1 |
 | L3 | An idempotency key replayed with a different request hash is rejected | 1 |
 | L4 | Money is conserved as flows, per claim (reserved ends in exactly one of released or refunded) and per period (authorized = unused + reserved + released + refunded + fx_adjustment); no wording depends on where funds sit (ADR 0012, proposed) | 2 |
