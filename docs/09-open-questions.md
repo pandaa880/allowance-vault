@@ -329,7 +329,8 @@ is also what interviewers probe.
 2. The README states two guarantees: the workflow never repeats a pay call on an unknown outcome,
    and the ledger books at most one payout per claim. A partner paying twice on its own is caught
    (second settle refused), not prevented. L1 in `05-invariants.md` is reworded to match.
-3. Yes, in slice 2: it needs a persistent dev server, more setup than the slice 1 docs carry.
+3. Optional, in the backlog: it tests our infrastructure, not the payout logic, and needs a
+   persistent dev server. Partner faults are out of scope (ADR 0011 addendum 2026-12-07).
 
 **Your answer in your own words:** `[YOU]`
 

@@ -8,8 +8,9 @@ hand. Details live in the ADRs and plans. Newest first.
 - **AI:** Claude Code listed the failures the tests inject and the ones they don't, found that L1
   claimed more than slice 1 proves (a faulty partner can still pay twice; the ledger refuses the
   second settle), and wrote the README section, diagram and reworded L1.
-- **Decided (user):** accepted the proposed boundary wording, the L1 rewording, and a
-  server-restart test in slice 2.
+- **Decided (user):** accepted the proposed boundary wording and the L1 rewording; the partner's
+  behaviour is a fixed assumption, so its own faults are out of scope and FR-23 is trimmed (ADR
+  0011 addendum); a server-restart test is optional (backlog).
 - **By hand:** `[YOU: what you reviewed or changed]`
 
 ## 2026-12-01 — Payout workflow and fake event source (PR 04b)

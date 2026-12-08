@@ -58,14 +58,14 @@ sequenceDiagram
 - **A duplicate or lost `ClaimReleased` event pays nothing extra:** a second start for the same
   claim is rejected, and a redelivery after a loss pays once.
 
-**What it does not cover yet:**
-- A partner that pays twice on its own (for example after losing its idempotency record) is
-  caught when the second payout's settle is refused, not prevented; reconciliation against the
-  partner's statement is slice 2.
-- A partner that lies (`paid` without paying, or the reverse).
+**What it assumes and does not cover:**
+- **The partner behaves as documented:** it honours idempotency keys, ends each payout as `paid`
+  or `failed`, and signs its webhooks. Its own faults (paying twice on its own, lying about a
+  payout, losing keys) are out of scope; if it does pay twice, the ledger still refuses the second
+  settle, so the extra payout shows up instead of being booked.
 - Losing the Temporal server, losing Postgres, or a network split between them: the tests kill
-  the worker, not the infrastructure. A server-restart test is planned for slice 2.
-- Signed webhooks from the partner, partner key expiry after 24 h, clock skew and load.
+  the worker, not the infrastructure.
+- Webhooks (slice 2), clock skew and load.
 
 **Tested by** 12 integration tests on a real Temporal dev server and Postgres
 ([`exactly-once.test.ts`](packages/payout-workflow/test/integration/exactly-once.test.ts)),

@@ -168,3 +168,16 @@ exposure. Both defaults above are placeholders, not industry standards.
   payout X". Signed receipts need a key pair the chain can check (Ed25519, slice 3, FR-26).
 - Delivery runs in the background: a slow or failing receiver never delays or fails the payout
   response. Every non-2xx answer is retried (5 s, 5 min, 30 min, 2 h, 5 h, then 10 h) for up to 72 h.
+
+## Addendum 2026-12-07: partner behaviour is a fixed assumption
+- **Decision (user):** we don't control the partner, so its behaviour is a stated assumption, not
+  something we keep testing against: it honours idempotency keys, ends each payout as `paid` or
+  `failed`, and signs its webhooks (strong mode). The weak mode stays as built in slice 1 and gets
+  no new scenarios.
+- **Out of scope:** the partner paying twice on its own, lying about a payout, or losing keys.
+  The ledger's L1 check stays as a backstop: a second payout's settle is refused, so it shows up
+  instead of being booked.
+- **Still built (our code):** webhook receiver with signature checks and its faults (duplicate,
+  out of order, bad signature), FX quote and re-confirm (FR-24), reversal booking (FR-25), a
+  minimal ledger-vs-statement reconciliation report (FR-27), signed receipts (FR-26).
+- FR-23 is trimmed to match; "5xx then success" is covered by the unknown-outcome path.
