@@ -119,7 +119,7 @@ as decisions.
 ```text
 programs/allowance-vault/   Anchor program (template sample until slice 3). tests/ = Rust LiteSVM tests.
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
-packages/                   planned: ledger, payout-workflow, mock-partner, events (slice 1);
+packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
                             client (slice 3); ui (slice 4). See packages/README.md.
 docs/                       design docs, ADRs, threat model, invariants, build log.
 .github/workflows/ci.yml    Rust fmt + clippy (untested until the first push).

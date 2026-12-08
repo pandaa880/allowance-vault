@@ -15,7 +15,7 @@ attempt worked (OQ-01). The same slice must also cope with a source that repeats
 loses `ClaimReleased` events (OQ-03), and with a user who taps twice (OQ-02).
 
 Constraints: slice 1 is off-chain only; the partner is a mock (legal guardrail); free-tier
-hosting; invariants L1 (paid at most once), L2 (balanced, append-only) and L3 (key replay with a
+hosting; invariants L1 (booked at most once, reworded 2026-12-07), L2 (balanced, append-only) and L3 (key replay with a
 different request is rejected) in `../05-invariants.md`.
 
 ## Options
@@ -175,9 +175,10 @@ exposure. Both defaults above are placeholders, not industry standards.
   `failed`, and signs its webhooks (strong mode). The weak mode stays as built in slice 1 and gets
   no new scenarios.
 - **Out of scope:** the partner paying twice on its own, lying about a payout, or losing keys.
-  The ledger's L1 check stays as a backstop: a second payout's settle is refused, so it shows up
-  instead of being booked.
+  The ledger's L1 check stays as a backstop: any attempt to settle a second payout for a
+  claim is refused. Finding such payouts is the slice 2 reconciliation report.
 - **Still built (our code):** webhook receiver with signature checks and its faults (duplicate,
   out of order, bad signature), FX quote and re-confirm (FR-24), reversal booking (FR-25), a
   minimal ledger-vs-statement reconciliation report (FR-27), signed receipts (FR-26).
-- FR-23 is trimmed to match; "5xx then success" is covered by the unknown-outcome path.
+- FR-23 is trimmed to match. "5xx then success" needs no own test: a 5xx is read as an unknown
+  outcome (unit-tested mapping), the path the integration tests cover with dropped replies.
