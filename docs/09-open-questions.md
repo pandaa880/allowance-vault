@@ -319,7 +319,27 @@ is also what interviewers probe.
 2. How does the README word the boundary?
 3. Is a server-restart test worth adding?
 
-**Your answer:** `[YOU]`
+**Decided (2026-12-07, the user accepted the proposal written after slice 1):**
+1. Injected in slice 1 (strong mock partner = honours idempotency keys; weak = dedupes by reference
+   only and its lookup lags its writes): the partner takes the money and the reply is lost (both
+   modes); the weak lookup answering "not found" inside the waiting window; the weak partner
+   forgetting the reference so our second pay call pays again (shows the ledger backstop); SIGKILL
+   of the worker process after the debit; a pay call lost before it reaches the partner; duplicate,
+   dropped and redelivered events (fake source); a second run after the old run's history is gone
+   (simulated with another workflow id, on an already-paid claim); over the cap; partner failure;
+   a payout that stays pending (stuck flag); a partner that keeps losing payouts (stops at 3 pay
+   calls). Not injected: Temporal server loss, Postgres loss or failover, a network split, transient
+   database errors, a partner paying twice on its own or lying (out of scope: partner behaviour is a
+   fixed assumption, ADR 0011 addendum), webhooks, real chain events, real-length waiting windows,
+   clock skew, load.
+2. The README states three guarantees: the workflow never pays again on an unknown outcome (at most
+   3 pay calls, the first included); the ledger books at most one payout per claim (a second settle
+   is refused); a duplicate or lost event pays nothing extra. L1 in `05-invariants.md` is reworded
+   to match.
+3. Optional, in the backlog: it tests our infrastructure, not the payout logic, and needs a
+   persistent dev server. Partner faults are out of scope (ADR 0011 addendum 2026-12-07).
+
+**Your answer in your own words:** `[YOU]`
 
 ## OQ-13 · How do you know a claim is stuck? (R21)
 **Concept: observability.** The three tools are logs (what happened), metrics (how often, how long),

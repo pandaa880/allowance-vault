@@ -30,11 +30,11 @@ change, and assert I2–I5 and I11–I13 after every step.
 
 ### Off-chain invariants (slices 1–2)
 Property tests (fast-check) assert these after every step of a random sequence of events and
-faults. Each gets a name and a failing test first.
+faults (L1's workflow rules are covered by Temporal integration tests instead). Each gets a name and a failing test first.
 
 | # | Invariant | Slice |
 |---|---|---|
-| L1 | Paid at most once: one claim id produces at most one partner payout, whatever the retries, crashes or duplicate webhooks | 1 |
+| L1 | Booked at most once: the ledger settles (books as paid) at most one payout per claim id, whatever the retries, crashes or duplicate events; any attempt to settle a second payout is refused. The workflow never pays again on an unknown outcome: only on "not found" after the waiting window, when no payout was ever named, with the same reference and key, and at most 3 pay calls in total, the first included. A partner paying twice on its own is caught by this check, not prevented; finding such payouts is reconciliation (FR-27 in slice 2, L6 in slice 3). Workflow rules are tested by Temporal integration tests (reworded 2026-12-07, OQ-12) | 1 |
 | L2 | Every ledger transaction balances (debits = credits) and entries are append-only | 1 |
 | L3 | An idempotency key replayed with a different request hash is rejected | 1 |
 | L4 | Money is conserved as flows, per claim (reserved ends in exactly one of released or refunded) and per period (authorized = unused + reserved + released + refunded + fx_adjustment); no wording depends on where funds sit (ADR 0012, proposed) | 2 |
