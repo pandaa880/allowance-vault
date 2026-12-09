@@ -66,21 +66,27 @@ interface InternalDelivery {
 type PostOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 function buildEvent(payout: Payout, eventId: string, createdAt: number): WebhookEvent | undefined {
-  if (payout.status !== 'paid' && payout.status !== 'failed') {
-    return undefined;
-  }
-  return {
-    id: eventId,
-    type: payout.status === 'paid' ? 'payout.paid' : 'payout.failed',
-    createdAt,
-    data: {
-      payoutId: payout.id,
-      reference: payout.reference,
-      status: payout.status,
-      amount: payout.amount,
-      currency: payout.currency,
-    },
+  const data = {
+    payoutId: payout.id,
+    reference: payout.reference,
+    amount: payout.amount,
+    currency: payout.currency,
   };
+  if (payout.status === 'paid') {
+    return { id: eventId, type: 'payout.paid', createdAt, data: { ...data, status: 'paid' } };
+  }
+  if (payout.status === 'failed') {
+    return { id: eventId, type: 'payout.failed', createdAt, data: { ...data, status: 'failed' } };
+  }
+  if (payout.status === 'reversed' && payout.reversalReason !== undefined) {
+    return {
+      id: eventId,
+      type: 'payout.reversed',
+      createdAt,
+      data: { ...data, status: 'reversed', reason: payout.reversalReason },
+    };
+  }
+  return undefined;
 }
 
 function defaultSchedule(fn: () => void | Promise<void>, ms: number): void {

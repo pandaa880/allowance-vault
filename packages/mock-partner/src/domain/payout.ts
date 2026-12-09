@@ -10,6 +10,9 @@ export type PartnerMode = (typeof PARTNER_MODES)[number];
 export const TIMEOUT_FAULTS = ['none', 'drop', 'hang'] as const;
 export type TimeoutFault = (typeof TIMEOUT_FAULTS)[number];
 
+export const REVERSAL_REASONS = ['bank_return', 'partner_recall', 'other'] as const;
+export type ReversalReason = (typeof REVERSAL_REASONS)[number];
+
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 export const DEFAULT_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -26,6 +29,12 @@ export interface Payout {
   readonly status: PayoutStatus;
   readonly metadata: PayoutMetadata;
   readonly createdAt: number;
+  /** Set when the payout was bound to a quote: the partner honours that quote's INR amount. */
+  readonly quoteId?: string | undefined;
+  readonly targetAmount?: string | undefined;
+  readonly targetCurrency?: string | undefined;
+  readonly reversedAt?: number | undefined;
+  readonly reversalReason?: ReversalReason | undefined;
 }
 
 export interface CreatePayoutRequest {
@@ -33,6 +42,7 @@ export interface CreatePayoutRequest {
   readonly currency: string;
   readonly reference: string;
   readonly metadata: PayoutMetadata;
+  readonly quoteId?: string | undefined;
 }
 
 export interface SubmitPayoutIntent {
@@ -40,6 +50,7 @@ export interface SubmitPayoutIntent {
   readonly amount: string;
   readonly currency: string;
   readonly reference: string;
+  readonly quoteId?: string | undefined;
   readonly metadata?: Readonly<Record<string, unknown>> | undefined;
 }
 

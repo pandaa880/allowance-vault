@@ -1,12 +1,18 @@
 import { Hono, type Context } from 'hono';
 import type { PayoutStore } from '../application/ports.js';
 import { createPayoutService, type HttpResponseResult } from '../application/payout-service.js';
+import { parseReversalRequest } from '../application/schemas.js';
+import type { ReverseError } from '../domain/errors.js';
 import {
   TIMEOUT_FAULTS,
   type NewPayoutOutcome,
   type PartnerMode,
+  type Payout,
+  type ReversalReason,
   type TimeoutFault,
 } from '../domain/payout.js';
+import type { FxConfig } from '../domain/quote.js';
+import type { Result } from '../domain/result.js';
 import { InMemoryPayoutStore } from './in-memory-payout-store.js';
 import { createWebhookSender, type WebhookSenderConfig } from './webhook-sender.js';
 
@@ -36,6 +42,11 @@ export interface MockPartnerConfig {
   readonly webhook?: WebhookSenderConfig;
   readonly store?: PayoutStore;
   readonly newPayoutId?: () => string;
+  readonly newQuoteId?: () => string;
+  /** Rate, spread and quote lifetime; any field left out takes its default (ADR 0014). */
+  readonly fx?: Partial<FxConfig>;
+  /** Mounts `POST /_admin/payouts/:id/reverse`. Off by default. */
+  readonly admin?: boolean;
   readonly onExecute?: (ctx: {
     readonly reference: string;
     readonly idempotencyKey: string | undefined;
@@ -45,6 +56,9 @@ export interface MockPartnerConfig {
 export interface MockPartnerHandle {
   readonly app: Hono<{ Bindings: NodeHttpBindings }>;
   readonly store: PayoutStore;
+  /** Test hook: moves the base rate for quotes created afterwards; bound quotes keep theirs. */
+  setBaseRate(paisePerUsdc: bigint): void;
+  reversePayout(id: string, reason: ReversalReason): Promise<Result<Payout, ReverseError>>;
   forgetKey(key: string): Promise<void>;
   forgetReference(reference: string): Promise<void>;
   abortHangingRequests(): void;
@@ -76,6 +90,8 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     mode: config.mode,
     store,
     newPayoutId: config.newPayoutId ?? defaultNewId,
+    ...(config.newQuoteId ? { newQuoteId: config.newQuoteId } : {}),
+    ...(config.fx ? { fx: config.fx } : {}),
     ...(config.now ? { now: config.now } : {}),
     ...(config.keyTtlMs !== undefined ? { keyTtlMs: config.keyTtlMs } : {}),
     ...(config.enquiryNotFoundDelayMs !== undefined
@@ -195,6 +211,49 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     return sendOutcome(c, outcome);
   });
 
+  app.post('/quotes', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json(
+        { error: { code: 'validation_error', message: 'request body must be valid JSON' } },
+        400,
+      );
+    }
+    return sendOutcome(c, await service.createQuote(rawBody));
+  });
+
+  app.get('/statements', async (c) => {
+    const result = await service.statement(c.req.query('from'), c.req.query('to'));
+    if (!result.ok) {
+      return sendOutcome(c, result.response);
+    }
+    return c.body(result.body, 200, { 'content-type': 'application/x-ndjson' });
+  });
+
+  if (config.admin === true) {
+    app.post('/_admin/payouts/:id/reverse', async (c) => {
+      let rawBody: unknown;
+      try {
+        rawBody = await c.req.json();
+      } catch {
+        rawBody = undefined;
+      }
+      const parsed = parseReversalRequest(rawBody);
+      if (!parsed.ok) {
+        return c.json({ error: { code: 'validation_error', message: parsed.message } }, 400);
+      }
+      const reversed = await service.reversePayout(c.req.param('id'), parsed.data.reason);
+      if (reversed.ok) {
+        return c.json(reversed.value, 200);
+      }
+      return reversed.error.kind === 'NotFound'
+        ? c.json({ error: { code: 'not_found', message: reversed.error.message } }, 404)
+        : c.json({ error: { code: 'invalid_state', message: reversed.error.message } }, 409);
+    });
+  }
+
   app.get('/payouts/:id', async (c) => {
     const outcome = await service.getPayoutById(c.req.param('id'));
     return sendOutcome(c, outcome);
@@ -208,6 +267,8 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
   return {
     app,
     store,
+    setBaseRate: (paisePerUsdc) => service.setBaseRate(paisePerUsdc),
+    reversePayout: (id, reason) => service.reversePayout(id, reason),
     forgetKey: (key) => service.forgetKey(key),
     forgetReference: (reference) => service.forgetReference(reference),
     abortHangingRequests,

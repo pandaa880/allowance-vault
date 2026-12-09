@@ -2,12 +2,15 @@ import type { EnquireError, SubmitError } from '../domain/errors.js';
 import type {
   PartnerCapabilities,
   Payout,
+  PayoutStatus,
+  ReversalReason,
   SubmitPayoutIntent,
   SubmitPayoutResult,
 } from '../domain/payout.js';
+import type { Quote } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
 
-export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 500;
+export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 422 | 500;
 
 export type IdempotencyRecord =
   | {
@@ -50,7 +53,8 @@ export interface PayoutStore {
     responseStatus: PartnerHttpStatus,
     responseBody: unknown,
   ): Promise<void>;
-  forgetIdempotencyKey(key: string): Promise<void>;
+  /** With `startedAt`, deletes only the claim this request made (same guard as `complete`). */
+  forgetIdempotencyKey(key: string, startedAt?: number): Promise<void>;
 
   savePayout(payout: Payout, options?: { readonly registerDedupe?: boolean }): Promise<void>;
   findPayoutById(id: string): Promise<Payout | undefined>;
@@ -58,7 +62,32 @@ export interface PayoutStore {
   findDedupedPayoutByReference(reference: string): Promise<Payout | undefined>;
   listPayoutsByReference(reference: string): Promise<readonly Payout[]>;
   forgetReferenceDedupe(reference: string): Promise<void>;
+  listPayouts(): Promise<readonly Payout[]>;
+
+  saveQuote(quote: Quote): Promise<void>;
+  findQuote(id: string): Promise<Quote | undefined>;
+  isQuoteConsumed(quoteId: string): Promise<boolean>;
+  /**
+   * Marks a quote as spent by one payout. Atomic check-and-set: the first caller gets `true`, every
+   * later caller gets `false`, whatever the payout. Call it right before `savePayout`.
+   */
+  consumeQuote(quoteId: string, payoutId: string): Promise<boolean>;
+  /**
+   * Moves a paid payout to reversed. Atomic: the state check and the write have no await between
+   * them, so two concurrent reversals cannot both win.
+   */
+  reversePayout(
+    id: string,
+    reason: ReversalReason,
+    reversedAt: number,
+  ): Promise<ReversePayoutOutcome>;
 }
+
+export type ReversePayoutOutcome =
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'invalid_state'; readonly status: PayoutStatus }
+  | { readonly kind: 'already_reversed'; readonly payout: Payout }
+  | { readonly kind: 'reversed'; readonly payout: Payout };
 
 /** Outbound payout event port. `publish` returns at once; delivery happens in the background. */
 export interface PayoutEventSink {
