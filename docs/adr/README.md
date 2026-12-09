@@ -18,7 +18,7 @@ Write it when you decide, not after. Superseded ADRs stay, marked "Superseded by
 | [0011](0011-off-chain-payout-architecture.md) | Off-chain payout architecture (Temporal workflow, mock partner, idempotency keys) | accepted | 2026-11-24 |
 | [0012](0012-ledger-model.md) | Ledger model (double-entry, append-only, idempotency table, base units) | accepted | 2026-11-24 |
 | [0013](0013-node-runtime-and-dependency-versions.md) | Node runtime (24 now, 26 later) and exact dependency versions | accepted | 2026-11-26 |
-| [0014](0014-fx-quote-policy.md) | FX quote policy (re-quote on expiry, ±1 % consent band, sender carries a move after payout start) | accepted | 2026-12-09 |
+| [0014](0014-fx-quote-policy.md) | FX quote policy (re-quote on expiry, one-sided 1 % consent band, hold TTL, partner honours the quote) | accepted | 2026-12-09 |
 
 Slice 2 also adds an addendum to 0012 (reversals and the restore entry, 2026-12-09). Planned: transaction landing
 and durable-nonce stance (slice 3). v2+ notes (2026-11-20) are appended as "Update" sections to
