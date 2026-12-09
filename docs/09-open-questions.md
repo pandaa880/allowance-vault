@@ -287,7 +287,7 @@ detected by websocket push (poll as fallback), so the window is mostly chain fin
   payments received in forex market hours the same business day, else the next business day
   ([RBI](https://www.rbi.org.in/Scripts/bs_viewcontent.aspx?Id=4766)).
 - Wise to India: about 1 working day to the account; IMPS and UPI recipients usually instant
-  ([Wise](https://wise.com/help/articles/2932151/inr-transfers))..
+  ([Wise](https://wise.com/help/articles/2932151/inr-transfers)).
 - RDA timing: no source found that states a credit time ([RBI FAQ](https://www.rbi.org.in/Scripts/FS_FAQs.aspx?Id=112) describes the scheme only).
 
 

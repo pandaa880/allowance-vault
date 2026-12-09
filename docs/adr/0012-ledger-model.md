@@ -209,7 +209,7 @@ stateDiagram-v2
 - **Settle and release postings.** Settle: `reserved → released` (`unused` unchanged). Release: `reserved → source` (`unused` back up, the cap is restored).
 
 ## Addendum 2026-12-09: reversals and the restore entry (slice 2)
-Decided by the user on 2026-12-09. This answers OQ-05 (does a refund restore the cap) and the
+Decided 2026-12-09. This answers OQ-05 (does a refund restore the cap) and the
 `reversed` row left open in the 2026-11-30 addendum.
 
 **Reversals run in their own workflow.** Two triggers start the same `ReversalWorkflow`: the
@@ -274,6 +274,12 @@ for slice 2 (the mock reverses in full).
   reverse), post once; a reversal before `paid` is refused and later succeeds; `unused >= 0` still
   holds after a restore, and a restore never pushes `unused` above `authorized` (a reversal that
   settles after its period closed restores nothing); a reversal for a `failed` claim alerts and stops.
+- **`fx_adjustment` is a recorded fact, not a request.** `OverCommitted` guards requests (reserve,
+  generic postings). A post-start `fx_adjustment` (the partner debited more USDC than reserved,
+  ADR 0014) records what already happened, so it is exempt: it may push `unused` below zero. While
+  `unused < 0`, every new reserve in that period is refused. The deficit does not carry into the
+  next period (same reason as the restore rule). So the bound is: requests keep `0 <= unused`;
+  only an `fx_adjustment` can break it, and the report shows it.
 - **Easier:** the audit view shows each refund and each cap restore as separate entries.
 - **Harder:** one more account kind, one more migration (CHECK lists and the TypeScript list are tied
   by test), and a second workflow type to run and monitor.

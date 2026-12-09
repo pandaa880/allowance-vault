@@ -48,7 +48,10 @@ Options 1 and 3b together; after the payout starts, the partner honours the boun
 - **Before the payout starts:** an expired quote is re-quoted automatically. If the new rate is
   inside the band, the new quote is bound and the payout goes ahead. If it is outside, the claim
   goes to `fx_hold`. Nothing is sent while the claim is held. Ways out of `fx_hold`:
-  - `reconfirm` signal: the family accepts the new rate, which becomes the new anchor.
+  - `reconfirm` signal: the family accepts the rate it was shown, which becomes the new anchor.
+    The quote behind that rate has long expired, so the workflow never pays with it: it fetches a
+    fresh quote and runs the band check against the new anchor. Inside the band → pay; outside →
+    back to `fx_hold` (the hold TTL keeps running from the first hold).
   - `decline` signal, or the hold TTL ends (**24 h** default, per route, seconds in tests): the
     reserve is released (`reserved → source`, cap back) and the claim ends `failed` with reason
     `fx_declined` or `fx_hold_expired`. The workflow ends; no workflow waits longer than the TTL.
@@ -73,6 +76,9 @@ Options 1 and 3b together; after the payout starts, the partner honours the boun
   `fx_adjustment` against the **sender's** cap: the sender carries it (user decision, OQ-07). The
   ledger stays in USDC base units; quote and executed rate are stored on the claim for audit. The
   mock always debits the reserved amount, so this path is tested with a forced test case only.
+  If the cap is already used up, the adjustment still posts (a fact, not a request) and may leave
+  `unused` below zero for that period; new claims in the period are refused until then (ADR 0012
+  addendum 2026-12-09).
 - The core, not the policy, enforces conservation (ADR 0012); the policy returns decisions only
   (`proceed | hold | requote`). The band check compares against the family's confirmed rate, never
   against the previous quote, so repeated re-quotes cannot drift the rate step by step.
@@ -83,7 +89,7 @@ stateDiagram-v2
   quoted --> started: payout starts, quote valid
   quoted --> quoted: quote expired or quote_expired on pay, new rate inside band (re-quote)
   quoted --> fx_hold: new rate more than 1 % worse than confirmed
-  fx_hold --> quoted: reconfirm (new anchor)
+  fx_hold --> quoted: reconfirm (new anchor, fresh quote, band check)
   fx_hold --> failed: decline or hold TTL (reserve released)
   started --> [*]: partner honours the quote
   failed --> [*]
