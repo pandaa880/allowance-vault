@@ -20,6 +20,7 @@ import {
   CurrencyMismatch,
   IdempotencyConflict,
   InvalidAmount,
+  InvalidRequest,
   OverCommitted,
   OverRestored,
   type ClaimRejection,
@@ -27,7 +28,7 @@ import {
 } from '../domain/errors.js';
 import {
   assertBalanced,
-  assertRefundedDebitOnly,
+  assertCallerPosting,
   requestHash,
   summarize,
   touchedScopes,
@@ -481,24 +482,31 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   async function fxAdjustInTx(tx: LedgerTx, cmd: RecordFxAdjustmentInput): Promise<PostOutcome> {
     const claim = await tx.findClaim(cmd.claimId);
     if (!claim) return err({ kind: 'UnknownClaim', claimId: cmd.claimId });
-    if (cmd.amount < 1n || cmd.amount > claim.amount) {
-      throw new InvalidAmount(
-        `fx adjustment must be between 1 and the claim amount ${claim.amount}`,
-      );
+    if (cmd.amount > claim.amount) {
+      throw new InvalidAmount(`fx adjustment must not exceed the claim amount ${claim.amount}`);
     }
     await tx.lockScopes([claim.scope]);
     await tx.lockClaim(claim.claimId);
+    const request = fxAdjustmentRequest(claim, cmd);
+    // Replay first: a recorded adjustment stays replayable after the claim moves on (reversed).
+    const earlier = await tx.findIdempotencyKey(request.idempotencyKey);
+    if (earlier) {
+      if (earlier.requestHash !== requestHash(request)) {
+        throw new IdempotencyConflict(request.idempotencyKey);
+      }
+      return ok({ status: 'replayed', txnId: earlier.txnId });
+    }
     const { status } = await currentView(tx, claim.claimId);
     if (status.state !== 'paid' && status.state !== 'settled') {
       return err({ kind: 'ClaimNotPaid', claimId: claim.claimId });
     }
-    return ok(await post(tx, fxAdjustmentRequest(claim, cmd), { allowNegativeUnused: true }));
+    return ok(await post(tx, request, { allowNegativeUnused: true }));
   }
 
   const postTransaction: Ledger['postTransaction'] = async (input) => {
     const request = parsePostingRequest(input);
     assertBalanced(request.entries);
-    assertRefundedDebitOnly(request.entries);
+    assertCallerPosting(request);
     return rollbackOnRefusal(async () => ok(await repo.withTransaction((tx) => post(tx, request))));
   };
 
@@ -541,6 +549,11 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     applyClaimEvent: async (claimIdInput, eventInput) => {
       const claimId = parseClaimId(claimIdInput);
       const event = parseClaimEvent(eventInput);
+      // A reversal moves money (refund, restore) in the same transaction as the status change;
+      // applying the event alone would leave a `reversed` claim that was never refunded.
+      if (event.type === 'partner_reversed') {
+        throw new InvalidRequest('partner_reversed is applied only through reverseClaim');
+      }
       return repo.withTransaction(async (tx) => {
         await tx.lockClaim(claimId);
         if (!(await tx.findClaim(claimId))) return err({ kind: 'UnknownClaim', claimId });
@@ -577,6 +590,7 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
 
     recordFxAdjustment: async (input) => {
       const cmd = parseRecordFxAdjustment(input);
+      if (cmd.amount < 1n) throw new InvalidAmount('fx adjustment must be at least 1 base unit');
       return rollbackOnRefusal(() => repo.withTransaction((tx) => fxAdjustInTx(tx, cmd)));
     },
 

@@ -142,6 +142,8 @@ const ALREADY_APPLIED: Readonly<Record<Exclude<ClaimState, 'failed'>, readonly C
     fx_hold: ['reserved', 'fx_hold'],
     payout_unknown: ['reserved', 'submit_unknown', 'fx_hold', 'reconfirmed'],
     paid: ['reserved', 'submit_unknown', 'fx_hold', 'reconfirmed'],
+    // `partner_reversed` is absorbed by `settled`: settled is final, and `reverseClaim` records the
+    // reversal as a post-settlement adjustment (with refund and restore) instead of a new state.
     settled: [
       'reserved',
       'submit_unknown',

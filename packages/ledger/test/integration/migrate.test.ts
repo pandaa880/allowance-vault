@@ -149,5 +149,20 @@ describe('migrate() on an empty database', () => {
         ]),
       ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
     });
+
+    it('M4 rejects two rows that point at the same refund transaction', async () => {
+      const row = await adjustmentRow();
+      await expect(
+        fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          row.claimId,
+          `${row.partnerPayoutId}-other`,
+          'other',
+          row.refundTxnId,
+        ]),
+      ).rejects.toMatchObject({
+        code: UNIQUE_VIOLATION,
+        constraint: 'post_settlement_adjustments_refund_uq',
+      });
+    });
   });
 });

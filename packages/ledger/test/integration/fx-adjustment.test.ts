@@ -126,6 +126,23 @@ describe('recordFxAdjustment', () => {
     await expect(adjust(paid, CLAIM + 1n)).rejects.toBeInstanceOf(InvalidAmount);
   });
 
+  it('F7 replays a recorded adjustment after the claim was reversed, and refuses a changed amount', async () => {
+    const claim = await fx.paidClaim(CLAIM, CLAIM + HEADROOM);
+    const payoutId = randomUUID();
+    const first = valueOf(await adjust(claim, FX_LOSS, payoutId));
+    valueOf(await fx.reverse(claim));
+
+    const replay = await adjust(claim, FX_LOSS, payoutId);
+    expect(replay).toEqual(ok({ status: 'replayed', txnId: first.txnId }));
+    expect(await adjust(claim, FX_LOSS + 1n, payoutId)).toEqual(
+      err({ kind: 'IdempotencyConflict', idempotencyKey: `fx:${claim.claimId}:${payoutId}` }),
+    );
+    // A new payout id on the reversed claim is not a replay: the claim is no longer paid.
+    expect(await adjust(claim, FX_LOSS)).toEqual(
+      err({ kind: 'ClaimNotPaid', claimId: claim.claimId }),
+    );
+  });
+
   it('books a difference on a settled claim too', async () => {
     const claim = await fx.settledClaim(CLAIM, CLAIM + HEADROOM);
     expect(await adjust(claim, FX_LOSS)).toMatchObject({ ok: true, value: { status: 'created' } });

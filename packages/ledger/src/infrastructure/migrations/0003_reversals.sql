@@ -17,6 +17,9 @@ ALTER TABLE ledger.accounts ADD CONSTRAINT accounts_kind_ck CHECK (kind IN
 -- it under the scope lock (`OverRestored`), as it does for `OverCommitted`.
 ALTER TABLE ledger.journal_entries ADD CONSTRAINT journal_entries_refunded_debit_only_ck
   CHECK (NOT (direction = 'credit' AND account_id LIKE '%/refunded'));
+-- `fx_adjustment` likewise only grows: `unused` subtracts it, so a credit would manufacture cap.
+ALTER TABLE ledger.journal_entries ADD CONSTRAINT journal_entries_fx_adjustment_debit_only_ck
+  CHECK (NOT (direction = 'credit' AND account_id LIKE '%/fx_adjustment'));
 
 -- The claim state machine gains `fx_hold` (an FX quote is on hold) and `reversed` (a partner sent
 -- the payout back), their events, and the two failure reasons that end an FX hold.
@@ -49,6 +52,8 @@ CREATE TABLE ledger.post_settlement_adjustments (
   CONSTRAINT post_settlement_adjustments_pkey PRIMARY KEY (claim_id, partner_payout_id),
   CONSTRAINT post_settlement_adjustments_claim_fk FOREIGN KEY (claim_id) REFERENCES ledger.claims (claim_id),
   CONSTRAINT post_settlement_adjustments_refund_fk FOREIGN KEY (refund_txn_id) REFERENCES ledger.transactions (id),
+  -- One refund backs at most one adjustment record.
+  CONSTRAINT post_settlement_adjustments_refund_uq UNIQUE (refund_txn_id),
   CONSTRAINT post_settlement_adjustments_partner_payout_ck CHECK
     (partner_payout_id ~ '^[A-Za-z0-9._:-]{1,100}$'),
   CONSTRAINT post_settlement_adjustments_reason_ck CHECK

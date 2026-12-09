@@ -76,11 +76,53 @@ export function assertBalanced(entries: readonly EntryInput[]): void {
  * refund figure and erase the audit trail (ADR 0012 addendum 2026-12-09). The database repeats
  * this as `journal_entries_refunded_debit_only_ck`; this is the caller-facing refusal.
  */
-export function assertRefundedDebitOnly(entries: readonly EntryInput[]): void {
-  if (entries.some((e) => e.account.kind === 'refunded' && e.direction === 'credit')) {
+/**
+ * Kinds that record facts which only grow: refunds and FX differences. A credit would lower the
+ * figure, which for `refunded` erases the audit trail and for `fx_adjustment` manufactures cap
+ * (`unused` subtracts both). The database repeats both rules as CHECK constraints (0003).
+ */
+const DEBIT_ONLY_KINDS: ReadonlySet<AccountKind> = new Set(['refunded', 'fx_adjustment']);
+
+/**
+ * The only claim postings a caller may make, as [debited kind, credited kind]: reserve, settle and
+ * release. Refund, restore and FX postings for a claim are made only by `reverseClaim` and
+ * `recordFxAdjustment`, which check the claim's state first. Without this, a caller could debit
+ * `released` from `source` for a claim that was never paid, then refund and restore it: cap from
+ * nothing (found in review of 05b).
+ */
+const CALLER_CLAIM_SHAPES: readonly (readonly [AccountKind, AccountKind])[] = [
+  ['reserved', 'source'],
+  ['released', 'reserved'],
+  ['source', 'reserved'],
+];
+
+/** Idempotency keys the ledger builds itself; a caller pre-claiming one could block a reversal. */
+export const INTERNAL_KEY_PREFIXES = ['refund:', 'restore:', 'fx:'] as const;
+
+function isCallerClaimShape(entries: readonly EntryInput[]): boolean {
+  if (entries.length !== 2) return false;
+  const debit = entries.find((e) => e.direction === 'debit');
+  const credit = entries.find((e) => e.direction === 'credit');
+  if (!debit || !credit) return false;
+  return CALLER_CLAIM_SHAPES.some(
+    ([debited, credited]) => debit.account.kind === debited && credit.account.kind === credited,
+  );
+}
+
+/** Rules for postings that come from a caller (`postTransaction`), not from the ledger itself. */
+export function assertCallerPosting(request: PostingRequest): void {
+  if (
+    request.entries.some((e) => DEBIT_ONLY_KINDS.has(e.account.kind) && e.direction === 'credit')
+  ) {
+    throw new InvalidRequest('refunded and fx_adjustment can only be debited');
+  }
+  if (INTERNAL_KEY_PREFIXES.some((prefix) => request.idempotencyKey.startsWith(prefix))) {
     throw new InvalidRequest(
-      'refunded can only be debited; crediting it would erase the audit trail',
+      'idempotency keys starting with refund:, restore: or fx: are reserved',
     );
+  }
+  if (request.claimId !== null && !isCallerClaimShape(request.entries)) {
+    throw new InvalidRequest('a claim posting must be a reserve, settle or release');
   }
 }
 

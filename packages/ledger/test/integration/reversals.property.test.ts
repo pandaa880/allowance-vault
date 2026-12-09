@@ -47,6 +47,9 @@ const EVENTS: readonly ClaimEvent[] = [
   { type: 'reconciled' },
   { type: 'fx_hold' },
   { type: 'reconfirmed' },
+  { type: 'reserve_refused' },
+  { type: 'fx_declined' },
+  { type: 'fx_hold_expired' },
 ];
 
 type Command =
@@ -221,39 +224,60 @@ async function execute(world: World, command: Command): Promise<void> {
   }
 }
 
-/** The scope index a command may put an `fx_adjustment` entry into, or undefined. */
-function fxScopeOf(command: Command): number | undefined {
-  if (command.op === 'fx') return CLAIM_SCOPE[command.claim];
-  if (command.op !== 'generic') return undefined;
-  const touchesFx =
-    command.fxKind || command.debit === 'fx_adjustment' || command.credit === 'fx_adjustment';
-  return touchesFx ? command.scope : undefined;
-}
-
 interface Step {
   readonly world: World;
   readonly previous: readonly PeriodSummary[];
   readonly current: readonly PeriodSummary[];
-  /** Per scope: an fx adjustment may have been posted (so `unused` may legitimately be < 0). */
-  readonly fxTouched: readonly boolean[];
+}
+
+/** P1 and P2 for one scope, after one step. */
+function expectScopeInvariants(previous: PeriodSummary | undefined, s: PeriodSummary): void {
+  // `unused <= authorized` holds while every other account is non-negative; a raw generic posting
+  // without a claim can credit `reserved` or `released` below zero.
+  const othersNonNegative =
+    s.reserved >= 0n && s.released >= 0n && s.refunded >= 0n && s.fxAdjustment >= 0n;
+  // Read from state, not from the commands tried: a refused fx posting changes nothing.
+  const fxRan = s.fxAdjustment > 0n;
+  expect({
+    summary: s,
+    refundedMonotonic: s.refunded >= (previous?.refunded ?? 0n),
+    restoredWithinRefunded: s.restored <= s.refunded,
+    unusedNotNegative: fxRan || s.unused >= 0n,
+    unusedWithinAuthorized: !othersNonNegative || s.unused <= s.authorized,
+  }).toMatchObject({
+    refundedMonotonic: true,
+    restoredWithinRefunded: true,
+    unusedNotNegative: true,
+    unusedWithinAuthorized: true,
+  });
+}
+
+/** P3 for the whole world, after one step. */
+async function expectJournalInvariants(world: World): Promise<void> {
+  const { rows } = await pool.query(inspect.unbalancedTxns, [[...world.scopes]]);
+  expect(rows).toEqual([]);
+  for (const claim of world.claims) {
+    const refunds = await countOf(pool, inspect.claimTxnRows, [claim.claimId, 'refund']);
+    const restores = await countOf(pool, inspect.claimTxnRows, [claim.claimId, 'restore']);
+    expect(refunds).toBeLessThanOrEqual(1);
+    expect(restores).toBeLessThanOrEqual(refunds);
+  }
 }
 
 /** Runs the commands one by one, handing each step's before and after summaries to `check`. */
 async function simulate(commands: readonly Command[], check: (step: Step) => Promise<void>) {
   const world = await newWorld();
   const summaries = () => Promise.all(world.scopes.map((scope) => ledger.periodSummary(scope)));
-  const fxTouched = [false, false];
   let previous = await summaries();
   for (const command of commands) {
-    const touched = fxScopeOf(command);
-    if (touched !== undefined) fxTouched[touched] = true;
     try {
       await execute(world, command);
     } catch (error) {
+      // A refused shape (InvalidRequest and friends) is a no-op step.
       if (!isCallerBug(error)) throw error;
     }
     const current = await summaries();
-    await check({ world, previous, current, fxTouched: [...fxTouched] });
+    await check({ world, previous, current });
     previous = current;
   }
 }
@@ -263,71 +287,16 @@ const RUN = { numRuns: NUM_RUNS } as const;
 const TIMEOUT = 120_000;
 
 describe('reversal properties against Postgres', () => {
+  // One run per sample checks P1, P2 and P3 together (a single `fc.assert`: one seed replays all).
   it(
-    'P1 `refunded` never decreases, in either scope, after any step',
+    'P1 `refunded` never decreases; P2 `restored <= refunded` and the `unused` bounds hold; P3 every transaction balances, a claim is refunded at most once and restored at most as often',
     async () => {
+      expect.hasAssertions();
       await fc.assert(
         fc.asyncProperty(sequences, (commands) =>
-          simulate(commands, async ({ previous, current }) => {
-            current.forEach((summary, i) => {
-              expect(summary.refunded).toBeGreaterThanOrEqual(previous[i]?.refunded ?? 0n);
-            });
-          }),
-        ),
-        RUN,
-      );
-    },
-    TIMEOUT,
-  );
-
-  it(
-    'P2 `restored <= refunded` always, and without an fx adjustment `0 <= unused <= authorized`',
-    async () => {
-      await fc.assert(
-        fc.asyncProperty(sequences, (commands) =>
-          simulate(commands, async ({ current, fxTouched }) => {
-            current.forEach((s, i) => {
-              const fxMayHaveRun = fxTouched[i] === true;
-              // `unused <= authorized` holds while every other account is non-negative; a raw
-              // generic posting without a claim can credit `reserved` or `released` below zero.
-              const othersNonNegative = s.reserved >= 0n && s.released >= 0n && s.refunded >= 0n;
-              expect({
-                summary: s,
-                restoredWithinRefunded: s.restored <= s.refunded,
-                unusedNotNegative: fxMayHaveRun || s.unused >= 0n,
-                unusedWithinAuthorized:
-                  fxMayHaveRun || !othersNonNegative || s.unused <= s.authorized,
-              }).toMatchObject({
-                restoredWithinRefunded: true,
-                unusedNotNegative: true,
-                unusedWithinAuthorized: true,
-              });
-            });
-          }),
-        ),
-        RUN,
-      );
-    },
-    TIMEOUT,
-  );
-
-  it(
-    'P3 every transaction balances, a claim is refunded at most once and restored at most as often',
-    async () => {
-      await fc.assert(
-        fc.asyncProperty(sequences, (commands) =>
-          simulate(commands, async ({ world }) => {
-            const { rows } = await pool.query(inspect.unbalancedTxns, [[...world.scopes]]);
-            expect(rows).toEqual([]);
-            for (const claim of world.claims) {
-              const refunds = await countOf(pool, inspect.claimTxnRows, [claim.claimId, 'refund']);
-              const restores = await countOf(pool, inspect.claimTxnRows, [
-                claim.claimId,
-                'restore',
-              ]);
-              expect(refunds).toBeLessThanOrEqual(1);
-              expect(restores).toBeLessThanOrEqual(refunds);
-            }
+          simulate(commands, async ({ world, previous, current }) => {
+            current.forEach((summary, i) => expectScopeInvariants(previous[i], summary));
+            await expectJournalInvariants(world);
           }),
         ),
         RUN,

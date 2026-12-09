@@ -10,6 +10,7 @@ import type {
 } from '../../src/application/ports.js';
 import type { ClaimRecord, ClaimTransitionRow } from '../../src/domain/claims.js';
 import { InvalidRequest } from '../../src/domain/errors.js';
+import type { AccountKind } from '../../src/domain/journal.js';
 import { err, ok } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate, PgLedgerRepository } from '../../src/index.js';
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
@@ -101,7 +102,7 @@ const post = (
   scope: string,
   kind: string,
   debit: 'source' | 'released' | 'reserved' | 'fx_adjustment',
-  credit: 'restored' | 'released' | 'refunded' | 'source',
+  credit: 'restored' | 'released' | 'refunded' | 'source' | 'fx_adjustment',
   amount: bigint,
 ) =>
   ledger.postTransaction({
@@ -397,6 +398,25 @@ describe('reverseClaim', () => {
   });
 });
 
+describe('applyClaimEvent and partner_reversed', () => {
+  it('R14 refuses partner_reversed as a plain event, and reverseClaim still works', async () => {
+    const claim = await fx.paidClaim();
+    await expect(
+      ledger.applyClaimEvent(claim.claimId, { type: 'partner_reversed' }),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+    expect(await statusOf(claim)).toBe('paid');
+    expect(await txnCount(claim, 'refund')).toBe(0);
+    expect(await fx.reverse(claim)).toEqual(
+      ok({ status: 'created', recordedAs: 'reversed', restored: true }),
+    );
+    expect(await statusOf(claim)).toBe('reversed');
+    expect(await ledger.periodSummary(claim.scope)).toMatchObject({
+      refunded: CLAIM,
+      restored: CLAIM,
+    });
+  });
+});
+
 describe('guards on generic postings', () => {
   it('G1 refuses a credit to `refunded`, in the ledger and in the database', async () => {
     const scope = `period-${randomUUID()}`;
@@ -441,12 +461,12 @@ describe('guards on generic postings', () => {
     expect(await ledger.periodSummary(claim.scope)).toMatchObject({ restored: CLAIM });
   });
 
-  it('G3 refuses a second refund for one claim (released → refunded twice)', async () => {
+  it('G3 refuses the refund shape on a claim posting: only reverseClaim refunds', async () => {
     const claim = await fx.paidClaim();
-    // The refund posting: credit released, debit refunded.
-    const refund = (key: string) =>
+    const before = await ledger.periodSummary(claim.scope);
+    await expect(
       ledger.postTransaction({
-        idempotencyKey: key,
+        idempotencyKey: randomUUID(),
         kind: 'refund',
         claimId: claim.claimId,
         currency: 'USDC',
@@ -454,29 +474,108 @@ describe('guards on generic postings', () => {
           { account: { scope: claim.scope, kind: 'released' }, direction: 'credit', amount: CLAIM },
           { account: { scope: claim.scope, kind: 'refunded' }, direction: 'debit', amount: CLAIM },
         ],
+      }),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+    expect(await txnCount(claim, 'refund')).toBe(0);
+    expect(await ledger.periodSummary(claim.scope)).toEqual(before);
+  });
+
+  it('G4 refuses a fabricated release and any other claim shape, then reverseClaim still refuses', async () => {
+    const claim = await fx.openedClaim();
+    await fx.reserve(claim);
+    const before = await ledger.periodSummary(claim.scope);
+    const entry = (kind: AccountKind, direction: 'debit' | 'credit', amount = CLAIM) => ({
+      account: { scope: claim.scope, kind },
+      direction,
+      amount,
+    });
+    const claimPosting = (kind: string, entries: ReturnType<typeof entry>[]) =>
+      ledger.postTransaction({
+        idempotencyKey: randomUUID(),
+        kind,
+        claimId: claim.claimId,
+        currency: 'USDC',
+        entries,
       });
-    expect(await refund(randomUUID())).toMatchObject({ ok: true });
-    expect(await refund(randomUUID())).toEqual(
-      err({ kind: 'ClaimNotReleased', claimId: claim.claimId, releasedAfter: -CLAIM }),
+
+    // A release debited from `source`: a payout that never happened.
+    await expect(
+      claimPosting('release', [entry('released', 'debit'), entry('source', 'credit')]),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+    // Three entries.
+    await expect(
+      claimPosting('settle', [
+        entry('released', 'debit', 100n),
+        entry('released', 'debit', CLAIM - 100n),
+        entry('reserved', 'credit'),
+      ]),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+    // The restore and fx shapes with a claim id.
+    await expect(
+      claimPosting('restore', [entry('source', 'debit'), entry('restored', 'credit')]),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+    await expect(
+      claimPosting('fx_adjustment', [entry('fx_adjustment', 'debit'), entry('source', 'credit')]),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+
+    expect(await ledger.periodSummary(claim.scope)).toEqual(before);
+    expect(await fx.reverse(claim)).toEqual(
+      err({ kind: 'IllegalTransition', from: 'reserved', event: 'partner_reversed' }),
     );
   });
 
-  it('G4 refuses a refund for a claim that was reserved but never settled', async () => {
-    const claim = await fx.openedClaim();
-    await fx.reserve(claim);
-    const outcome = await ledger.postTransaction({
-      idempotencyKey: randomUUID(),
-      kind: 'refund',
-      claimId: claim.claimId,
-      currency: 'USDC',
-      entries: [
-        { account: { scope: claim.scope, kind: 'released' }, direction: 'credit', amount: CLAIM },
-        { account: { scope: claim.scope, kind: 'refunded' }, direction: 'debit', amount: CLAIM },
-      ],
+  it.each(['refund', 'restore', 'fx'])(
+    'G6 refuses a caller key starting with %s: so a caller cannot pre-claim a reversal key',
+    async (prefix) => {
+      const claim = await fx.paidClaim();
+      const payoutId = randomUUID();
+      const key = `${prefix}:${claim.claimId}:${payoutId}`;
+      await expect(
+        ledger.postTransaction({
+          idempotencyKey: key,
+          kind: 'generic',
+          claimId: null,
+          currency: 'USDC',
+          entries: [
+            { account: { scope: claim.scope, kind: 'reserved' }, direction: 'debit', amount: 1n },
+            { account: { scope: claim.scope, kind: 'source' }, direction: 'credit', amount: 1n },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(InvalidRequest);
+      expect(await keyCount(key)).toBe(0);
+      expect(await fx.reverse(claim, { partnerPayoutId: payoutId })).toEqual(
+        ok({ status: 'created', recordedAs: 'reversed', restored: true }),
+      );
+    },
+  );
+
+  it('G7 refuses a credit to `fx_adjustment`, in the ledger and in the database', async () => {
+    const scope = `period-${randomUUID()}`;
+    await expect(
+      post(scope, 'fx_adjustment', 'source', 'fx_adjustment', 5n),
+    ).rejects.toBeInstanceOf(InvalidRequest);
+
+    await expect(
+      inRawTransaction(pool, async (client) => {
+        await insertScope(client, scope);
+        await insertAccount(client, {
+          id: `${scope}/fx_adjustment`,
+          scope,
+          kind: 'fx_adjustment',
+        });
+        await insertAccount(client, { id: `${scope}/source`, scope, kind: 'source' });
+        const txnId = await insertTxn(client);
+        await client.query(ledgerQueries.insertEntries, [
+          txnId,
+          [`${scope}/fx_adjustment`, `${scope}/source`],
+          ['credit', 'debit'],
+          ['5', '5'],
+        ]);
+      }),
+    ).rejects.toMatchObject({
+      code: CHECK_VIOLATION,
+      constraint: 'journal_entries_fx_adjustment_debit_only_ck',
     });
-    expect(outcome).toEqual(
-      err({ kind: 'ClaimNotReleased', claimId: claim.claimId, releasedAfter: -CLAIM }),
-    );
   });
 
   it('G5 a generic fx_adjustment posting that drives `unused` below zero is refused', async () => {
