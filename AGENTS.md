@@ -121,7 +121,7 @@ programs/allowance-vault/   Anchor program (template sample until slice 3). test
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
                             client (slice 3); ui (slice 4). See packages/README.md.
-docs/                       design docs, ADRs, threat model, invariants, build log.
+docs/                       design docs, ADRs, threat model, invariants.
 .github/workflows/ci.yml    Rust fmt + clippy (untested until the first push).
 ```
 
@@ -151,8 +151,7 @@ docs/                       design docs, ADRs, threat model, invariants, build l
   after each PR for review.
 - Git (once the repo exists): git-flow, PRs into `develop` with `--base develop`, squash;
   never commit to `main` or `develop` directly.
-- Record each decision in `docs/adr/` and each session in `docs/BUILD-LOG.md` (what AI did, what
-  the user changed, why).
+- Record each decision in `docs/adr/`.
 - Public text (READMEs, PRs, posts) never contains the user's wallet addresses, balances or tx
   hashes. The guard hook enforces this for gh/git publishing.
 - **TypeScript tests** live in a mirrored `test/` tree per package (not colocated): they need a real Postgres and shared helpers, and the layers (`domain`, `application`, `infrastructure`) are tested at different levels. This is the recorded exception to the global "colocate tests" rule.
