@@ -137,7 +137,7 @@ opens a release PR with the version bump and `CHANGELOG.md`, and merging it tags
 
 ## How this is built
 Design first, in public: each decision is an ADR in [`docs/adr/`](docs/adr/README.md). AI tools help
-build it; there is no AI in the product.
+build it.
 
 ## License
 Apache-2.0 — see [LICENSE](LICENSE).
