@@ -72,13 +72,11 @@ function buildEvent(payout: Payout, eventId: string, createdAt: number): Webhook
     amount: payout.amount,
     currency: payout.currency,
   };
-  if (payout.status === 'paid' || payout.status === 'failed') {
-    return {
-      id: eventId,
-      type: payout.status === 'paid' ? 'payout.paid' : 'payout.failed',
-      createdAt,
-      data: { ...data, status: payout.status },
-    };
+  if (payout.status === 'paid') {
+    return { id: eventId, type: 'payout.paid', createdAt, data: { ...data, status: 'paid' } };
+  }
+  if (payout.status === 'failed') {
+    return { id: eventId, type: 'payout.failed', createdAt, data: { ...data, status: 'failed' } };
   }
   if (payout.status === 'reversed' && payout.reversalReason !== undefined) {
     return {

@@ -43,6 +43,7 @@ describe('quote math', () => {
     for (let i = 0; i < 200; i += 1) {
       const source = BigInt(next()) * BigInt(next() % 1_000) + 1n;
       const res = await postQuote(partner.app, { sourceAmount: String(source) });
+      expect(res.status).toBe(201);
       const quote = await readAs(res, quoteSchema);
       expect(typeof quote.sourceAmount).toBe('string');
       expect(typeof quote.targetAmount).toBe('string');
@@ -64,8 +65,26 @@ describe('quote math', () => {
     expect(() => createMockPartner({ mode: 'strong', fx: { baseRatePaisePerUsdc: 0n } })).toThrow(
       InvalidRequest,
     );
-    const partner = createMockPartner({ mode: 'strong', fx: { spreadBps: 10_000 } });
+    const partner = createMockPartner({ mode: 'strong' });
     expect(() => partner.setBaseRate(-5n)).toThrow(InvalidRequest);
+  });
+
+  it('Q12 spreadBps 10_000 and a rate that quotes 0 paise per USDC are InvalidRequest', () => {
+    expect(() => createMockPartner({ mode: 'strong', fx: { spreadBps: 10_000 } })).toThrow(
+      InvalidRequest,
+    );
+    expect(() => createMockPartner({ mode: 'strong', fx: { spreadBps: 9_999 } })).toThrow(
+      InvalidRequest,
+    );
+    // 1 paise at 50 bps floors to 0, so a configured base of 1 is refused too.
+    expect(() =>
+      createMockPartner({ mode: 'strong', fx: { baseRatePaisePerUsdc: 1n, spreadBps: 50 } }),
+    ).toThrow(InvalidRequest);
+
+    const partner = createMockPartner({ mode: 'strong' });
+    expect(() => partner.setBaseRate(1n)).toThrow(InvalidRequest);
+    // 2 paise at 50 bps floors to 1, the smallest rate that still quotes.
+    expect(() => partner.setBaseRate(2n)).not.toThrow();
   });
 
   it('Q1 refuses other currencies and unknown fields with validation_error', async () => {

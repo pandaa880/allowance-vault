@@ -1,6 +1,6 @@
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
-import { createQuoteService, type QuoteRefusal } from './quote-service.js';
+import { createQuoteService, quoteUsedRefusal, type QuoteRefusal } from './quote-service.js';
 import type { PartnerErrorBody, PartnerErrorCode, ReverseError } from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
@@ -77,11 +77,16 @@ function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBod
   return { error: { code, message } };
 }
 
+type ExecuteOutcome =
+  | { readonly status: 201; readonly body: Payout }
+  | { readonly status: 500; readonly body: PartnerErrorBody }
+  | { readonly status: 'refused'; readonly refusal: QuoteRefusal };
+
 function quoteRefusalResponse(refusal: QuoteRefusal): HttpResponseResult {
   return { kind: 'json_error', status: refusal.status, body: refusal.body };
 }
 
-const STATEMENT_BOUND = /^\d{1,15}$/;
+const STATEMENT_BOUND = /^(0|[1-9]\d*)$/;
 
 function badStatementQuery(message: string): StatementQuery {
   return {
@@ -113,28 +118,21 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     id: string,
     reason: ReversalReason,
   ): Promise<Result<Payout, ReverseError>> {
-    const payout = await config.store.findPayoutById(id);
-    if (!payout) {
+    // The store does the check and the write atomically; only the caller that wins publishes.
+    const result = await config.store.reversePayout(id, reason, now());
+    if (result.kind === 'not_found') {
       return err({ kind: 'NotFound', message: `payout ${id} not found` });
     }
-    if (payout.status === 'reversed') {
-      return ok(payout);
-    }
-    if (payout.status !== 'paid') {
+    if (result.kind === 'invalid_state') {
       return err({
         kind: 'InvalidState',
-        message: `payout ${id} is ${payout.status}; only a paid payout can be reversed`,
+        message: `payout ${id} is ${result.status}; only a paid payout can be reversed`,
       });
     }
-    const reversed: Payout = {
-      ...payout,
-      status: 'reversed',
-      reversedAt: now(),
-      reversalReason: reason,
-    };
-    await config.store.replacePayout(reversed);
-    config.events?.publish(reversed);
-    return ok(reversed);
+    if (result.kind === 'reversed') {
+      config.events?.publish(result.payout);
+    }
+    return ok(result.payout);
   }
 
   async function statement(
@@ -144,11 +142,16 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     if (fromRaw === undefined || toRaw === undefined) {
       return badStatementQuery('from and to are required unix ms integers');
     }
-    if (!STATEMENT_BOUND.test(fromRaw) || !STATEMENT_BOUND.test(toRaw)) {
-      return badStatementQuery('from and to must be non-negative unix ms integers');
-    }
     const from = Number(fromRaw);
     const to = Number(toRaw);
+    if (
+      !STATEMENT_BOUND.test(fromRaw) ||
+      !STATEMENT_BOUND.test(toRaw) ||
+      !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(to)
+    ) {
+      return badStatementQuery('from and to must be non-negative unix ms integers');
+    }
     if (from > to) {
       return badStatementQuery('from must not be after to');
     }
@@ -161,10 +164,7 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     idempotencyKey: string | undefined,
     registerDedupe: boolean,
     quote: Quote | undefined,
-  ): Promise<
-    | { readonly status: 201; readonly body: Payout }
-    | { readonly status: 500; readonly body: PartnerErrorBody }
-  > {
+  ): Promise<ExecuteOutcome> {
     try {
       if (config.onExecute) {
         await config.onExecute({
@@ -188,6 +188,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
             }
           : {}),
       };
+      // One quote, one payout: consume it atomically right before saving. Anything that failed
+      // earlier (including `onExecute`) leaves the quote unconsumed.
+      if (quote && !(await config.store.consumeQuote(quote.id, payout.id))) {
+        return { status: 'refused', refusal: quoteUsedRefusal(quote.id) };
+      }
       await config.store.savePayout(payout, { registerDedupe });
       // Publish after the payout is durably saved: a debit-then-timeout caller still gets its HTTP
       // silence, but the receiver learns the outcome from the event. `publish` only builds the event
@@ -214,6 +219,9 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         return quoteRefusalResponse(redeemed.error);
       }
       const result = await executeNewPayout(request, undefined, false, redeemed.value);
+      if (result.status === 'refused') {
+        return quoteRefusalResponse(result.refusal);
+      }
       if (result.status === 500) {
         return { kind: 'json_error', status: 500, body: result.body };
       }
@@ -278,10 +286,14 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     // caller can retry the same key with a fresh quote.
     const redeemed = await quotes.redeem(request);
     if (!redeemed.ok) {
-      await config.store.forgetIdempotencyKey(idempotencyKey);
+      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
       return quoteRefusalResponse(redeemed.error);
     }
     const result = await executeNewPayout(request, idempotencyKey, false, redeemed.value);
+    if (result.status === 'refused') {
+      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
+      return quoteRefusalResponse(result.refusal);
+    }
     await config.store.completeIdempotencyKey(
       idempotencyKey,
       startedAt,
@@ -312,6 +324,9 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       return quoteRefusalResponse(redeemed.error);
     }
     const result = await executeNewPayout(request, idempotencyKey, true, redeemed.value);
+    if (result.status === 'refused') {
+      return quoteRefusalResponse(result.refusal);
+    }
     if (result.status === 500) {
       return { kind: 'json_error', status: 500, body: result.body };
     }

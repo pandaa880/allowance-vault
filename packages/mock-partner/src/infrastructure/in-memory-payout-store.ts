@@ -4,8 +4,9 @@ import type {
   InProgressIdempotencyRecord,
   PartnerHttpStatus,
   PayoutStore,
+  ReversePayoutOutcome,
 } from '../application/ports.js';
-import type { Payout } from '../domain/payout.js';
+import type { Payout, ReversalReason } from '../domain/payout.js';
 import type { Quote } from '../domain/quote.js';
 
 export class InMemoryPayoutStore implements PayoutStore {
@@ -14,7 +15,7 @@ export class InMemoryPayoutStore implements PayoutStore {
   readonly #payoutsByReference = new Map<string, Payout[]>();
   readonly #dedupeByReference = new Map<string, string>();
   readonly #quotes = new Map<string, Quote>();
-  readonly #quoteBindings = new Map<string, string>();
+  readonly #consumedQuotes = new Map<string, string>();
 
   async claimIdempotencyKey(
     record: InProgressIdempotencyRecord,
@@ -55,7 +56,11 @@ export class InMemoryPayoutStore implements PayoutStore {
     });
   }
 
-  async forgetIdempotencyKey(key: string): Promise<void> {
+  async forgetIdempotencyKey(key: string, startedAt?: number): Promise<void> {
+    const existing = this.#idempotency.get(key);
+    if (startedAt !== undefined && existing?.createdAt !== startedAt) {
+      return;
+    }
     this.#idempotency.delete(key);
   }
 
@@ -100,15 +105,6 @@ export class InMemoryPayoutStore implements PayoutStore {
     this.#dedupeByReference.delete(reference);
   }
 
-  async replacePayout(payout: Payout): Promise<void> {
-    this.#payoutsById.set(payout.id, payout);
-    const list = this.#payoutsByReference.get(payout.reference);
-    const index = list?.findIndex((saved) => saved.id === payout.id) ?? -1;
-    if (list && index !== -1) {
-      list[index] = payout;
-    }
-  }
-
   async listPayouts(): Promise<readonly Payout[]> {
     return [...this.#payoutsById.values()];
   }
@@ -121,12 +117,43 @@ export class InMemoryPayoutStore implements PayoutStore {
     return this.#quotes.get(id);
   }
 
-  async bindQuote(id: string, reference: string): Promise<boolean> {
-    const bound = this.#quoteBindings.get(id);
-    if (bound !== undefined) {
-      return bound === reference;
+  async isQuoteConsumed(quoteId: string): Promise<boolean> {
+    return this.#consumedQuotes.has(quoteId);
+  }
+
+  async consumeQuote(quoteId: string, payoutId: string): Promise<boolean> {
+    // Check and set with no await between them: JS runs this to completion, so one caller wins.
+    if (this.#consumedQuotes.has(quoteId)) {
+      return false;
     }
-    this.#quoteBindings.set(id, reference);
+    this.#consumedQuotes.set(quoteId, payoutId);
     return true;
+  }
+
+  async reversePayout(
+    id: string,
+    reason: ReversalReason,
+    reversedAt: number,
+  ): Promise<ReversePayoutOutcome> {
+    // Read, check and write with no await between them, so concurrent reversals cannot both win.
+    const payout = this.#payoutsById.get(id);
+    if (!payout) {
+      return { kind: 'not_found' };
+    }
+    if (payout.status === 'reversed') {
+      return { kind: 'already_reversed', payout };
+    }
+    if (payout.status !== 'paid') {
+      return { kind: 'invalid_state', status: payout.status };
+    }
+    const reversed: Payout = { ...payout, status: 'reversed', reversedAt, reversalReason: reason };
+    // Overwrite in every index without adding a second entry.
+    this.#payoutsById.set(id, reversed);
+    const list = this.#payoutsByReference.get(reversed.reference);
+    const index = list?.findIndex((saved) => saved.id === id) ?? -1;
+    if (list && index !== -1) {
+      list[index] = reversed;
+    }
+    return { kind: 'reversed', payout: reversed };
   }
 }

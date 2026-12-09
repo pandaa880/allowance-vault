@@ -90,8 +90,13 @@ const webhookEventBase = {
 export const webhookEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     ...webhookEventBase,
-    type: z.enum(['payout.paid', 'payout.failed']),
-    data: z.strictObject({ ...webhookDataBase, status: z.enum(['paid', 'failed']) }),
+    type: z.literal('payout.paid'),
+    data: z.strictObject({ ...webhookDataBase, status: z.literal('paid') }),
+  }),
+  z.strictObject({
+    ...webhookEventBase,
+    type: z.literal('payout.failed'),
+    data: z.strictObject({ ...webhookDataBase, status: z.literal('failed') }),
   }),
   z.strictObject({
     ...webhookEventBase,

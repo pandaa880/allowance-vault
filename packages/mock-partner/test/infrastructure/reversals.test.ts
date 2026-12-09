@@ -8,7 +8,7 @@ import {
   type MockPartnerConfig,
 } from '../../src/index.js';
 import { createPayoutId, looseRecordSchema, postReverse } from '../support/requests.js';
-import { createRecordingFetch } from '../support/webhook.js';
+import { createRecordingFetch, signWebhook, webhookHeaders } from '../support/webhook.js';
 
 function makeWebhookPartner(config: Partial<MockPartnerConfig> = {}) {
   const secret = generateWebhookSecret();
@@ -109,6 +109,48 @@ describe('reversals', () => {
     expect(await unknown.json()).toMatchObject({ error: { code: 'not_found' } });
   });
 
+  it('X5 concurrent reversePayout calls: one wins, one event, the winner reason is stored', async () => {
+    const { partner, recorder, flush } = makeWebhookPartner();
+    const id = await createPaid(partner.app, 'claim-x5');
+    const [a, b] = await Promise.all([
+      partner.reversePayout(id, 'bank_return'),
+      partner.reversePayout(id, 'partner_recall'),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    const stored = await partner.store.findPayoutById(id);
+    expect(stored?.reversalReason).toBe('bank_return');
+    expect(a.ok && a.value.reversalReason).toBe('bank_return');
+    expect(b.ok && b.value.reversalReason).toBe('bank_return');
+    await flush();
+    expect(recorder.requests.filter((r) => r.body.includes('payout.reversed'))).toHaveLength(1);
+  });
+
+  it('X5 the store reports reversed once and already_reversed for the loser', async () => {
+    const partner = createMockPartner({ mode: 'strong' });
+    const id = await createPaid(partner.app, 'claim-x5s');
+    const outcomes = await Promise.all([
+      partner.store.reversePayout(id, 'other', 10),
+      partner.store.reversePayout(id, 'bank_return', 11),
+    ]);
+    expect(outcomes.map((o) => o.kind)).toEqual(['reversed', 'already_reversed']);
+    expect(await partner.store.reversePayout('po_nope', 'other', 1)).toEqual({ kind: 'not_found' });
+  });
+
+  it('X5 concurrent admin HTTP reverses publish one event and agree on the stored reason', async () => {
+    const { partner, recorder, flush } = makeWebhookPartner();
+    const id = await createPaid(partner.app, 'claim-x5h');
+    const [a, b] = await Promise.all([
+      postReverse(partner.app, id, { reason: 'partner_recall' }),
+      postReverse(partner.app, id, { reason: 'other' }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(await a.json()).toMatchObject({ reversalReason: 'partner_recall' });
+    expect(await b.json()).toMatchObject({ reversalReason: 'partner_recall' });
+    expect((await partner.store.findPayoutById(id))?.reversalReason).toBe('partner_recall');
+    await flush();
+    expect(recorder.requests.filter((r) => r.body.includes('payout.reversed'))).toHaveLength(1);
+  });
+
   it('X2 a bad reason is a validation_error', async () => {
     const { partner } = makeWebhookPartner();
     const id = await createPaid(partner.app, 'claim-x2c');
@@ -159,6 +201,24 @@ describe('webhook event schema', () => {
         data: { ...paidOk.data, reason: 'other' },
       }).success,
     ).toBe(false);
+  });
+
+  it('X6 payout.paid with data.status failed is invalid_payload (and the mirror image)', () => {
+    const secret = generateWebhookSecret();
+    const data = { payoutId: 'po_1', reference: 'c', amount: '1', currency: 'USDC' };
+    const timestamp = Date.now();
+    for (const [type, status] of [
+      ['payout.paid', 'failed'],
+      ['payout.failed', 'paid'],
+    ] as const) {
+      const body = JSON.stringify({ id: 'evt_x6', type, createdAt: 1, data: { ...data, status } });
+      const headers = webhookHeaders(
+        'evt_x6',
+        timestamp,
+        signWebhook(secret, 'evt_x6', timestamp, body),
+      );
+      expect(verifyWebhook(body, headers, secret)).toEqual({ ok: false, error: 'invalid_payload' });
+    }
   });
 
   it('X4 verifyWebhook reports invalid_payload for those two shapes', async () => {

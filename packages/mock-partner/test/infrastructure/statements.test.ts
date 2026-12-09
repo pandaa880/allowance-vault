@@ -119,6 +119,30 @@ describe('GET /statements', () => {
     expect(result[2]).not.toHaveProperty('targetAmount');
   });
 
+  it('S3 a payout reversed in the same ms lists the payout line first, with target fields only on it', async () => {
+    const { partner, at } = setup();
+    at(5_000);
+    const quoteId = await createQuoteId(partner.app);
+    await postPayout(partner.app, payoutBody('c-same-ms', { quoteId }), 'k1');
+    await partner.reversePayout('po_s_1', 'other');
+
+    const result = await lines(await statement(partner.app, '?from=0&to=9999'));
+    expect(result.map((l) => l.type)).toEqual(['payout', 'reversal']);
+    expect(result[0]).toMatchObject({ at: 5_000, targetAmount: '84690', targetCurrency: 'INR' });
+    expect(result[1]).toMatchObject({ at: 5_000 });
+    expect(result[1]).not.toHaveProperty('targetAmount');
+    expect(result[1]).not.toHaveProperty('targetCurrency');
+  });
+
+  it('S3 the largest safe integer is a valid bound, one more is not', async () => {
+    const { partner } = setup();
+    const max = await statement(partner.app, '?from=0&to=9007199254740991');
+    expect(max.status).toBe(200);
+    expect((await statement(partner.app, '?from=0&to=9007199254740992')).status).toBe(400);
+    // Leading zeros are not canonical integers.
+    expect((await statement(partner.app, '?from=01&to=2')).status).toBe(400);
+  });
+
   it('S2 bad query parameters are 400 and an empty range is an empty 200', async () => {
     const { partner } = setup();
     for (const query of [

@@ -35,11 +35,23 @@ export interface QuoteService {
   create(rawBody: unknown): Promise<CreateQuoteOutcome>;
   /**
    * Checks the quote named by a payout request, before anything is debited. `ok(undefined)` means
-   * the request names no quote. A successful check also binds the quote to the payout's reference.
+   * the request names no quote. It binds nothing: the quote is consumed when the payout is saved.
    */
   redeem(request: CreatePayoutRequest): Promise<Result<Quote | undefined, QuoteRefusal>>;
   /** Test hook: only quotes created afterwards use the new rate. */
   setBaseRate(paisePerUsdc: bigint): void;
+}
+
+export function quoteUsedRefusal(quoteId: string): QuoteRefusal {
+  return {
+    status: 409,
+    body: {
+      error: {
+        code: 'quote_already_used',
+        message: `quote ${quoteId} was already used by a payout`,
+      },
+    },
+  };
 }
 
 function refusal(status: QuoteRefusal['status'], code: PartnerErrorCode, message: string) {
@@ -61,7 +73,8 @@ export function createQuoteService(config: QuoteServiceConfig): QuoteService {
       }
       const rate = quotedRate(baseRate, policy.spreadBps);
       const target = targetPaise(BigInt(parsed.data.sourceAmount), rate);
-      // A quote that floors to 0 paise would let a payout debit USDC and deliver nothing.
+      // Keep this refusal (400 validation_error, "amount too small to quote"): a quote that floors
+      // to 0 paise would let a payout debit USDC and deliver nothing.
       if (target <= 0n) {
         return {
           status: 400,
@@ -97,14 +110,14 @@ export function createQuoteService(config: QuoteServiceConfig): QuoteService {
       if (isExpired(quote, config.now())) {
         return refusal(422, 'quote_expired', `quote ${quote.id} has expired`);
       }
-      if (!(await config.store.bindQuote(quote.id, request.reference))) {
-        return refusal(409, 'quote_already_used', `quote ${quote.id} was used by another payout`);
+      if (await config.store.isQuoteConsumed(quote.id)) {
+        return err(quoteUsedRefusal(quote.id));
       }
       return ok(quote);
     },
 
     setBaseRate(paisePerUsdc) {
-      assertValidBaseRate(paisePerUsdc);
+      assertValidBaseRate(paisePerUsdc, policy.spreadBps);
       baseRate = paisePerUsdc;
     },
   };

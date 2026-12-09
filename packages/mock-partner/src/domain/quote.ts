@@ -33,9 +33,15 @@ export interface FxPolicy {
   readonly quoteTtlMs: number;
 }
 
-export function assertValidBaseRate(baseRatePaisePerUsdc: bigint): void {
+/** A rate that floors to 0 paise per USDC would quote nothing for every amount. */
+export function assertValidBaseRate(baseRatePaisePerUsdc: bigint, spreadBps: number): void {
   if (typeof baseRatePaisePerUsdc !== 'bigint' || baseRatePaisePerUsdc <= 0n) {
     throw new InvalidRequest('baseRatePaisePerUsdc must be a positive bigint');
+  }
+  if (quotedRate(baseRatePaisePerUsdc, spreadBps) < 1n) {
+    throw new InvalidRequest(
+      'baseRatePaisePerUsdc and spreadBps must give a quoted rate of at least 1',
+    );
   }
 }
 
@@ -46,10 +52,10 @@ export function resolveFx(fx: Partial<FxConfig> | undefined): FxPolicy & {
   const baseRatePaisePerUsdc = fx?.baseRatePaisePerUsdc ?? DEFAULT_BASE_RATE_PAISE_PER_USDC;
   const spreadBps = fx?.spreadBps ?? DEFAULT_SPREAD_BPS;
   const quoteTtlMs = fx?.quoteTtlMs ?? DEFAULT_QUOTE_TTL_MS;
-  assertValidBaseRate(baseRatePaisePerUsdc);
-  if (!Number.isInteger(spreadBps) || spreadBps < 0 || spreadBps > 10_000) {
-    throw new InvalidRequest('spreadBps must be an integer from 0 to 10000');
+  if (!Number.isInteger(spreadBps) || spreadBps < 0 || spreadBps >= 10_000) {
+    throw new InvalidRequest('spreadBps must be an integer from 0 to 9999');
   }
+  assertValidBaseRate(baseRatePaisePerUsdc, spreadBps);
   if (!Number.isSafeInteger(quoteTtlMs) || quoteTtlMs <= 0) {
     throw new InvalidRequest('quoteTtlMs must be a positive safe integer');
   }
