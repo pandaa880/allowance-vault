@@ -52,7 +52,7 @@ slice 3, it is used with devnet test tokens only, and the same accounts still ap
   (plus an `fx_adjustment` entry when a move is carried).
 - **Per period:** `authorized = unused + reserved + released + refunded + fx_adjustment`. Because
   `unused` is the residual, this identity alone can never fail, so the tests assert what can: every
-  journal transaction balances (L2), and `unused >= 0` (the period is never over-committed). The cap
+  journal transaction balances (L2), and `unused >= 0` for requests (the period is never over-committed; a post-start `fx_adjustment` is the one exception, addendum 2026-12-09). The cap
   available to claim is `unused` plus refunds that are allowed to restore it (failed at once,
   reversed once settled), landing in the current period. **How a refund counts (default accepted
   2026-11-24):** a failed payout returns its reserve to `unused` at once; a reversal after paid posts
