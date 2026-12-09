@@ -277,8 +277,9 @@ the official page, not the page itself, and should be re-read before quoting.
 | Partner quote plus submit | about 5 s |
 | **Total** | **about 55 s, inside the 60 s quote lifetime only just** |
 
-The total is close to the quote lifetime. If the quote is bound at release, a slow indexer can expire
-it before the payout starts, which lands the claim in `fx_hold`. That is the intended path, not a bug.
+The total is close to the quote lifetime. Decision (2026-12-09, ADR 0014): an expired quote is
+re-quoted automatically and only a rate outside 1 % of the confirmed rate holds the claim; release is
+detected by websocket push (poll as fallback), so the window is mostly chain finality.
 
 *Partner rail, payout start → family credited (sourced; the partner here is a mock):*
 - IMPS: 24x7, credit in real time ([NPCI](https://npci.org.in/what-we-do/imps/product-overview)).

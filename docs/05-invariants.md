@@ -38,7 +38,7 @@ faults (L1's workflow rules are covered by Temporal integration tests instead). 
 | L2 | Every ledger transaction balances (debits = credits) and entries are append-only | 1 |
 | L3 | An idempotency key replayed with a different request hash is rejected | 1 |
 | L4 | Money is conserved as flows, per claim (reserved ends in exactly one of released or refunded) and per period (authorized = unused + reserved + released + refunded + fx_adjustment − restored, where `restored` gives the cap back after a settled refund and `refunded` never decreases: ADR 0012 addendum 2026-12-09); no wording depends on where funds sit (ADR 0012, proposed) | 2 |
-| L5 | Before release: a rate move past the 1% tolerance, or an expired quote, never starts a payout without re-confirmation. After the payout starts on a valid quote the sender carries the move (ADR 0011, proposed; ADR 0014, accepted 2026-12-09) | 2 |
+| L5 | A payout starts only on an unexpired quote whose rate is within 1% of the rate the family confirmed; an expired quote is re-quoted, and a rate outside the band never starts a payout without re-confirmation. After the payout starts the sender carries the move (ADR 0014, accepted 2026-12-09) | 2 |
 | L6 | Chain, ledger and partner statement agree, or the reconciliation report names the mismatch | 3 |
 
 ## Gaps found from the book (2026-11-04)
