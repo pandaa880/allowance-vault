@@ -213,6 +213,10 @@ the ledger.
 
 *Complete:* all three questions answered 2026-11-24.
 
+*Implemented in slice 2 (2026-12-09):* see the ADR 0012 addendum "reversals and the restore entry":
+a separate `ReversalWorkflow`, a `restored` account kind, and the refund settles on the signed event
+or the statement line, whichever comes first.
+
 ## OQ-06 · How do long-running workflows survive code changes? (R16)
 **Concept: durable execution and determinism.** Temporal workflows are replayed from their event
 history after a crash or restart. For replay to work, the workflow code must make the same decisions
@@ -227,6 +231,11 @@ be cut and continued.
 **Options:** short workflow plus a separate reversal workflow · long-lived workflow with versioning ·
 scheduled checks.
 **Your answer:** `[YOU]`
+
+*Direction decided in chat (2026-12-09, not your dictated words):* a short `PayoutWorkflow` that ends
+at paid or settled, plus a separate `ReversalWorkflow` started by the partner's signed reversal
+webhook (id `reversal-<partnerPayoutId>`). No workflow waits days for a reversal. `continueAsNew` and
+the server-restart test are backlog. See the ADR 0012 addendum of 2026-12-09.
 
 ## OQ-07 · When is the FX rate locked and who pays a move? (R17)
 **Concept: exposure window.** Any gap between "committed" and "settled" is a risk window. Count the
@@ -253,6 +262,38 @@ move; FX risk is a versioned per-route `QuotePolicy`, snapshotted on the claim.
 *Placeholder (your call, 2026-11-24):* question 1, the worst-case gap per contributor (chain
 finality, indexer lag, workflow, partner rail), is left open until slice 2, when the FX policy is
 built and a demo rail is chosen. Questions 2 and 3 answered.
+
+*Reference figures (2026-12-09), for your own answer to question 1.* Policy is in ADR 0014. Sources
+are linked inline (checked 2026-12-09); figures marked "summary" were read from a search summary of
+the official page, not the page itself, and should be re-read before quoting.
+
+*Our exposure window, release → payout start (estimates, not measurements):*
+
+| Contributor | Rough worst case |
+|---|---|
+| Chain finality (`finalized`; about 13 s under the old consensus per the [Solana docs](https://solana.com/developers/docs/defi/finality) (summary), lower after Alpenglow, whose mainnet status could not be confirmed) | about 15 s |
+| Indexer poll lag on a free tier | about 30 s (one poll interval; `[YOU: your interval]`) |
+| Workflow scheduling and retries | about 5 s |
+| Partner quote plus submit | about 5 s |
+| **Total** | **about 55 s, inside the 60 s quote lifetime only just** |
+
+The total is close to the quote lifetime. If the quote is bound at release, a slow indexer can expire
+it before the payout starts, which lands the claim in `fx_hold`. That is the intended path, not a bug.
+
+*Partner rail, payout start → family credited (sourced; the partner here is a mock):*
+- IMPS: 24x7, credit in real time ([NPCI](https://npci.org.in/what-we-do/imps/product-overview)).
+  NEFT: 48 half-hourly batches a day, 24x7; the receiving bank credits or returns within 2 hours of
+  batch settlement ([RBI](https://website.rbi.org.in/web/rbi/-/notifications/national-electronic-funds-transfer-neft-system-settlement-at-half-hourly-intervals-10958)).
+- RBI guidelines on inward cross-border payments: credit within the same business day if received
+  in forex market hours, else the next business day ([RBI](https://www.rbi.org.in/Scripts/bs_viewcontent.aspx?Id=4766), summary).
+- Swift, Oct 2024: 90 % of payments reach the destination bank within an hour, but only 43 % reach
+  the end customer's account within an hour ([Swift](https://www.swift.com/news-events/press-releases/swift-cross-border-payment-processing-speed-stretches-further-ahead-g20-target), summary).
+- Wise to India: about 1 working day to the account; IMPS and UPI recipients usually instant
+  ([Wise](https://wise.com/help/articles/2932151/inr-transfers)). Remitly Express by card: 90 % within
+  7 minutes; Economy 5 to 7 business days ([Remitly](https://www.remitly.com/us/en/money-transfer/send-money-to-india), summary).
+- RDA timing: no source found that states a credit time ([RBI FAQ](https://www.rbi.org.in/Scripts/FS_FAQs.aspx?Id=112) describes the scheme only).
+
+*Your one-line answer:* `[YOU]`
 
 ## OQ-08 · What does the one-browser demo prove? (R18)
 **Concept: threat model of a demo.** A trust boundary is a line between parties who don't fully trust

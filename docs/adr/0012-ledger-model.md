@@ -207,3 +207,62 @@ stateDiagram-v2
 - **L1 in the ledger, not only in the workflow.** Every posting with a claim id that touches `reserved` takes the claim lock (order: scopes, then claim) and needs the opened claim (`UnknownClaim` otherwise). It must move exactly the claim's amount, in its currency and scope (`ClaimMismatch`), and the claim's **cumulative** totals must stay within bounds: ever set aside ≤ amount (`ClaimOverReserved`), ever left ≤ ever set aside (`ClaimNotReserved`). So one reserve and one exit per claim: a second settle, a release after a settle, a settle without a reserve, a second reserve, and reserve → settle → reserve → settle are all refused and rolled back. Checking the net balance alone was not enough (it resets after an exit; found in review).
 - **Settle key per partner payout.** `settle:<claimId>:<payoutId>`, not `settle:<claimId>`: with one key per claim, a second partner payout would replay silently; with a key per payout, it hits the guard and surfaces. Release stays `release:<claimId>`.
 - **Settle and release postings.** Settle: `reserved → released` (`unused` unchanged). Release: `reserved → source` (`unused` back up, the cap is restored).
+
+## Addendum 2026-12-09: reversals and the restore entry (slice 2)
+Decided by the user on 2026-12-09. This answers OQ-05 (does a refund restore the cap) and the
+`reversed` row left open in the 2026-11-30 addendum.
+
+**Reversals run in their own workflow.** The partner's signed `payout.reversed` webhook starts a
+`ReversalWorkflow`. Workflow id `reversal-<partnerPayoutId>`; a duplicate start is rejected, so a
+repeated webhook cannot book a second reversal. `PayoutWorkflow` stays short and ends at `paid` or
+`settled`; it never waits days for a reversal (OQ-06).
+
+| Claim state when the reversal arrives | What the `ReversalWorkflow` does |
+|---|---|
+| `paid` | Transition the claim to `reversed`, post `released → refunded`, then post the restore entry. |
+| `settled` | Write a linked `post_settlement_adjustment` (existing reason codes, e.g. `bank_return` or `partner_recall`), then the same refund and restore postings. The claim stays `settled`. |
+| `reserved`, `payout_unknown` (not yet booked as `paid`) | The transition is refused. The workflow retries with backoff until the claim is `paid`. |
+
+```mermaid
+stateDiagram-v2
+  [*] --> paid
+  paid --> reversed: payout.reversed (refund, then restore)
+  paid --> settled: reconciled
+  settled --> settled: payout.reversed (adjustment record, refund, then restore)
+  reversed --> [*]
+  settled --> [*]
+```
+
+**When a refund counts as settled.** The refund settles on the signed `payout.reversed` event or on
+the matching statement line, whichever arrives first. The second one is a no-op through the
+idempotency key `refund:<claimId>:<partnerPayoutId>` (same pattern as `settle:<claimId>:<payoutId>`).
+This keeps the rule from 2026-11-24 ("restore the cap only after the refund settles in the ledger")
+and says what "settles" means.
+
+**The restore entry gets its own account kind.** New kind `restored`.
+- Problem: `summarize` in `packages/ledger/src/domain/journal.ts` reads `refunded` as debit-normal.
+  A credit to `refunded` would lower the cumulative refund figure and erase the audit trail.
+- Fix: the restore posts to `restored` (it adds back to `unused`). `refunded` only ever goes up.
+  The counter-account and the posting's debit/credit sides are fixed in plan 05b with its tests.
+- New residual, per period and scope:
+  `unused = authorized − reserved − released − refunded − fx_adjustment + restored`.
+- The restore lands in the **current** period, not the period of the original claim (2026-11-24
+  decision). The conservation line in this ADR and L4 are read with `+ restored` from this addendum on.
+- A failed payout still returns its reserve to `unused` at once (`reserved → source`); that path
+  does not touch `refunded` or `restored`.
+
+**Per claim.** `reserved` ends in exactly one of `released` or "returned at once" (failed). A reversal
+adds a second leg after `released`: `released → refunded`, and the cap comes back through `restored`.
+Both postings move the claim's full amount in USDC base units. A partial reversal is out of scope
+for slice 2 (the mock reverses in full).
+
+**Consequences**
+- **Property to test:** `refunded` is monotonic: after any sequence of postings, in any order,
+  `refunded` per scope never decreases. Added next to L2 and L4 in the fast-check suite.
+- **Also test:** a duplicate `payout.reversed`, and the webhook followed by the statement line (or the
+  reverse), post once; a reversal before `paid` is refused and later succeeds; `unused >= 0` still
+  holds after a restore (a restore cannot push `unused` above `authorized`).
+- **Easier:** the audit view shows each refund and each cap restore as separate entries.
+- **Harder:** one more account kind, one more migration (CHECK lists and the TypeScript list are tied
+  by test), and a second workflow type to run and monitor.
+- **Backlog, not slice 2:** `continueAsNew` for `PayoutWorkflow` and the Temporal server-restart test.
