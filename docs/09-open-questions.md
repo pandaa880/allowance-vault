@@ -6,8 +6,8 @@
 > OQ-33 are questions already open in the older ADRs and review (R1–R11), collected here so nothing
 > is lost.
 >
-> **How to use this:** for each question, read the lesson, then write your answer under
-> **Your answer** in your own words. Don't edit the ADRs yet. Once a group is answered, those answers
+> **How to use this:** for each question, read the lesson, then add a **Your answer:** line in your
+> own words. Questions without that line are not answered yet. Don't edit the ADRs yet. Once a group is answered, those answers
 > become ADR text. Per CLAUDE.md, the answers are yours; I only explain and compare options.
 > Architecture changes come after you answer.
 
@@ -128,7 +128,7 @@ against *two ids for one wish*.
 >
 > worst case bounded by cap, acceptable
 
-*Direction decided in chat (2026-11-23, not your dictated words):* the natural key is (vault,
+*Decision (2026-11-23):* the natural key is (vault,
 recipient, currency, amount, period) while the intent is open, route not in the key; cap enforced
 atomically with the reserve as the backstop.
 
@@ -152,7 +152,7 @@ at-least-once and unordered · build the real indexer first.
 >
 > all four, database unique key plus workflow id
 
-*Direction decided in chat (2026-11-23, not your dictated words):* the fake source injects
+*Decision (2026-11-23):* the fake source injects
 duplicates, delays, reordering and lost events from slice 1; de-duplication in the workflow id
 (derived from `claimId`) and a unique key on the claim row; a duplicate for a running workflow is
 logged and ignored.
@@ -182,7 +182,7 @@ decide D1 earlier.
 limit, not a balance we hold. The sender's money stays in their own account; the ledger records what
 is committed to a claim, and the on-chain limit is what actually protects it.
 
-*Direction decided in chat (2026-11-23, not your dictated words):* refunded is its own account;
+*Decision (2026-11-23):* refunded is its own account;
 checked per claim and per period; funds sit in the sender-owned Squads smart account with limits
 (the final D1 pick stays in slice 3); "funded" references the on-chain limit.
 
@@ -206,12 +206,16 @@ the cap (ADR 0006's open question).
 >
 > restore cap only after refund settles in ledger
 
-*Direction decided in chat (2026-11-23, not your dictated words):* `paid` moves to `settled` through
+*Decision (2026-11-23):* `paid` moves to `settled` through
 statement reconciliation; a late return after `settled` is a separate linked adjustment, so
 `settled` stays final; a reversal after paid restores the cap only once the refund has settled in
 the ledger.
 
 *Complete:* all three questions answered 2026-11-24.
+
+*Implemented in slice 2 (2026-12-09):* see the ADR 0012 addendum "reversals and the restore entry":
+a separate `ReversalWorkflow`, a `restored` account kind, and the refund settles on the signed event
+or the statement line, whichever comes first.
 
 ## OQ-06 · How do long-running workflows survive code changes? (R16)
 **Concept: durable execution and determinism.** Temporal workflows are replayed from their event
@@ -226,7 +230,11 @@ be cut and continued.
 
 **Options:** short workflow plus a separate reversal workflow · long-lived workflow with versioning ·
 scheduled checks.
-**Your answer:** `[YOU]`
+
+*Decision (2026-12-09):* a short `PayoutWorkflow` that ends
+at paid or settled, plus a separate `ReversalWorkflow` started by the partner's signed reversal
+webhook (id `reversal-<partnerPayoutId>`). No workflow waits days for a reversal. `continueAsNew` and
+the server-restart test are backlog. See the ADR 0012 addendum of 2026-12-09.
 
 ## OQ-07 · When is the FX rate locked and who pays a move? (R17)
 **Concept: exposure window.** Any gap between "committed" and "settled" is a risk window. Count the
@@ -245,7 +253,7 @@ or you. Real systems shorten the window, lock the price early, or hold the trans
 >
 > leave it as placeholder until slice 2
 
-*Direction decided in chat (2026-11-23, not your dictated words):* quote lifetime 60 seconds,
+*Decision (2026-11-23):* quote lifetime 60 seconds,
 configurable per route; past tolerance or expired before the payout starts, the claim is held and
 the family re-confirms; once the payout has started on a valid quote the sender carries any later
 move; FX risk is a versioned per-route `QuotePolicy`, snapshotted on the claim.
@@ -253,6 +261,35 @@ move; FX risk is a versioned per-route `QuotePolicy`, snapshotted on the claim.
 *Placeholder (your call, 2026-11-24):* question 1, the worst-case gap per contributor (chain
 finality, indexer lag, workflow, partner rail), is left open until slice 2, when the FX policy is
 built and a demo rail is chosen. Questions 2 and 3 answered.
+
+*Reference figures (2026-12-09) for question 1.* Policy is in ADR 0014. Sources
+are linked inline (checked 2026-12-09).
+
+*Our exposure window, release → payout start (estimates, not measurements):*
+
+| Contributor | Rough worst case |
+|---|---|
+| Chain finality (`finalized` = 31+ confirmed blocks on top under Tower BFT, [Anza](https://docs.anza.xyz/consensus/commitments); about 13 s at ~0.4 s slots, estimate; [Alpenglow](https://docs.anza.xyz/consensus/alpenglow), not yet active, targets ~150 ms) | about 15 s |
+| Indexer poll lag on a free tier | about 30 s (one poll interval, assumed; push detection removes most of it) |
+| Workflow scheduling and retries | about 5 s |
+| Partner quote plus submit | about 5 s |
+| **Total** | **about 55 s, inside the 60 s quote lifetime only just** |
+
+The total is close to the quote lifetime. Decision (2026-12-09, ADR 0014): an expired quote is
+re-quoted automatically and only a rate more than 1 % worse than the confirmed rate holds the claim; release is
+detected by websocket push (poll as fallback), so the window is mostly chain finality.
+
+*Partner rail, payout start → family credited (sourced; the partner here is a mock):*
+- IMPS: 24x7, credit in real time ([NPCI](https://npci.org.in/what-we-do/imps/product-overview)).
+  NEFT: 48 half-hourly batches a day, 24x7; the receiving bank credits or returns within 2 hours of
+  batch settlement ([RBI](https://website.rbi.org.in/web/rbi/-/notifications/national-electronic-funds-transfer-neft-system-settlement-at-half-hourly-intervals-10958)).
+- RBI guidelines on inward cross-border payments (2025-26): banks "shall endeavour" to credit
+  payments received in forex market hours the same business day, else the next business day
+  ([RBI](https://www.rbi.org.in/Scripts/bs_viewcontent.aspx?Id=4766)).
+- Wise to India: about 1 working day to the account; IMPS and UPI recipients usually instant
+  ([Wise](https://wise.com/help/articles/2932151/inr-transfers)).
+- RDA timing: no source found that states a credit time ([RBI FAQ](https://www.rbi.org.in/Scripts/FS_FAQs.aspx?Id=112) describes the scheme only).
+
 
 ## OQ-08 · What does the one-browser demo prove? (R18)
 **Concept: threat model of a demo.** A trust boundary is a line between parties who don't fully trust
@@ -265,7 +302,6 @@ doesn't (that the guardian is a separate, independent party).
 3. Is a separate guardian link (open in another tab or phone) cheap enough to do?
 
 **Options:** label as a simulation · separate sessions per role · guardian invitation link.
-**Your answer:** `[YOU]`
 
 ## OQ-09 · How is the fee-payer and mint endpoint protected? (R18, R7)
 **Concept: abuse of public endpoints with a funded key.** Anything that spends on behalf of
@@ -279,7 +315,6 @@ single point of failure: when it is empty, every family claim fails.
 
 **Options:** per-IP and per-wallet limits plus a spend ceiling · stateless checks only · two keys
 with failover.
-**Your answer:** `[YOU]`
 
 ## OQ-10 · Which UI actions may be optimistic? (R19)
 **Concept: optimistic updates.** The UI assumes success and shows the result at once, then rolls back
@@ -293,7 +328,6 @@ for anything with a real-world consequence.
 
 **Options:** optimistic only for non-money actions · show "submitted" instead of "done" · poll to
 confirm before showing success.
-**Your answer:** `[YOU]`
 
 ## OQ-11 · Where is per-role row access enforced? (R19)
 **Concept: authorization at the data layer.** If a sync engine streams database rows to clients, the
@@ -307,7 +341,6 @@ of the sync service that applies a per-user filter.
 
 **Options:** per-role filters in an auth proxy · separate views in the database · fall back to
 polling an API that filters.
-**Your answer:** `[YOU]`
 
 ## OQ-12 · What does "exactly once" prove, and what not? (R20)
 **Concept: stating the failure model.** Every reliability claim is about a *set of failures*:
@@ -339,7 +372,6 @@ is also what interviewers probe.
 3. Optional, in the backlog: it tests our infrastructure, not the payout logic, and needs a
    persistent dev server. Partner faults are out of scope (ADR 0011 addendum 2026-12-07).
 
-**Your answer in your own words:** `[YOU]`
 
 ## OQ-13 · How do you know a claim is stuck? (R21)
 **Concept: observability.** The three tools are logs (what happened), metrics (how often, how long),
@@ -351,7 +383,6 @@ if a claim sits in "submitting" past an expected time, a human must be told. Wor
 2. Who is told when it's exceeded, and how?
 3. Does the Audit view show stuck claims to the sender?
 
-**Your answer:** `[YOU]`
 
 ---
 
@@ -368,7 +399,7 @@ family)? What does the family see?
 >
 > pending changes visible to everyone with cancel option
 
-*Direction decided in chat (2026-11-23/24, not your dictated words):* tightening = lower cap, shorter
+*Decision (2026-11-23/24):* tightening = lower cap, shorter
 period, remove payee, revoke key, pause; loosening = raise cap, add payee, add key, extend period,
 resume, remove guardian (this one waits 7 days); a mixed change counts as loosening; loosening
 applies mid-period; sender and guardian can each cancel a pending loosening; the guardian's instant
@@ -386,7 +417,6 @@ power over an elderly owner. Making the veto expire after a delay keeps the owne
 short and a scammer waits it out; too long and the owner is stuck.
 **Think about:** what delay would stop a typical scam (which relies on urgency)? Who is notified
 during it?
-**Your answer:** `[YOU]`
 
 ## OQ-16 · What latency and throughput targets, if any?
 **Concept: non-functional targets come from the user, not the technology.** Without a number, "fast
@@ -394,7 +424,6 @@ enough" can't be tested. For a family allowance, correctness dominates; the usef
 *time from claim to "sent"* and *time to confirmed*, not requests per second.
 **Think about:** what time would feel acceptable to a family member? Is there any throughput number
 worth testing at all, or is it "not applicable, stated"?
-**Your answer:** `[YOU]`
 
 ## OQ-17 · What data is kept, for how long, and how is it deleted?
 **Concept: append-only vs. the right to delete.** An immutable ledger and on-chain records conflict
@@ -407,7 +436,7 @@ about a person? What happens if a family member asks to be deleted?
 >
 > erase personal data row, ledger entries stay
 
-*Direction decided in chat (2026-11-23, not your dictated words):* no names, phones, bank references,
+*Decision (2026-11-23):* no names, phones, bank references,
 free-text memos or personal hashes in the ledger, receipts, chain or logs; the partner holds the bank
 reference and we keep only a partner-side token (`partnerToken`); deleting a person erases their row
 in the erasable store and ledger entries stay (pseudonymization); retention period is a placeholder
@@ -426,7 +455,6 @@ pausing, permanent delegates and hooks that change what "transfer 80" does. A pr
 any mint inherits all of that.
 **Think about:** USDC only, in S3? Your own test mint on devnet has none of these. When (if ever)
 do you add another stablecoin, and what must be checked first?
-**Your answer:** `[YOU]`
 
 ## OQ-19 · How long do claims and approvals live? (ADR 0004, 0006)
 **Concept: timeouts are design decisions.** Every pending state needs an expiry, or it can hold a
@@ -434,7 +462,6 @@ resource forever. But the length trades safety (short) against convenience (long
 asleep, a family member waiting for school fees.
 **Think about:** guardian approval window? Time to execute after approval? Pending claim lifetime?
 Demo values (2-minute periods) vs. real values.
-**Your answer:** `[YOU]`
 
 ## OQ-20 · What exactly is the mock partner's contract? (ADR 0010, FR-21)
 **Concept: the contract is the architecture of an integration.** A mock that is too friendly teaches
@@ -473,7 +500,6 @@ wallets and passkeys trade control for recoverability. Whatever you choose chang
 trusts.
 **Think about:** for the hosted demo, are browser-made wallets enough? For a real product, what
 happens when a family member loses their device mid-claim?
-**Your answer:** `[YOU]`
 
 ---
 
@@ -486,70 +512,69 @@ to someone else's constraints and release schedule; building gives control and m
 Falsification tests (devnet tests 1–4) exist to settle this with evidence, not preference.
 **Decision rule in the plan:** decided in slice 3; if slice 3 runs late, option 3.
 **Think about:** which of tests 1–4 would change your mind? Which Squads product (v4 multisig or
-smart-account program) after test 1? **Your answer:** `[YOU]`
+smart-account program) after test 1?
 
 ## OQ-23 · Which single policy is the spender's only path? (R1)
 **Concept: complete mediation.** A control only works if there is no way around it. If one policy
 type has the hook and another doesn't, an additional policy silently creates a bypass.
 **Think about:** how does the program or indexer prove no other policy lists the spender as a signer?
-What does the indexer do when it sees an outflow with no claim? **Your answer:** `[YOU]`
+What does the indexer do when it sees an outflow with no claim?
 
 ## OQ-24 · What binds the hook call to this family's account? (R2)
 **Concept: the confused deputy.** A trusted caller (Squads) can be tricked by a third party into
 acting on your program with *their* inputs. The program must check that the call is about *its own*
 recorded accounts, not merely that the right caller showed up.
 **Think about:** which fields must the hook compare (vault authority, destination, config)? How do
-you test the attack where a stranger's policy points at your program? **Your answer:** `[YOU]`
+you test the attack where a stranger's policy points at your program?
 
 ## OQ-25 · Where does the guardian's approval live, and which fields does it bind? (R3, ADR 0004)
 **Concept: what a signature actually covers.** A signature binds exactly the bytes signed. If the
 approval covers the transaction message but not the policy version or expiry, those can change
 after approval.
 **Think about:** put the extra fields inside the signed message, or keep a separate approval in your
-program, or accept the weaker binding and write it down as a trust assumption? **Your answer:** `[YOU]`
+program, or accept the weaker binding and write it down as a trust assumption?
 
 ## OQ-26 · Which side is the authority on the cap? (R5, ADR 0005)
 **Concept: single source of truth.** Two systems that both enforce one limit will eventually disagree
 at the edges (the exact boundary second, a change applied at different times).
 **Think about:** Squads only · mirror and assert · one change applied atomically to both? What
-happens to a claim at `t = anchor + period`? **Your answer:** `[YOU]`
+happens to a claim at `t = anchor + period`?
 
 ## OQ-27 · How does the indexer know it missed an event? (R6)
 **Concept: gap detection.** Polling with a cursor can skip silently. Systems add a per-stream
 sequence number (a gap means backfill), a periodic sweep of on-chain state, or an overlap window made
 safe by idempotent ingest.
 **Think about:** which fits free-tier limits (about 10 requests per second)? How do you test a missed
-page? **Your answer:** `[YOU]`
+page?
 
 ## OQ-28 · Should removing trust be as slow as granting it? (R8, ADR 0007, 0010)
 Related to OQ-14, applied to the partner's attester key: rotation is a queued change, so a stolen key
 can lie for 48 hours. **Think about:** instant revoke with delayed add? Pause freezes `confirm_payout`?
-Keys with an expiry the partner renews? **Your answer:** `[YOU]`
+Keys with an expiry the partner renews?
 
 ## OQ-29 · Who pays claim rent, and does a first claim work with zero SOL? (ADR 0009, test 8)
 **Think about:** run falsification test 8 before accepting 0009; measure rent vs fees. What is the
-fallback if PDA-funded creation fails (fixed-size ring in the policy account)? **Your answer:** `[YOU]`
+fallback if PDA-funded creation fails (fixed-size ring in the policy account)?
 
 ## OQ-30 · Which legal points need a CA before any public copy? (02-constraints)
 **Concept: claims you can't back up.** Legal statements in public posts or a README are claims; if
 unchecked they can mislead.
 **Think about:** the licence routes (AD bank wire, RDA, MTSS; PA-CB as separate), the wallet-route
 wording (devnet only), FEMA/tax lines. Which sentences stay out of public copy until a CA reviews?
-**Your answer:** `[YOU]`
 
 ## OQ-31 · Enter Colosseum Eternal, and when? (TASKS)
 A 4-week sprint that must start by 2027-03-20; the plan suggests slices 3–4 or CardLine could be it.
-**Think about:** start when coding starts, not before; which scope would you submit? **Your answer:** `[YOU]`
+**Think about:** start when coding starts, not before; which scope would you submit?
 
 ## OQ-32 · Accept ADRs 0001–0010, with which changes? (TASKS)
 All ten are *proposed*. For each, accept, change or reject. Slice 1 only needs 0001, 0003, 0006 and
-0010 to be stable enough to build against; the rest can wait. **Your answer:** `[YOU]`
+0010 to be stable enough to build against; the rest can wait.
 
 ## OQ-33 · Does any sender actually want this? (business page, kill-rule)
 **Concept: validate before you scale.** The design is solving imagined problems until someone with
 the problem says so. The notes' own rule: 10 conversations; if fewer than 2 name a price, stop.
 This is optional for a portfolio build but changes how you describe it publicly.
-**Think about:** who are the first three people you'd ask? **Your answer:** `[YOU]`
+**Think about:** who are the first three people you'd ask?
 
 ---
 
