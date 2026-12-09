@@ -94,8 +94,6 @@ sequenceDiagram
 including one that force-kills the worker process (SIGKILL) right after the partner has taken the
 money.
 
-Demo video: `[YOU: link]`
-
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
 2. **Failure catalogue, FX and reversals.**

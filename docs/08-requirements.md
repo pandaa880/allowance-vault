@@ -151,7 +151,7 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 ## 7. Acceptance, per slice
 | Slice | Done when |
 |---|---|
-| **S1 paid exactly once** | Timeout-after-debit test goes red → green: one payout, ledger balanced. Killing the worker mid-activity also ends with one payout. README with diagram, invariants (L1–L3), how to run; short video. ADRs 0011, 0012 written. |
+| **S1 paid exactly once** | Timeout-after-debit test goes red → green: one payout, ledger balanced. Killing the worker mid-activity also ends with one payout. README with diagram, invariants (L1–L3), how to run. No video: slice 1 has nothing to show beyond its tests (2026-12-09). ADRs 0011, 0012 written. |
 | **S2 failure catalogue** | Catalogue green in CI; property tests (fast-check) hold L1, L2, L4 after every step; FX and reversal tests pass; reconciliation report demo; post drafted. |
 | **S3 real chain** | A devnet claim flows end to end on both routes; LiteSVM properties for I2–I5 and I11–I13; D1 decided; reconciliation (chain ↔ ledger ↔ partner) clean; indexer replaces the fake source. |
 | **S4 product** | Four views with live status; hosted wallet-route demo; local partner-route demo with fault panel; 2-minute product video; README complete (architecture, invariants, failure catalogue, how to run); portfolio entry. |
