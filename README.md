@@ -110,7 +110,7 @@ packages/mock-partner/      mock licensed payout partner with fault knobs and si
 packages/events/            ClaimReleased contract and a fake source (the indexer replaces it in slice 3)
 programs/allowance-vault/   Anchor program (template until slice 3)
 app/                        web app (slice 4)
-docs/                       problem, options, ADRs, invariants, threat model, build log
+docs/                       problem, options, ADRs, invariants, threat model
 ```
 
 ## Build and test
@@ -139,8 +139,7 @@ opens a release PR with the version bump and `CHANGELOG.md`, and merging it tags
 
 ## How this is built
 Design first, in public: each decision is an ADR in [`docs/adr/`](docs/adr/README.md). AI tools help
-build it (there is no AI in the product); [`docs/BUILD-LOG.md`](docs/BUILD-LOG.md) records what AI
-did and what was decided or changed by hand.
+build it; there is no AI in the product.
 
 ## License
 Apache-2.0 — see [LICENSE](LICENSE).

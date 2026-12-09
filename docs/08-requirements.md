@@ -133,7 +133,7 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 | NFR-8 | **Security hygiene.** Webhook signatures verified; webhook replay window defined; secrets never in the repo; public posts never contain the user's wallets, balances or tx hashes. | CLAUDE.md |
 | NFR-9 | **Honest copy.** The chain proves the route and declared category and that the partner signed; it does not prove the real purchase or that INR arrived. | ADR 0003, 0010 |
 | NFR-10 | **Legal framing.** Stablecoin leg offshore; INR only through a licensed partner (the partner here is a mock); not legal advice. | CLAUDE.md |
-| NFR-11 | **Disclosure.** AI use per session is recorded in `docs/BUILD-LOG.md`; no AI inside the product. | CLAUDE.md |
+| NFR-11 | **Disclosure.** The README states that AI tools help build the project; no AI inside the product. | CLAUDE.md |
 | NFR-12 | **Code quality.** Small functions, KISS/DRY/YAGNI; TypeScript with oxlint + oxfmt; failing test first; one PR per module. | CLAUDE.md |
 
 ## 6. Constraints and assumptions

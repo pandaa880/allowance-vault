@@ -14,7 +14,6 @@ Written in this order, before program code. Each doc is short; each decision bec
 | [08-requirements](08-requirements.md) | What must the system do, per slice (FR/NFR, acceptance)? | proposed (2026-11-20) |
 | [09-open-questions](09-open-questions.md) | What is still undecided, with the system design behind each? | 33 open (2026-11-20) |
 | [adr/](adr/README.md) | Decisions, dated, with what would change them | 0001–0010 proposed; 0011 payout architecture and 0012 ledger model accepted, built in slice 1 (`v0.1.0`) |
-| [BUILD-LOG](BUILD-LOG.md) | What happened each session, incl. AI use | started |
 
 "Draft" means starting notes from research, not decisions. Decisions are made in week 1 and
 recorded as ADRs.
