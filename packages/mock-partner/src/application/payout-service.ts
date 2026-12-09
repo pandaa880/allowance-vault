@@ -1,6 +1,7 @@
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
-import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
+import { createQuoteService, type QuoteRefusal } from './quote-service.js';
+import type { PartnerErrorBody, PartnerErrorCode, ReverseError } from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
   MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -9,13 +10,19 @@ import {
   type NewPayoutOutcome,
   type PartnerMode,
   type Payout,
+  type ReversalReason,
   type TimeoutFault,
 } from '../domain/payout.js';
+import type { FxConfig, Quote } from '../domain/quote.js';
+import { err, ok, type Result } from '../domain/result.js';
+import { buildStatement, toNdjson } from '../domain/statement.js';
 
 export interface PayoutServiceConfig {
   readonly mode: PartnerMode;
   readonly store: PayoutStore;
   readonly newPayoutId: () => string;
+  readonly newQuoteId?: () => string;
+  readonly fx?: Partial<FxConfig>;
   readonly now?: () => number;
   readonly keyTtlMs?: number;
   readonly enquiryNotFoundDelayMs?: number;
@@ -49,7 +56,16 @@ export type HttpResponseResult =
       readonly headers?: Readonly<Record<string, string>>;
     };
 
+export type StatementQuery =
+  | { readonly ok: true; readonly body: string }
+  | { readonly ok: false; readonly response: HttpResponseResult };
+
 export interface PayoutService {
+  createQuote(rawBody: unknown): Promise<HttpResponseResult>;
+  setBaseRate(paisePerUsdc: bigint): void;
+  reversePayout(id: string, reason: ReversalReason): Promise<Result<Payout, ReverseError>>;
+  /** NDJSON statement of money that moved in `[from, to)`; `from`/`to` are raw query strings. */
+  statement(from: string | undefined, to: string | undefined): Promise<StatementQuery>;
   submitPayout(cmd: SubmitPayoutCommand): Promise<HttpResponseResult>;
   getPayoutById(id: string): Promise<HttpResponseResult>;
   getPayoutByReference(reference: string): Promise<HttpResponseResult>;
@@ -61,17 +77,90 @@ function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBod
   return { error: { code, message } };
 }
 
+function quoteRefusalResponse(refusal: QuoteRefusal): HttpResponseResult {
+  return { kind: 'json_error', status: refusal.status, body: refusal.body };
+}
+
+const STATEMENT_BOUND = /^\d{1,15}$/;
+
+function badStatementQuery(message: string): StatementQuery {
+  return {
+    ok: false,
+    response: { kind: 'json_error', status: 400, body: makeErrorBody('validation_error', message) },
+  };
+}
+
 export function createPayoutService(config: PayoutServiceConfig): PayoutService {
   const now = config.now ?? Date.now;
   const keyTtlMs = config.keyTtlMs ?? DEFAULT_KEY_TTL_MS;
   const enquiryNotFoundDelayMs = config.enquiryNotFoundDelayMs ?? 0;
   const defaultTimeout = config.timeout ?? 'none';
   const outcome = config.outcome ?? 'paid';
+  let quoteCounter = 0;
+  const quotes = createQuoteService({
+    store: config.store,
+    now,
+    newQuoteId:
+      config.newQuoteId ??
+      ((): string => {
+        quoteCounter += 1;
+        return `qt_mock_${quoteCounter}`;
+      }),
+    fx: config.fx,
+  });
+
+  async function reversePayout(
+    id: string,
+    reason: ReversalReason,
+  ): Promise<Result<Payout, ReverseError>> {
+    const payout = await config.store.findPayoutById(id);
+    if (!payout) {
+      return err({ kind: 'NotFound', message: `payout ${id} not found` });
+    }
+    if (payout.status === 'reversed') {
+      return ok(payout);
+    }
+    if (payout.status !== 'paid') {
+      return err({
+        kind: 'InvalidState',
+        message: `payout ${id} is ${payout.status}; only a paid payout can be reversed`,
+      });
+    }
+    const reversed: Payout = {
+      ...payout,
+      status: 'reversed',
+      reversedAt: now(),
+      reversalReason: reason,
+    };
+    await config.store.replacePayout(reversed);
+    config.events?.publish(reversed);
+    return ok(reversed);
+  }
+
+  async function statement(
+    fromRaw: string | undefined,
+    toRaw: string | undefined,
+  ): Promise<StatementQuery> {
+    if (fromRaw === undefined || toRaw === undefined) {
+      return badStatementQuery('from and to are required unix ms integers');
+    }
+    if (!STATEMENT_BOUND.test(fromRaw) || !STATEMENT_BOUND.test(toRaw)) {
+      return badStatementQuery('from and to must be non-negative unix ms integers');
+    }
+    const from = Number(fromRaw);
+    const to = Number(toRaw);
+    if (from > to) {
+      return badStatementQuery('from must not be after to');
+    }
+    const payouts = await config.store.listPayouts();
+    return { ok: true, body: toNdjson(buildStatement(payouts, from, to)) };
+  }
 
   async function executeNewPayout(
     request: CreatePayoutRequest,
     idempotencyKey: string | undefined,
     registerDedupe: boolean,
+    quote: Quote | undefined,
   ): Promise<
     | { readonly status: 201; readonly body: Payout }
     | { readonly status: 500; readonly body: PartnerErrorBody }
@@ -91,6 +180,13 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         status: outcome,
         metadata: request.metadata,
         createdAt: now(),
+        ...(quote
+          ? {
+              quoteId: quote.id,
+              targetAmount: quote.targetAmount,
+              targetCurrency: quote.targetCurrency,
+            }
+          : {}),
       };
       await config.store.savePayout(payout, { registerDedupe });
       // Publish after the payout is durably saved: a debit-then-timeout caller still gets its HTTP
@@ -113,7 +209,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     if (idempotencyKey === undefined) {
       // Matches Stripe v1: a POST without Idempotency-Key is accepted but gets no replay
       // protection, so a retry creates a second payout.
-      const result = await executeNewPayout(request, undefined, false);
+      const redeemed = await quotes.redeem(request);
+      if (!redeemed.ok) {
+        return quoteRefusalResponse(redeemed.error);
+      }
+      const result = await executeNewPayout(request, undefined, false, redeemed.value);
       if (result.status === 500) {
         return { kind: 'json_error', status: 500, body: result.body };
       }
@@ -174,7 +274,14 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       };
     }
 
-    const result = await executeNewPayout(request, idempotencyKey, false);
+    // Stripe rule: a request that fails before execution saves no result under its key, so the
+    // caller can retry the same key with a fresh quote.
+    const redeemed = await quotes.redeem(request);
+    if (!redeemed.ok) {
+      await config.store.forgetIdempotencyKey(idempotencyKey);
+      return quoteRefusalResponse(redeemed.error);
+    }
+    const result = await executeNewPayout(request, idempotencyKey, false, redeemed.value);
     await config.store.completeIdempotencyKey(
       idempotencyKey,
       startedAt,
@@ -200,7 +307,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       return { kind: 'json', status: 200, body: existing, fault: 'none' };
     }
 
-    const result = await executeNewPayout(request, idempotencyKey, true);
+    const redeemed = await quotes.redeem(request);
+    if (!redeemed.ok) {
+      return quoteRefusalResponse(redeemed.error);
+    }
+    const result = await executeNewPayout(request, idempotencyKey, true, redeemed.value);
     if (result.status === 500) {
       return { kind: 'json_error', status: 500, body: result.body };
     }
@@ -208,6 +319,16 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
   }
 
   return {
+    async createQuote(rawBody) {
+      const created = await quotes.create(rawBody);
+      return created.status === 201
+        ? { kind: 'json', status: 201, body: created.body, fault: 'none' }
+        : { kind: 'json_error', status: 400, body: created.body };
+    },
+    setBaseRate: (paisePerUsdc) => quotes.setBaseRate(paisePerUsdc),
+    reversePayout,
+    statement,
+
     async submitPayout(cmd) {
       if (config.mode === 'strong' && cmd.idempotencyKey !== undefined) {
         if (

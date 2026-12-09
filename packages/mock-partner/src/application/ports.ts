@@ -5,9 +5,10 @@ import type {
   SubmitPayoutIntent,
   SubmitPayoutResult,
 } from '../domain/payout.js';
+import type { Quote } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
 
-export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 500;
+export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 422 | 500;
 
 export type IdempotencyRecord =
   | {
@@ -58,6 +59,17 @@ export interface PayoutStore {
   findDedupedPayoutByReference(reference: string): Promise<Payout | undefined>;
   listPayoutsByReference(reference: string): Promise<readonly Payout[]>;
   forgetReferenceDedupe(reference: string): Promise<void>;
+  /** Overwrites a saved payout (same id) in every index, without adding a second one. */
+  replacePayout(payout: Payout): Promise<void>;
+  listPayouts(): Promise<readonly Payout[]>;
+
+  saveQuote(quote: Quote): Promise<void>;
+  findQuote(id: string): Promise<Quote | undefined>;
+  /**
+   * Ties a quote to the payout reference that uses it. Atomic: the first reference wins, the same
+   * reference may bind again, any other reference is refused.
+   */
+  bindQuote(id: string, reference: string): Promise<boolean>;
 }
 
 /** Outbound payout event port. `publish` returns at once; delivery happens in the background. */

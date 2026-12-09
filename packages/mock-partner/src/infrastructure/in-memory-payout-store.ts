@@ -6,12 +6,15 @@ import type {
   PayoutStore,
 } from '../application/ports.js';
 import type { Payout } from '../domain/payout.js';
+import type { Quote } from '../domain/quote.js';
 
 export class InMemoryPayoutStore implements PayoutStore {
   readonly #idempotency = new Map<string, IdempotencyRecord>();
   readonly #payoutsById = new Map<string, Payout>();
   readonly #payoutsByReference = new Map<string, Payout[]>();
   readonly #dedupeByReference = new Map<string, string>();
+  readonly #quotes = new Map<string, Quote>();
+  readonly #quoteBindings = new Map<string, string>();
 
   async claimIdempotencyKey(
     record: InProgressIdempotencyRecord,
@@ -95,5 +98,35 @@ export class InMemoryPayoutStore implements PayoutStore {
 
   async forgetReferenceDedupe(reference: string): Promise<void> {
     this.#dedupeByReference.delete(reference);
+  }
+
+  async replacePayout(payout: Payout): Promise<void> {
+    this.#payoutsById.set(payout.id, payout);
+    const list = this.#payoutsByReference.get(payout.reference);
+    const index = list?.findIndex((saved) => saved.id === payout.id) ?? -1;
+    if (list && index !== -1) {
+      list[index] = payout;
+    }
+  }
+
+  async listPayouts(): Promise<readonly Payout[]> {
+    return [...this.#payoutsById.values()];
+  }
+
+  async saveQuote(quote: Quote): Promise<void> {
+    this.#quotes.set(quote.id, quote);
+  }
+
+  async findQuote(id: string): Promise<Quote | undefined> {
+    return this.#quotes.get(id);
+  }
+
+  async bindQuote(id: string, reference: string): Promise<boolean> {
+    const bound = this.#quoteBindings.get(id);
+    if (bound !== undefined) {
+      return bound === reference;
+    }
+    this.#quoteBindings.set(id, reference);
+    return true;
   }
 }

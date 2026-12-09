@@ -6,7 +6,9 @@ import { signWebhook, webhookHeaders } from '../support/webhook.js';
 const BASE = 1_700_000_000_000;
 const NOW_SECONDS = BASE / 1000;
 
-function makeEvent(overrides: Partial<WebhookEvent> = {}): WebhookEvent {
+type PaidOrFailedEvent = Exclude<WebhookEvent, { readonly type: 'payout.reversed' }>;
+
+function makeEvent(overrides: Partial<PaidOrFailedEvent> = {}): PaidOrFailedEvent {
   return {
     id: 'evt_verify_1',
     type: 'payout.paid',
