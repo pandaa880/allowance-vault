@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { InvalidAmount, UnbalancedTransaction } from './errors.js';
+import { InvalidAmount, InvalidRequest, UnbalancedTransaction } from './errors.js';
 
 /**
  * The lists below are the single source for these value sets. The SQL CHECK constraints repeat
@@ -21,6 +21,7 @@ export const ACCOUNT_KINDS = [
   'released',
   'refunded',
   'fx_adjustment',
+  'restored',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -71,6 +72,19 @@ export function assertBalanced(entries: readonly EntryInput[]): void {
 }
 
 /**
+ * `refunded` is debit-normal and only ever goes up: a credit to it would lower the cumulative
+ * refund figure and erase the audit trail (ADR 0012 addendum 2026-12-09). The database repeats
+ * this as `journal_entries_refunded_debit_only_ck`; this is the caller-facing refusal.
+ */
+export function assertRefundedDebitOnly(entries: readonly EntryInput[]): void {
+  if (entries.some((e) => e.account.kind === 'refunded' && e.direction === 'credit')) {
+    throw new InvalidRequest(
+      'refunded can only be debited; crediting it would erase the audit trail',
+    );
+  }
+}
+
+/**
  * Hash of everything except the key, so a replay with a changed request is detectable (L3).
  *
  * Security reasoning: if two different requests could share a hash, a stolen or reused key could
@@ -100,7 +114,9 @@ export interface PeriodSummary {
   readonly released: bigint;
   readonly refunded: bigint;
   readonly fxAdjustment: bigint;
-  /** Derived: authorized minus everything that has left the pool. */
+  /** Cap given back to a period whose reversal settled in the same period (credit-normal). */
+  readonly restored: bigint;
+  /** Derived: authorized minus everything that has left the pool, plus cap restored. */
   readonly unused: bigint;
 }
 
@@ -109,11 +125,12 @@ export interface Totals {
   credits: bigint;
 }
 
-/** `authorized` is credit-normal (credits minus debits); the other kinds are debit-normal. */
+/** `authorized` and `restored` are credit-normal (credits minus debits); the rest are debit-normal. */
 export function summarize(totals: Partial<Record<AccountKind, Totals>>): PeriodSummary {
   const debitNet = (kind: AccountKind): bigint =>
     (totals[kind]?.debits ?? 0n) - (totals[kind]?.credits ?? 0n);
   const authorized = -debitNet('authorized');
+  const restored = -debitNet('restored');
   const reserved = debitNet('reserved');
   const released = debitNet('released');
   const refunded = debitNet('refunded');
@@ -124,6 +141,7 @@ export function summarize(totals: Partial<Record<AccountKind, Totals>>): PeriodS
     released,
     refunded,
     fxAdjustment,
-    unused: authorized - reserved - released - refunded - fxAdjustment,
+    restored,
+    unused: authorized - reserved - released - refunded - fxAdjustment + restored,
   };
 }

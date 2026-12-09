@@ -4,12 +4,15 @@ import { createLedger } from '../../src/application/ledger.js';
 import type { LedgerRepository } from '../../src/application/ports.js';
 import {
   ClaimMismatch,
+  ClaimNotPaid,
+  ClaimReleaseViolation,
   ClaimReserveViolation,
   CurrencyMismatch,
   IdempotencyConflict,
   InvalidRequest,
   LockTimeout,
   OverCommitted,
+  OverRestored,
   UnbalancedTransaction,
 } from '../../src/domain/errors.js';
 import { err } from '../../src/domain/result.js';
@@ -37,6 +40,7 @@ const accepting: LedgerRepository = {
     work({
       lockScopes: () => Promise.resolve(),
       claimIdempotencyKey: () => Promise.resolve({ outcome: 'claimed' }),
+      findIdempotencyKey: () => Promise.resolve(undefined),
       insertTransaction: () => Promise.resolve(),
       scopeTotals: () => Promise.resolve({}),
       lockClaim: () => Promise.resolve(),
@@ -45,6 +49,10 @@ const accepting: LedgerRepository = {
       latestClaimTransition: () => Promise.resolve(undefined),
       insertClaimTransition: () => Promise.resolve(),
       claimReservedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+      claimReleasedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+      insertPostSettlementAdjustment: () => Promise.resolve(),
+      findPostSettlementAdjustment: () => Promise.resolve(undefined),
+      listPostSettlementAdjustments: () => Promise.resolve([]),
     }),
 };
 
@@ -81,6 +89,23 @@ describe('expected refusals come back as values', () => {
       expect(outcome).toEqual(err({ kind, claimId: 'c-1', reservedAfter: -5n }));
     },
   );
+
+  it('OverRestored, with the scope and both balances', async () => {
+    const outcome = await fund(failingWith(new OverRestored('period-1', 12n, 10n)));
+    expect(outcome).toEqual(
+      err({ kind: 'OverRestored', scope: 'period-1', restored: 12n, refunded: 10n }),
+    );
+  });
+
+  it('ClaimNotReleased, with the claim and the released balance it would have left', async () => {
+    const outcome = await fund(failingWith(new ClaimReleaseViolation('c-1', -5n)));
+    expect(outcome).toEqual(err({ kind: 'ClaimNotReleased', claimId: 'c-1', releasedAfter: -5n }));
+  });
+
+  it('ClaimNotPaid, with the claim', async () => {
+    const outcome = await fund(failingWith(new ClaimNotPaid('c-1')));
+    expect(outcome).toEqual(err({ kind: 'ClaimNotPaid', claimId: 'c-1' }));
+  });
 });
 
 describe('claim inputs are validated before the repository is used', () => {

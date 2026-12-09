@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { CLAIM_EVENT_TYPES, CLAIM_STATES, FAILURE_REASONS } from '../../domain/claim-lifecycle.js';
-import type { ClaimRecord, ClaimTransitionRow } from '../../domain/claims.js';
+import type {
+  ClaimRecord,
+  ClaimTransitionRow,
+  PostSettlementAdjustment,
+} from '../../domain/claims.js';
+import { ADJUSTMENT_REASONS } from '../../domain/claims.js';
 import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../domain/journal.js';
 
 /**
@@ -61,6 +66,24 @@ const claimTransitionRow = z
 
 const totalsPairRow = z.object({ debits: integerText, credits: integerText });
 
+const postSettlementAdjustmentRow = z
+  .object({
+    claim_id: z.string(),
+    partner_payout_id: z.string(),
+    reason: z.enum(ADJUSTMENT_REASONS),
+    refund_txn_id: z.string(),
+    created_at: z.string(),
+  })
+  .transform((r): PostSettlementAdjustment => ({
+    claimId: r.claim_id,
+    partnerPayoutId: r.partner_payout_id,
+    reason: r.reason,
+    refundTxnId: r.refund_txn_id,
+    createdAt: r.created_at,
+  }));
+
 export const parseClaimRows = (rows: unknown) => z.array(claimRow).parse(rows);
 export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransitionRow).parse(rows);
 export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);
+export const parsePostSettlementAdjustmentRows = (rows: unknown) =>
+  z.array(postSettlementAdjustmentRow).parse(rows);

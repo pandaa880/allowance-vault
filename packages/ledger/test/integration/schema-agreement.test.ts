@@ -12,6 +12,7 @@ import {
   CLAIM_STATES,
   FAILURE_REASONS,
 } from '../../src/domain/claim-lifecycle.js';
+import { ADJUSTMENT_REASONS } from '../../src/domain/claims.js';
 import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../src/domain/journal.js';
 import { createPgPool, migrate } from '../../src/index.js';
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
@@ -52,15 +53,21 @@ const tsAccepts = (request: unknown): boolean => {
 
 describe('value lists agree with the SQL CHECK constraints', () => {
   it.each([
-    ['accounts_kind_ck', ACCOUNT_KINDS],
     ['scopes_currency_ck', CURRENCIES],
     ['journal_entries_direction_ck', DIRECTIONS],
     ['claims_currency_ck', CURRENCIES],
-    ['claim_transitions_from_state_ck', CLAIM_STATES],
-    ['claim_transitions_to_state_ck', CLAIM_STATES],
-    ['claim_transitions_event_ck', CLAIM_EVENT_TYPES],
-    ['claim_transitions_failure_reason_ck', FAILURE_REASONS],
   ] as const)('%s lists exactly the TypeScript values', async (name, values) => {
+    expect((await constraintWords(name)).toSorted()).toEqual([...values].toSorted());
+  });
+
+  it.each([
+    ['ACCOUNT_KINDS', 'accounts_kind_ck', ACCOUNT_KINDS],
+    ['CLAIM_STATES (from)', 'claim_transitions_from_state_ck', CLAIM_STATES],
+    ['CLAIM_STATES (to)', 'claim_transitions_to_state_ck', CLAIM_STATES],
+    ['CLAIM_EVENT_TYPES', 'claim_transitions_event_ck', CLAIM_EVENT_TYPES],
+    ['FAILURE_REASONS', 'claim_transitions_failure_reason_ck', FAILURE_REASONS],
+    ['ADJUSTMENT_REASONS', 'post_settlement_adjustments_reason_ck', ADJUSTMENT_REASONS],
+  ] as const)('J5 %s equals the SQL list in %s', async (_list, name, values) => {
     expect((await constraintWords(name)).toSorted()).toEqual([...values].toSorted());
   });
 });

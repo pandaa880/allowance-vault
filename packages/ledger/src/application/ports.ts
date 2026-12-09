@@ -1,4 +1,8 @@
-import type { ClaimRecord, ClaimTransitionRow } from '../domain/claims.js';
+import type {
+  ClaimRecord,
+  ClaimTransitionRow,
+  PostSettlementAdjustment,
+} from '../domain/claims.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
 export interface NewTransaction {
@@ -7,6 +11,19 @@ export interface NewTransaction {
   readonly claimId: string | null;
   readonly currency: Currency;
   readonly entries: readonly EntryInput[];
+}
+
+/** A `post_settlement_adjustment` row before it is stored (no `createdAt` yet). */
+export interface NewPostSettlementAdjustment {
+  readonly claimId: string;
+  readonly partnerPayoutId: string;
+  readonly reason: PostSettlementAdjustment['reason'];
+  readonly refundTxnId: string;
+}
+
+export interface IdempotencyKeyRow {
+  readonly requestHash: string;
+  readonly txnId: string;
 }
 
 export type KeyClaim =
@@ -22,6 +39,8 @@ export interface LedgerTx {
   lockScopes(scopes: readonly string[]): Promise<void>;
   /** Records the key, or reports the earlier use of it. Safe against concurrent callers. */
   claimIdempotencyKey(key: string, requestHash: string, txnId: string): Promise<KeyClaim>;
+  /** The earlier row for a key, or undefined when the key was never claimed. */
+  findIdempotencyKey(key: string): Promise<IdempotencyKeyRow | undefined>;
   /**
    * Writes the transaction and its entries. Rule it must enforce: a scope never mixes
    * currencies. Throws `CurrencyMismatch` when a touched scope already holds another currency.
@@ -42,6 +61,20 @@ export interface LedgerTx {
    * for it, `credits` = everything that ever left. Must see the current unit of work's own writes.
    */
   claimReservedTotals(claimId: string): Promise<Totals>;
+  /**
+   * Totals of the claim's postings on `released` accounts: `debits` = everything ever released,
+   * `credits` = everything refunded back. The L1 guard on refunds reads this.
+   */
+  claimReleasedTotals(claimId: string): Promise<Totals>;
+  /** Writes one post-settlement adjustment (a reversal after the claim already `settled`). */
+  insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void>;
+  /** The adjustment for one payout, or undefined when the reversal has not been recorded. */
+  findPostSettlementAdjustment(
+    claimId: string,
+    partnerPayoutId: string,
+  ): Promise<PostSettlementAdjustment | undefined>;
+  /** Every recorded reversal for the claim, oldest first. */
+  listPostSettlementAdjustments(claimId: string): Promise<PostSettlementAdjustment[]>;
 }
 
 /** Port: the use cases know this interface, never a database driver. */
