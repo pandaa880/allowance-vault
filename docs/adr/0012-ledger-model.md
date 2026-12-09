@@ -256,8 +256,8 @@ and says what "settles" means.
   period has closed, `refunded` is still booked for the audit trail, the money is already back with
   the sender, and no cap is restored; the next period is not inflated. Reason: a period cap mirrors
   a spending limit that resets per period (on chain from slice 3) and knows nothing about refunds,
-  so a later period cannot really allow more than `authorized`. This keeps `0 <= unused <=
-  authorized` true in every period. The conservation line in this ADR and L4 are read with
+  so a later period cannot really allow more than `authorized`. This keeps `unused <= authorized` true in every period
+  (the lower bound is covered by the `fx_adjustment` rule below). The conservation line in this ADR and L4 are read with
   `+ restored` from this addendum on.
 - A failed payout still returns its reserve to `unused` at once (`reserved → source`); that path
   does not touch `refunded` or `restored`.
@@ -271,8 +271,8 @@ for slice 2 (the mock reverses in full).
 - **Property to test:** `refunded` is monotonic: after any sequence of postings, in any order,
   `refunded` per scope never decreases. Added next to L2 and L4 in the fast-check suite.
 - **Also test:** a duplicate `payout.reversed`, and the webhook followed by the statement line (or the
-  reverse), post once; a reversal before `paid` is refused and later succeeds; `unused >= 0` still
-  holds after a restore, and a restore never pushes `unused` above `authorized` (a reversal that
+  reverse), post once; a reversal before `paid` is refused and later succeeds; requests (reserve,
+  generic postings) keep `unused >= 0`, and a restore never pushes `unused` above `authorized` (a reversal that
   settles after its period closed restores nothing); a reversal for a `failed` claim alerts and stops.
 - **`fx_adjustment` is a recorded fact, not a request.** `OverCommitted` guards requests (reserve,
   generic postings). A post-start `fx_adjustment` (the partner debited more USDC than reserved,

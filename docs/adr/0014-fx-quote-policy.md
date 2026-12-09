@@ -73,11 +73,11 @@ Options 1 and 3b together; after the payout starts, the partner honours the boun
   The family does not re-confirm something already sent.
 - **Who carries a move that still reaches us.** The only move that can reach our books is the
   partner debiting a different USDC amount than reserved. That difference is posted as
-  `fx_adjustment` against the **sender's** cap: the sender carries it (user decision, OQ-07). The
+  `fx_adjustment` against the **sender's** cap: the sender carries it (OQ-07). The
   ledger stays in USDC base units; quote and executed rate are stored on the claim for audit. The
   mock always debits the reserved amount, so this path is tested with a forced test case only.
   If the cap is already used up, the adjustment still posts (a fact, not a request) and may leave
-  `unused` below zero for that period; new claims in the period are refused until then (ADR 0012
+  `unused` below zero for that period; new claims are refused while `unused < 0`, for the rest of that period (ADR 0012
   addendum 2026-12-09).
 - The core, not the policy, enforces conservation (ADR 0012); the policy returns decisions only
   (`proceed | hold | requote`). The band check compares against the family's confirmed rate, never
