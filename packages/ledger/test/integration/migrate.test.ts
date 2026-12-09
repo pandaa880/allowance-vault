@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createPgPool, migrate } from '../../src/index.js';
-import { migrationQueries } from '../../src/infrastructure/pg/queries.js';
+import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
+import { ledgerQueries, migrationQueries } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl, databaseUrlFor } from '../support/db.js';
-import { countOf } from '../support/raw.js';
-import { admin, inspect, MIGRATION_LOCK } from '../support/sql.js';
+import { attackWithTablesLocked, countOf } from '../support/raw.js';
+import { reversalFixtures, valueOf } from '../support/reversal-fixtures.js';
+import { admin, attacks, inspect, MIGRATION_LOCK, UNIQUE_VIOLATION } from '../support/sql.js';
 
 /**
  * The shared test database is already migrated after the first run, so on a warm container
@@ -28,9 +29,28 @@ afterAll(async () => {
   await adminPool.end();
 });
 
+/** A real adjustment row: a settled claim whose payout came back. */
+async function adjustmentRow() {
+  const ledger = createPgLedger(fresh);
+  const fixtures = reversalFixtures(ledger);
+  const claim = await fixtures.settledClaim();
+  valueOf(await fixtures.reverse(claim, { partnerPayoutId: randomUUID() }));
+  const [row] = valueOf(await ledger.claimAdjustments(claim.claimId));
+  if (!row) throw new Error('no adjustment row was written');
+  return row;
+}
+
 describe('migrate() on an empty database', () => {
-  it('applies every migration once, creating the ledger tables', async () => {
-    expect(await migrate(fresh)).toEqual(['0001_init.sql', '0002_claims.sql']);
+  it('M1 applies the three migrations in order, and a second run applies none', async () => {
+    expect(await migrate(fresh)).toEqual([
+      '0001_init.sql',
+      '0002_claims.sql',
+      '0003_reversals.sql',
+    ]);
+    expect(await migrate(fresh)).toEqual([]);
+  });
+
+  it('creates the ledger tables', async () => {
     const { rows } = await fresh.query<{ table_name: string }>(inspect.ledgerTables);
     expect(rows.map((r) => r.table_name)).toEqual([
       'accounts',
@@ -38,15 +58,19 @@ describe('migrate() on an empty database', () => {
       'claims',
       'idempotency_keys',
       'journal_entries',
+      'post_settlement_adjustments',
       'scopes',
       'transactions',
     ]);
   });
 
-  it('records what it applied, and a second run does nothing', async () => {
-    expect(await migrate(fresh)).toEqual([]);
+  it('records what it applied', async () => {
     const { rows } = await fresh.query<{ name: string }>(migrationQueries.listApplied);
-    expect(rows.map((r) => r.name)).toEqual(['0001_init.sql', '0002_claims.sql']);
+    expect(rows.map((r) => r.name)).toEqual([
+      '0001_init.sql',
+      '0002_claims.sql',
+      '0003_reversals.sql',
+    ]);
   });
 
   it('leaves the migration lock released, so the next run does not hang', async () => {
@@ -83,5 +107,62 @@ describe('migrate() on an empty database', () => {
       .filter((row) => !row.proconfig?.includes('search_path=pg_catalog, pg_temp'))
       .map((row) => row.proname);
     expect(unpinned).toEqual([]);
+  });
+
+  describe('post_settlement_adjustments', () => {
+    const adjustmentAttacks = attacks.mutations.filter((statement) =>
+      statement.includes('post_settlement_adjustments'),
+    );
+
+    it('the attack list covers UPDATE, DELETE and TRUNCATE on the table', () => {
+      expect(adjustmentAttacks).toEqual([
+        expect.stringMatching(/^UPDATE /),
+        expect.stringMatching(/^DELETE /),
+        expect.stringMatching(/^TRUNCATE /),
+      ]);
+    });
+
+    it.each(adjustmentAttacks)(
+      'M2 rejects %s, also with triggers switched off (replica mode)',
+      async (statement) => {
+        await adjustmentRow();
+        const client = await fresh.connect();
+        try {
+          await expect(attackWithTablesLocked(client, statement)).rejects.toThrow(/append-only/i);
+          await client.query(attacks.replicaModeOn);
+          await expect(attackWithTablesLocked(client, statement)).rejects.toThrow(/append-only/i);
+        } finally {
+          await client.query(attacks.replicaModeOff);
+          client.release();
+        }
+      },
+    );
+
+    it('M3 rejects a second row for the same (claim_id, partner_payout_id)', async () => {
+      const row = await adjustmentRow();
+      await expect(
+        fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          row.claimId,
+          row.partnerPayoutId,
+          'other',
+          row.refundTxnId,
+        ]),
+      ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
+    });
+
+    it('M4 rejects two rows that point at the same refund transaction', async () => {
+      const row = await adjustmentRow();
+      await expect(
+        fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          row.claimId,
+          `${row.partnerPayoutId}-other`,
+          'other',
+          row.refundTxnId,
+        ]),
+      ).rejects.toMatchObject({
+        code: UNIQUE_VIOLATION,
+        constraint: 'post_settlement_adjustments_refund_uq',
+      });
+    });
   });
 });

@@ -10,14 +10,21 @@ import { err, ok, type Result } from './result.js';
  * `partner_paid` after `failed` means money may have moved after the reserve was released, and
  * `partner_paid` from `requested` means money moved without a reserve. Both must stop the
  * workflow and alert, never be retried away.
+ *
+ * Reversals and FX holds (ADR 0012 addendum 2026-12-09, ADR 0014) add `fx_hold` (the partner holds
+ * the payout while the FX rate is confirmed), `reversed` (money already released came back) and the
+ * events `fx_hold`, `reconfirmed`, `fx_declined`, `fx_hold_expired`, `partner_reversed`. The full
+ * status × event matrix is written out in the test as the spec.
  */
 export const CLAIM_STATES = [
   'requested',
   'reserved',
+  'fx_hold',
   'payout_unknown',
   'paid',
   'settled',
   'failed',
+  'reversed',
 ] as const;
 export type ClaimState = (typeof CLAIM_STATES)[number];
 
@@ -32,11 +39,16 @@ export type ClaimStatus =
   | { readonly state: 'failed'; readonly reason: FailureReason };
 
 /**
- * Why a claim failed. The two paths absorb different events: after a refused reserve nothing was
- * ever sent, so a later partner event is a contradiction (someone submitted a payout we never
- * reserved), not a repeat.
+ * Why a claim failed. `reserve_refused` means nothing was ever sent; `partner_failed` means a
+ * reserved payout the partner failed; `fx_declined` and `fx_hold_expired` are the two ways an
+ * `fx_hold` ends without a payout. Each path absorbs only its own events.
  */
-export const FAILURE_REASONS = ['reserve_refused', 'partner_failed'] as const;
+export const FAILURE_REASONS = [
+  'reserve_refused',
+  'partner_failed',
+  'fx_declined',
+  'fx_hold_expired',
+] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
 
 /** Every event type, as a value list (SQL CHECK and input validation use it). */
@@ -47,6 +59,11 @@ export const CLAIM_EVENT_TYPES = [
   'partner_paid',
   'partner_failed',
   'reconciled',
+  'fx_hold',
+  'reconfirmed',
+  'fx_declined',
+  'fx_hold_expired',
+  'partner_reversed',
 ] as const;
 
 export type ClaimEvent =
@@ -61,7 +78,17 @@ export type ClaimEvent =
   /** The partner reports the payout failed; the workflow releases the reserve. */
   | { readonly type: 'partner_failed' }
   /** A statement line confirms the payout. */
-  | { readonly type: 'reconciled' };
+  | { readonly type: 'reconciled' }
+  /** The partner accepted the payout but holds it while the FX rate is confirmed. */
+  | { readonly type: 'fx_hold' }
+  /** The family re-confirmed a rate; the claim returns to `reserved` to be quoted again. */
+  | { readonly type: 'reconfirmed' }
+  /** The FX rate was declined; the reserve is released and the claim ends failed. */
+  | { readonly type: 'fx_declined' }
+  /** The FX hold expired without a rate; the reserve is released and the claim ends failed. */
+  | { readonly type: 'fx_hold_expired' }
+  /** Money already released for the claim came back (bank return or partner recall). */
+  | { readonly type: 'partner_reversed' };
 export type ClaimEventType = ClaimEvent['type'];
 
 // Compile-time check that the value list and the union name the same event types.
@@ -84,33 +111,62 @@ export interface TransitionOutcome {
   readonly changed: boolean;
 }
 
-const FINAL_STATES: ReadonlySet<ClaimState> = new Set(['settled', 'failed']);
+const FINAL_STATES: ReadonlySet<ClaimState> = new Set(['settled', 'failed', 'reversed']);
 
 /** Events that move a claim out of each state, and where they lead. */
 const MOVES: Readonly<Record<ClaimState, Partial<Record<ClaimEventType, ClaimState>>>> = {
   requested: { reserved: 'reserved', reserve_refused: 'failed' },
-  reserved: { submit_unknown: 'payout_unknown', partner_paid: 'paid', partner_failed: 'failed' },
+  reserved: {
+    submit_unknown: 'payout_unknown',
+    partner_paid: 'paid',
+    partner_failed: 'failed',
+    fx_hold: 'fx_hold',
+  },
+  fx_hold: { reconfirmed: 'reserved', fx_declined: 'failed', fx_hold_expired: 'failed' },
   payout_unknown: { partner_paid: 'paid', partner_failed: 'failed' },
-  paid: { reconciled: 'settled' },
+  paid: { reconciled: 'settled', partner_reversed: 'reversed' },
   settled: {},
   failed: {},
+  reversed: {},
 };
 
 /**
  * Events each status has already absorbed: a repeat or a late arrival changes nothing. Only events
- * on the path that led here count, so `failed` is split by its reason.
+ * on a path that could have led here count, so `failed` is split by its reason, and `paid` handles
+ * `partner_paid` in `transitionFromPaid` (it may carry a verified upgrade, so it is not listed).
  */
 const ALREADY_APPLIED: Readonly<Record<Exclude<ClaimState, 'failed'>, readonly ClaimEventType[]>> =
   {
     requested: [],
-    reserved: ['reserved'],
-    payout_unknown: ['reserved', 'submit_unknown'],
-    paid: ['reserved', 'submit_unknown', 'partner_paid'],
-    settled: ['reserved', 'submit_unknown', 'partner_paid', 'reconciled'],
+    reserved: ['reserved', 'reconfirmed'],
+    fx_hold: ['reserved', 'fx_hold'],
+    payout_unknown: ['reserved', 'submit_unknown', 'fx_hold', 'reconfirmed'],
+    paid: ['reserved', 'submit_unknown', 'fx_hold', 'reconfirmed'],
+    // `partner_reversed` is absorbed by `settled`: settled is final, and `reverseClaim` records the
+    // reversal as a post-settlement adjustment (with refund and restore) instead of a new state.
+    settled: [
+      'reserved',
+      'submit_unknown',
+      'partner_paid',
+      'reconciled',
+      'fx_hold',
+      'reconfirmed',
+      'partner_reversed',
+    ],
+    reversed: [
+      'reserved',
+      'submit_unknown',
+      'partner_paid',
+      'fx_hold',
+      'reconfirmed',
+      'partner_reversed',
+    ],
   };
 const FAILED_ALREADY_APPLIED: Readonly<Record<FailureReason, readonly ClaimEventType[]>> = {
   reserve_refused: ['reserve_refused'],
-  partner_failed: ['reserved', 'submit_unknown', 'partner_failed'],
+  partner_failed: ['reserved', 'submit_unknown', 'partner_failed', 'fx_hold', 'reconfirmed'],
+  fx_declined: ['reserved', 'fx_hold', 'reconfirmed', 'fx_declined'],
+  fx_hold_expired: ['reserved', 'fx_hold', 'reconfirmed', 'fx_hold_expired'],
 };
 
 const alreadyApplied = (status: ClaimStatus): readonly ClaimEventType[] =>
@@ -124,7 +180,7 @@ export function transition(
   event: ClaimEvent,
 ): Result<TransitionOutcome, TransitionRejection> {
   if (status.state === 'paid') {
-    const paidResult = transitionFromPaid(status.receiptVerified, event);
+    const paidResult = transitionFromPaid(status, event);
     if (paidResult) return paidResult;
   }
   const next = MOVES[status.state][event.type];
@@ -133,15 +189,19 @@ export function transition(
   return err({ kind: 'IllegalTransition', from: status.state, event: event.type });
 }
 
-/** The two `paid` rules the tables cannot express; `undefined` falls through to the tables. */
+/** The `paid` rules the tables cannot express; `undefined` falls through to the tables. */
 function transitionFromPaid(
-  receiptVerified: boolean,
+  status: Extract<ClaimStatus, { state: 'paid' }>,
   event: ClaimEvent,
 ): Result<TransitionOutcome, TransitionRejection> | undefined {
-  if (event.type === 'partner_paid' && event.receiptVerified && !receiptVerified) {
-    return ok({ status: { state: 'paid', receiptVerified: true }, changed: true });
+  if (event.type === 'partner_paid') {
+    if (event.receiptVerified && !status.receiptVerified) {
+      return ok({ status: { state: 'paid', receiptVerified: true }, changed: true });
+    }
+    // Already verified, or an unsigned repeat: never downgrade, change nothing.
+    return ok({ status, changed: false });
   }
-  if (event.type === 'reconciled' && !receiptVerified) {
+  if (event.type === 'reconciled' && !status.receiptVerified) {
     return err({ kind: 'ReceiptNotVerified' });
   }
   return undefined;
@@ -156,7 +216,14 @@ function enter(state: ClaimState, event: ClaimEvent): ClaimStatus {
 }
 
 function failureReason(event: ClaimEvent): FailureReason {
-  if (event.type === 'reserve_refused' || event.type === 'partner_failed') return event.type;
-  // Unreachable while MOVES sends only these two events to `failed`: a programming error.
+  if (
+    event.type === 'reserve_refused' ||
+    event.type === 'partner_failed' ||
+    event.type === 'fx_declined' ||
+    event.type === 'fx_hold_expired'
+  ) {
+    return event.type;
+  }
+  // Unreachable while MOVES sends only these events to `failed`: a programming error.
   throw new Error(`event ${event.type} cannot fail a claim`);
 }

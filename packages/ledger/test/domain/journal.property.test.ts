@@ -38,6 +38,7 @@ describe('summarize: sign of every account kind', () => {
     ['released', 'debit', 'released', 30n, -30n],
     ['refunded', 'debit', 'refunded', 30n, -30n],
     ['fx_adjustment', 'debit', 'fxAdjustment', 30n, -30n],
+    ['restored', 'credit', 'restored', 100n, 100n],
   ] as const)('%s %s lands in %s', (kind, direction, field, value, unused) => {
     const summary = summarize(totalsOf([{ kind, direction, amount: value }]));
     expect(summary[field]).toBe(value);

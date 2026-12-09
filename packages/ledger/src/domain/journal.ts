@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { InvalidAmount, UnbalancedTransaction } from './errors.js';
+import { InvalidAmount, InvalidRequest, UnbalancedTransaction } from './errors.js';
 
 /**
  * The lists below are the single source for these value sets. The SQL CHECK constraints repeat
@@ -21,6 +21,7 @@ export const ACCOUNT_KINDS = [
   'released',
   'refunded',
   'fx_adjustment',
+  'restored',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -71,6 +72,61 @@ export function assertBalanced(entries: readonly EntryInput[]): void {
 }
 
 /**
+ * `refunded` is debit-normal and only ever goes up: a credit to it would lower the cumulative
+ * refund figure and erase the audit trail (ADR 0012 addendum 2026-12-09). The database repeats
+ * this as `journal_entries_refunded_debit_only_ck`; this is the caller-facing refusal.
+ */
+/**
+ * Kinds that record facts which only grow: refunds and FX differences. A credit would lower the
+ * figure, which for `refunded` erases the audit trail and for `fx_adjustment` manufactures cap
+ * (`unused` subtracts both). The database repeats both rules as CHECK constraints (0003).
+ */
+const DEBIT_ONLY_KINDS: ReadonlySet<AccountKind> = new Set(['refunded', 'fx_adjustment']);
+
+/**
+ * The only claim postings a caller may make, as [debited kind, credited kind]: reserve, settle and
+ * release. Refund, restore and FX postings for a claim are made only by `reverseClaim` and
+ * `recordFxAdjustment`, which check the claim's state first. Without this, a caller could debit
+ * `released` from `source` for a claim that was never paid, then refund and restore it: cap from
+ * nothing (found in review of 05b).
+ */
+const CALLER_CLAIM_SHAPES: readonly (readonly [AccountKind, AccountKind])[] = [
+  ['reserved', 'source'],
+  ['released', 'reserved'],
+  ['source', 'reserved'],
+];
+
+/** Idempotency keys the ledger builds itself; a caller pre-claiming one could block a reversal. */
+export const INTERNAL_KEY_PREFIXES = ['refund:', 'restore:', 'fx:'] as const;
+
+function isCallerClaimShape(entries: readonly EntryInput[]): boolean {
+  if (entries.length !== 2) return false;
+  const debit = entries.find((e) => e.direction === 'debit');
+  const credit = entries.find((e) => e.direction === 'credit');
+  if (!debit || !credit) return false;
+  return CALLER_CLAIM_SHAPES.some(
+    ([debited, credited]) => debit.account.kind === debited && credit.account.kind === credited,
+  );
+}
+
+/** Rules for postings that come from a caller (`postTransaction`), not from the ledger itself. */
+export function assertCallerPosting(request: PostingRequest): void {
+  if (
+    request.entries.some((e) => DEBIT_ONLY_KINDS.has(e.account.kind) && e.direction === 'credit')
+  ) {
+    throw new InvalidRequest('refunded and fx_adjustment can only be debited');
+  }
+  if (INTERNAL_KEY_PREFIXES.some((prefix) => request.idempotencyKey.startsWith(prefix))) {
+    throw new InvalidRequest(
+      'idempotency keys starting with refund:, restore: or fx: are reserved',
+    );
+  }
+  if (request.claimId !== null && !isCallerClaimShape(request.entries)) {
+    throw new InvalidRequest('a claim posting must be a reserve, settle or release');
+  }
+}
+
+/**
  * Hash of everything except the key, so a replay with a changed request is detectable (L3).
  *
  * Security reasoning: if two different requests could share a hash, a stolen or reused key could
@@ -100,7 +156,9 @@ export interface PeriodSummary {
   readonly released: bigint;
   readonly refunded: bigint;
   readonly fxAdjustment: bigint;
-  /** Derived: authorized minus everything that has left the pool. */
+  /** Cap given back to a period whose reversal settled in the same period (credit-normal). */
+  readonly restored: bigint;
+  /** Derived: authorized minus everything that has left the pool, plus cap restored. */
   readonly unused: bigint;
 }
 
@@ -109,11 +167,12 @@ export interface Totals {
   credits: bigint;
 }
 
-/** `authorized` is credit-normal (credits minus debits); the other kinds are debit-normal. */
+/** `authorized` and `restored` are credit-normal (credits minus debits); the rest are debit-normal. */
 export function summarize(totals: Partial<Record<AccountKind, Totals>>): PeriodSummary {
   const debitNet = (kind: AccountKind): bigint =>
     (totals[kind]?.debits ?? 0n) - (totals[kind]?.credits ?? 0n);
   const authorized = -debitNet('authorized');
+  const restored = -debitNet('restored');
   const reserved = debitNet('reserved');
   const released = debitNet('released');
   const refunded = debitNet('refunded');
@@ -124,6 +183,7 @@ export function summarize(totals: Partial<Record<AccountKind, Totals>>): PeriodS
     released,
     refunded,
     fxAdjustment,
-    unused: authorized - reserved - released - refunded - fxAdjustment,
+    restored,
+    unused: authorized - reserved - released - refunded - fxAdjustment + restored,
   };
 }

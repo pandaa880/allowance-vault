@@ -107,6 +107,34 @@ export const ledgerQueries = {
     JOIN ledger.transactions t ON t.id = e.txn_id
     JOIN ledger.accounts a ON a.id = e.account_id
     WHERE t.claim_id = $1 AND a.kind = 'reserved'`,
+
+  /** $1 claim id. Cumulative debits and credits on `released` accounts across the claim's
+   * postings. Debits are the money released; credits are refunds, so the L1 refund guard reads
+   * `debits - credits >= 0` from this. */
+  claimReleasedTotals: `SELECT
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'debit'), 0)::text AS debits,
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'credit'), 0)::text AS credits
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'released'`,
+
+  /** $1 claim id, $2 partner payout id, $3 reason, $4 refund txn id. */
+  insertPostSettlementAdjustment: `INSERT INTO ledger.post_settlement_adjustments
+      (claim_id, partner_payout_id, reason, refund_txn_id)
+    VALUES ($1, $2, $3, $4)`,
+
+  /** $1 claim id, $2 partner payout id. */
+  findPostSettlementAdjustment: `SELECT claim_id::text AS claim_id, partner_payout_id, reason,
+      refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
+    FROM ledger.post_settlement_adjustments
+    WHERE claim_id = $1 AND partner_payout_id = $2`,
+
+  /** $1 claim id. */
+  listPostSettlementAdjustments: `SELECT claim_id::text AS claim_id, partner_payout_id, reason,
+      refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
+    FROM ledger.post_settlement_adjustments
+    WHERE claim_id = $1 ORDER BY created_at, partner_payout_id`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above

@@ -67,3 +67,24 @@ export const sameClaim = (a: ClaimRecord, b: ClaimRecord): boolean =>
   a.scope === b.scope &&
   a.currency === b.currency &&
   a.amount === b.amount;
+
+/**
+ * Why money came back after the claim had already `settled`. `legal_hold` is a named placeholder
+ * from ADR 0012, not built. The SQL CHECK and this list are tied together by the schema test.
+ */
+export const ADJUSTMENT_REASONS = ['bank_return', 'partner_recall', 'other'] as const;
+export type AdjustmentReason = (typeof ADJUSTMENT_REASONS)[number];
+
+/**
+ * A reversal that arrived after the claim was already final (`settled`). The claim stays `settled`;
+ * the return is recorded here and linked to the refund transaction (`refundTxnId`).
+ */
+export interface PostSettlementAdjustment {
+  readonly claimId: string;
+  /** The partner's payout id, the second half of the `refund:<claimId>:<payoutId>` key. */
+  readonly partnerPayoutId: string;
+  readonly reason: AdjustmentReason;
+  /** The `released → refunded` journal transaction that booked the return. */
+  readonly refundTxnId: string;
+  readonly createdAt: string;
+}

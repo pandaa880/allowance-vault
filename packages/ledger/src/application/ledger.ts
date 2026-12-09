@@ -10,18 +10,25 @@ import {
   transitionRow,
   type ClaimRecord,
   type ClaimView,
+  type PostSettlementAdjustment,
 } from '../domain/claims.js';
 import {
   ClaimMismatch,
+  ClaimNotPaid,
+  ClaimReleaseViolation,
   ClaimReserveViolation,
   CurrencyMismatch,
   IdempotencyConflict,
+  InvalidAmount,
+  InvalidRequest,
   OverCommitted,
+  OverRestored,
   type ClaimRejection,
   type PostRejection,
 } from '../domain/errors.js';
 import {
   assertBalanced,
+  assertCallerPosting,
   requestHash,
   summarize,
   touchedScopes,
@@ -32,7 +39,16 @@ import {
 } from '../domain/journal.js';
 import { err, ok, type Result } from '../domain/result.js';
 import type { LedgerRepository, LedgerTx } from './ports.js';
-import { parseClaimEvent, parseClaimId, parseClaimRecord, parsePostingRequest } from './schemas.js';
+import {
+  parseClaimEvent,
+  parseClaimId,
+  parseClaimRecord,
+  parsePostingRequest,
+  parseRecordFxAdjustment,
+  parseReverseClaim,
+  type RecordFxAdjustmentInput,
+  type ReverseClaimInput,
+} from './schemas.js';
 
 export interface PostResult {
   readonly status: 'created' | 'replayed';
@@ -93,10 +109,37 @@ export interface Ledger {
     event: unknown,
   ): Promise<Result<TransitionOutcome, ClaimRejection | TransitionRejection>>;
   claimStatus(claimId: unknown): Promise<Result<ClaimView, ClaimRejection>>;
+  /**
+   * A partner reversed a payout. `paid → reversed` refunds the released amount and, when the
+   * claim's period is still the caller's `currentScope`, restores it to the cap. After the claim
+   * already `settled`, the return is recorded as a post-settlement adjustment instead and the
+   * claim stays `settled`. Idempotent per (`claimId`, `partnerPayoutId`).
+   */
+  reverseClaim(
+    cmd: ReverseClaimInput,
+  ): Promise<Result<ReverseClaimResult, PostRejection | ClaimRejection | TransitionRejection>>;
+  /**
+   * Records a currency difference on a `paid`/`settled` claim: debit `fx_adjustment` against
+   * `source`. Exempt from `OverCommitted` (a real loss, not a cap overrun), idempotent per
+   * (`claimId`, `partnerPayoutId`).
+   */
+  recordFxAdjustment(cmd: RecordFxAdjustmentInput): Promise<PostOutcome>;
+  /** Every recorded reversal for the claim, oldest first. */
+  claimAdjustments(
+    claimId: unknown,
+  ): Promise<Result<readonly PostSettlementAdjustment[], ClaimRejection>>;
 }
 
 export interface OpenClaimResult {
   readonly status: 'created' | 'replayed';
+}
+
+/** What `reverseClaim` did: a live reversal of a `paid` claim, or a record made after `settled`. */
+export interface ReverseClaimResult {
+  readonly status: 'created' | 'replayed';
+  readonly recordedAs: 'reversed' | 'post_settlement_adjustment';
+  /** True when the restore journal entry was posted (the claim's period is still open). */
+  readonly restored: boolean;
 }
 
 /** The refusal a rollback signal stands for, or undefined when `error` is not one. */
@@ -107,11 +150,25 @@ function asRejection(error: unknown): PostRejection | undefined {
   if (error instanceof OverCommitted) {
     return { kind: 'OverCommitted', scope: error.scope, unusedAfter: error.unusedAfter };
   }
+  if (error instanceof OverRestored) {
+    return {
+      kind: 'OverRestored',
+      scope: error.scope,
+      restored: error.restored,
+      refunded: error.refunded,
+    };
+  }
   if (error instanceof CurrencyMismatch) {
     return { kind: 'CurrencyMismatch', currency: error.currency };
   }
   if (error instanceof ClaimReserveViolation) {
     return { kind: error.kind, claimId: error.claimId, reservedAfter: error.reservedAfter };
+  }
+  if (error instanceof ClaimReleaseViolation) {
+    return { kind: 'ClaimNotReleased', claimId: error.claimId, releasedAfter: error.releasedAfter };
+  }
+  if (error instanceof ClaimNotPaid) {
+    return { kind: 'ClaimNotPaid', claimId: error.claimId };
   }
   if (error instanceof ClaimMismatch) return { kind: error.kind, claimId: error.claimId };
   return undefined;
@@ -136,6 +193,41 @@ const claimPosting = (
 
 const movesClaimReserve = (request: PostingRequest): boolean =>
   request.claimId !== null && request.entries.some((e) => e.account.kind === 'reserved');
+
+const movesClaimReleased = (request: PostingRequest): boolean =>
+  request.claimId !== null && request.entries.some((e) => e.account.kind === 'released');
+
+/** The reversal refund: gives the released money back, then books it as `refunded`. */
+const refundRequest = (claim: ClaimRecord, partnerPayoutId: string): PostingRequest => ({
+  idempotencyKey: `refund:${claim.claimId}:${partnerPayoutId}`,
+  kind: 'refund',
+  claimId: claim.claimId,
+  currency: claim.currency,
+  entries: [
+    {
+      account: { scope: claim.scope, kind: 'released' },
+      direction: 'credit',
+      amount: claim.amount,
+    },
+    { account: { scope: claim.scope, kind: 'refunded' }, direction: 'debit', amount: claim.amount },
+  ],
+});
+
+/** The reversal restore: hands the returned money back into the period's cap. */
+const restoreRequest = (claim: ClaimRecord, partnerPayoutId: string): PostingRequest => ({
+  idempotencyKey: `restore:${claim.claimId}:${partnerPayoutId}`,
+  kind: 'restore',
+  claimId: claim.claimId,
+  currency: claim.currency,
+  entries: [
+    { account: { scope: claim.scope, kind: 'source' }, direction: 'debit', amount: claim.amount },
+    {
+      account: { scope: claim.scope, kind: 'restored' },
+      direction: 'credit',
+      amount: claim.amount,
+    },
+  ],
+});
 
 /**
  * A posting that moves a claim's `reserved` needs the opened claim, and must move exactly the
@@ -172,6 +264,67 @@ async function assertClaimReserveInRange(tx: LedgerTx, claim: ClaimRecord): Prom
   }
 }
 
+/**
+ * L1 on refunds, on cumulative totals: no refund can credit back more `released` than was ever
+ * released for the claim. A plain settle only debits, so it always passes; a refund (credit) is
+ * refused once it would go past zero. The caller holds the claim lock.
+ */
+async function assertClaimReleasedInRange(tx: LedgerTx, claim: ClaimRecord): Promise<void> {
+  const { debits: released, credits: refunded } = await tx.claimReleasedTotals(claim.claimId);
+  if (refunded > released) {
+    throw new ClaimReleaseViolation(claim.claimId, released - refunded);
+  }
+}
+
+/**
+ * Runs a unit of work and turns a thrown refusal into a value. The refusal is thrown inside the
+ * unit of work so the database rolls everything back first; only then does it become a result.
+ */
+async function rollbackOnRefusal<T, E>(
+  work: () => Promise<Result<T, E>>,
+): Promise<Result<T, E | PostRejection>> {
+  try {
+    return await work();
+  } catch (error) {
+    const rejection = asRejection(error);
+    if (rejection) return err(rejection);
+    throw error;
+  }
+}
+
+/** The fx difference the partner debited on top of the reserve: debit `fx_adjustment`. */
+const fxAdjustmentRequest = (claim: ClaimRecord, cmd: RecordFxAdjustmentInput): PostingRequest => ({
+  idempotencyKey: `fx:${claim.claimId}:${cmd.partnerPayoutId}`,
+  kind: 'fx_adjustment',
+  claimId: claim.claimId,
+  currency: claim.currency,
+  entries: [
+    {
+      account: { scope: claim.scope, kind: 'fx_adjustment' },
+      direction: 'debit',
+      amount: cmd.amount,
+    },
+    { account: { scope: claim.scope, kind: 'source' }, direction: 'credit', amount: cmd.amount },
+  ],
+});
+
+/** What the first reversal for this payout did, read back from the rows it wrote. */
+async function replayedReversal(
+  tx: LedgerTx,
+  claim: ClaimRecord,
+  partnerPayoutId: string,
+): Promise<ReverseClaimResult> {
+  const adjustment = await tx.findPostSettlementAdjustment(claim.claimId, partnerPayoutId);
+  const restore = await tx.findIdempotencyKey(
+    restoreRequest(claim, partnerPayoutId).idempotencyKey,
+  );
+  return {
+    status: 'replayed',
+    recordedAs: adjustment ? 'post_settlement_adjustment' : 'reversed',
+    restored: restore !== undefined,
+  };
+}
+
 async function currentView(tx: LedgerTx, claimId: string): Promise<ClaimView> {
   const latest = await tx.latestClaimTransition(claimId);
   return latest ? { status: statusOf(latest), seq: latest.seq } : INITIAL_CLAIM_VIEW;
@@ -190,10 +343,24 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
    * Correctness relies on READ COMMITTED (each statement after the lock sees fresh data); the
    * repository starts every unit of work at that level.
    */
-  async function post(tx: LedgerTx, request: PostingRequest): Promise<PostResult> {
+  /**
+   * Internal-only posting knobs. `allowNegativeUnused` lets the fx-adjustment posting drive a
+   * scope's `unused` below zero (a currency difference is a real loss, not a cap overrun); it is
+   * set by `recordFxAdjustment` and never read from a caller's request.
+   */
+  interface PostOptions {
+    readonly allowNegativeUnused?: boolean;
+  }
+
+  async function post(
+    tx: LedgerTx,
+    request: PostingRequest,
+    options: PostOptions = {},
+  ): Promise<PostResult> {
     const scopes = touchedScopes(request.entries);
     await tx.lockScopes(scopes);
-    const guardedClaimId = movesClaimReserve(request) ? request.claimId : null;
+    const guardedClaimId =
+      movesClaimReserve(request) || movesClaimReleased(request) ? request.claimId : null;
     let guardedClaim: ClaimRecord | undefined;
     if (guardedClaimId !== null) {
       // Lock order is always scopes, then claim (applyClaimEvent takes the claim lock only), so
@@ -212,6 +379,14 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       return { status: 'replayed', txnId: claim.txnId };
     }
 
+    // The scope's `unused` before the posting: `OverCommitted` now refuses only a posting that
+    // makes it worse, so a restore that climbs back out of a hole is allowed.
+    const unusedBefore = new Map<string, bigint>();
+    for (const scope of scopes) {
+      const { unused } = summarize(await tx.scopeTotals(scope));
+      unusedBefore.set(scope, unused);
+    }
+
     await tx.insertTransaction({
       id: txnId,
       kind: request.kind,
@@ -220,26 +395,119 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       entries: request.entries,
     });
     for (const scope of scopes) {
-      const { unused } = summarize(await tx.scopeTotals(scope));
-      if (unused < 0n) throw new OverCommitted(scope, unused);
+      const { unused, restored, refunded } = summarize(await tx.scopeTotals(scope));
+      // `restored` is credit-normal: it may only hand back money that was refunded first.
+      if (restored > refunded) throw new OverRestored(scope, restored, refunded);
+      if (!options.allowNegativeUnused && unused < 0n && unused < (unusedBefore.get(scope) ?? 0n)) {
+        throw new OverCommitted(scope, unused);
+      }
     }
-    if (guardedClaim) await assertClaimReserveInRange(tx, guardedClaim);
+    if (guardedClaim) {
+      if (movesClaimReserve(request)) await assertClaimReserveInRange(tx, guardedClaim);
+      if (movesClaimReleased(request)) await assertClaimReleasedInRange(tx, guardedClaim);
+    }
     return { status: 'created', txnId };
   }
 
   // Validation and the balance rule run first, once, before a connection is taken: a bad request
   // never uses the pool, and the copy made here is what gets posted even if the caller changes
   // its own array while the posting waits for a connection or a lock.
+  /**
+   * One database transaction for a reversal (ADR 0012 addendum 2026-12-09): the claim transition
+   * (or the post-settlement record), the refund and, in the claim's own period, the restore.
+   * Lock order matches `post`: scope first, then claim, so it cannot deadlock with a posting.
+   * The refund key decides replays, not the claim state: a second trigger for the same partner
+   * payout (webhook, then statement line) replays; a different payout id on an already reversed
+   * claim reaches the refund guard and is refused `ClaimNotReleased`.
+   */
+  async function reverseInTx(
+    tx: LedgerTx,
+    cmd: ReverseClaimInput,
+  ): Promise<Result<ReverseClaimResult, ClaimRejection | TransitionRejection>> {
+    // The claim row is written once and never changes, so reading it before the locks is safe.
+    const claim = await tx.findClaim(cmd.claimId);
+    if (!claim) return err({ kind: 'UnknownClaim', claimId: cmd.claimId });
+    await tx.lockScopes([claim.scope]);
+    await tx.lockClaim(claim.claimId);
+
+    const refund = refundRequest(claim, cmd.partnerPayoutId);
+    const earlier = await tx.findIdempotencyKey(refund.idempotencyKey);
+    if (earlier) {
+      if (earlier.requestHash !== requestHash(refund)) {
+        throw new IdempotencyConflict(refund.idempotencyKey);
+      }
+      return ok(await replayedReversal(tx, claim, cmd.partnerPayoutId));
+    }
+
+    const view = await currentView(tx, claim.claimId);
+    const outcome = transition(view.status, { type: 'partner_reversed' });
+    // Refused before anything is written (reserved, payout_unknown, failed, requested).
+    if (!outcome.ok) return outcome;
+
+    const posted = await post(tx, refund);
+    let recordedAs: ReverseClaimResult['recordedAs'];
+    if (outcome.value.changed) {
+      const row = transitionRow(
+        claim.claimId,
+        view.seq + 1,
+        view.status,
+        'partner_reversed',
+        outcome.value.status,
+      );
+      await tx.insertClaimTransition(row);
+      recordedAs = 'reversed';
+    } else if (view.status.state === 'settled') {
+      await tx.insertPostSettlementAdjustment({
+        claimId: claim.claimId,
+        partnerPayoutId: cmd.partnerPayoutId,
+        reason: cmd.adjustmentReason,
+        refundTxnId: posted.txnId,
+      });
+      recordedAs = 'post_settlement_adjustment';
+    } else {
+      // `reversed` with a new payout id: the refund guard above must already have refused it.
+      throw new Error(`claim ${claim.claimId}: refund posted for a ${view.status.state} claim`);
+    }
+
+    // Same period only: a closed period's cap mirrors a limit that has already reset.
+    const restored = cmd.currentScope === claim.scope;
+    if (restored) await post(tx, restoreRequest(claim, cmd.partnerPayoutId));
+    return ok({ status: 'created', recordedAs, restored });
+  }
+
+  /**
+   * A recorded fact (the partner debited more USDC than reserved, ADR 0014), so it may push
+   * `unused` below zero; the exemption is an internal flag no caller request can set.
+   */
+  async function fxAdjustInTx(tx: LedgerTx, cmd: RecordFxAdjustmentInput): Promise<PostOutcome> {
+    const claim = await tx.findClaim(cmd.claimId);
+    if (!claim) return err({ kind: 'UnknownClaim', claimId: cmd.claimId });
+    if (cmd.amount > claim.amount) {
+      throw new InvalidAmount(`fx adjustment must not exceed the claim amount ${claim.amount}`);
+    }
+    await tx.lockScopes([claim.scope]);
+    await tx.lockClaim(claim.claimId);
+    const request = fxAdjustmentRequest(claim, cmd);
+    // Replay first: a recorded adjustment stays replayable after the claim moves on (reversed).
+    const earlier = await tx.findIdempotencyKey(request.idempotencyKey);
+    if (earlier) {
+      if (earlier.requestHash !== requestHash(request)) {
+        throw new IdempotencyConflict(request.idempotencyKey);
+      }
+      return ok({ status: 'replayed', txnId: earlier.txnId });
+    }
+    const { status } = await currentView(tx, claim.claimId);
+    if (status.state !== 'paid' && status.state !== 'settled') {
+      return err({ kind: 'ClaimNotPaid', claimId: claim.claimId });
+    }
+    return ok(await post(tx, request, { allowNegativeUnused: true }));
+  }
+
   const postTransaction: Ledger['postTransaction'] = async (input) => {
     const request = parsePostingRequest(input);
     assertBalanced(request.entries);
-    try {
-      return ok(await repo.withTransaction((tx) => post(tx, request)));
-    } catch (error) {
-      const rejection = asRejection(error);
-      if (rejection) return err(rejection);
-      throw error;
-    }
+    assertCallerPosting(request);
+    return rollbackOnRefusal(async () => ok(await repo.withTransaction((tx) => post(tx, request))));
   };
 
   return {
@@ -281,6 +549,11 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     applyClaimEvent: async (claimIdInput, eventInput) => {
       const claimId = parseClaimId(claimIdInput);
       const event = parseClaimEvent(eventInput);
+      // A reversal moves money (refund, restore) in the same transaction as the status change;
+      // applying the event alone would leave a `reversed` claim that was never refunded.
+      if (event.type === 'partner_reversed') {
+        throw new InvalidRequest('partner_reversed is applied only through reverseClaim');
+      }
       return repo.withTransaction(async (tx) => {
         await tx.lockClaim(claimId);
         if (!(await tx.findClaim(claimId))) return err({ kind: 'UnknownClaim', claimId });
@@ -305,6 +578,27 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       return repo.withTransaction(async (tx) => {
         if (!(await tx.findClaim(claimId))) return err({ kind: 'UnknownClaim', claimId });
         return ok(await currentView(tx, claimId));
+      });
+    },
+
+    reverseClaim: async (input) => {
+      const cmd = parseReverseClaim(input);
+      // Refusals are thrown inside the unit of work so it rolls back, then turned into values
+      // here. Returning an error from inside `withTransaction` would commit what was written.
+      return rollbackOnRefusal(() => repo.withTransaction((tx) => reverseInTx(tx, cmd)));
+    },
+
+    recordFxAdjustment: async (input) => {
+      const cmd = parseRecordFxAdjustment(input);
+      if (cmd.amount < 1n) throw new InvalidAmount('fx adjustment must be at least 1 base unit');
+      return rollbackOnRefusal(() => repo.withTransaction((tx) => fxAdjustInTx(tx, cmd)));
+    },
+
+    claimAdjustments: async (claimIdInput) => {
+      const claimId = parseClaimId(claimIdInput);
+      return repo.withTransaction(async (tx) => {
+        if (!(await tx.findClaim(claimId))) return err({ kind: 'UnknownClaim', claimId });
+        return ok(await tx.listPostSettlementAdjustments(claimId));
       });
     },
   };

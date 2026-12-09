@@ -5,7 +5,7 @@ import { InvalidRequest, LockTimeout, UnbalancedTransaction } from '../../src/do
 import { MAX_AMOUNT, type EntryInput, type PostingRequest } from '../../src/domain/journal.js';
 import { err, type Result } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
-import { unitOfWork } from '../../src/infrastructure/pg/queries.js';
+import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl } from '../support/db.js';
 import {
   attackWithTablesLocked,
@@ -73,6 +73,14 @@ const everyTableHasARow = async (): Promise<void> => {
   const claim = { claimId, scope: await fundedScope(), currency: 'USDC', amount: 1n } as const;
   valueOf(await ledger.openClaim(claim));
   valueOf(await ledger.applyClaimEvent(claimId, { type: 'reserved' }));
+  // A post_settlement_adjustments row: any claim and any real transaction id satisfy the keys.
+  const { txnId } = valueOf(await ledger.postTransaction(reserveRequest(claim.scope, 1n)));
+  await pool.query(ledgerQueries.insertPostSettlementAdjustment, [
+    claimId,
+    randomUUID(),
+    'other',
+    txnId,
+  ]);
 };
 
 // Posting mechanics only: no claim, so the per-claim guard (claims.test.ts) stays out of the way.

@@ -14,12 +14,39 @@ export const inspect = {
     WHERE a.scope = $1`,
   /** $1 key. */
   keyRows: 'SELECT count(*)::int AS n FROM ledger.idempotency_keys WHERE key = $1',
+  /** $1 claim id. */
+  claimTransitionRows:
+    'SELECT count(*)::int AS n FROM ledger.claim_transitions WHERE claim_id = $1',
+  /** $1 claim id, $2 transaction kind. */
+  claimTxnRows:
+    'SELECT count(*)::int AS n FROM ledger.transactions WHERE claim_id = $1 AND kind = $2',
+  /** $1 scope: entries on the scope's `restored` account. */
+  restoredEntriesInScope: `SELECT count(*)::int AS n
+    FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE a.scope = $1 AND a.kind = 'restored'`,
+  /** $1 scope: entries on the scope's `fx_adjustment` account. */
+  fxEntriesInScope: `SELECT count(*)::int AS n
+    FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE a.scope = $1 AND a.kind = 'fx_adjustment'`,
+  /** $1 scopes (text[]): transactions touching them whose debits differ from their credits. */
+  unbalancedTxns: `SELECT e.txn_id::text AS txn_id
+    FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE e.txn_id IN (
+      SELECT e2.txn_id FROM ledger.journal_entries e2 JOIN ledger.accounts a2 ON a2.id = e2.account_id
+      WHERE a2.scope = ANY($1::text[]))
+    GROUP BY e.txn_id
+    HAVING sum(CASE WHEN e.direction = 'debit' THEN e.amount_base_units ELSE -e.amount_base_units END) <> 0`,
   /** $1 constraint name in schema ledger. */
   constraintDef: `SELECT pg_get_constraintdef(c.oid) AS def
     FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
     WHERE n.nspname = 'ledger' AND c.conname = $1`,
   ledgerTables: `SELECT table_name FROM information_schema.tables
     WHERE table_schema = 'ledger' ORDER BY 1`,
+  ledgerTriggers: `SELECT t.tgname
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'ledger' AND NOT t.tgisinternal ORDER BY 1`,
   ledgerFunctions: `SELECT p.proname, p.proconfig
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'ledger' ORDER BY 1`,
@@ -63,6 +90,9 @@ export const attacks = {
     "UPDATE ledger.claim_transitions SET to_state = 'settled'",
     'DELETE FROM ledger.claim_transitions',
     'TRUNCATE ledger.claim_transitions',
+    "UPDATE ledger.post_settlement_adjustments SET reason = 'other'",
+    'DELETE FROM ledger.post_settlement_adjustments',
+    'TRUNCATE ledger.post_settlement_adjustments',
   ],
   /**
    * Every ledger table in one statement, all or nothing, never waiting. Taken before a mutation
@@ -70,7 +100,8 @@ export const attacks = {
    * `attackWithTablesLocked`). The schema-agreement of this list is checked by a test.
    */
   lockLedgerTablesNowait: `LOCK TABLE ledger.scopes, ledger.accounts, ledger.transactions,
-    ledger.journal_entries, ledger.idempotency_keys, ledger.claims, ledger.claim_transitions
+    ledger.journal_entries, ledger.idempotency_keys, ledger.claims, ledger.claim_transitions,
+    ledger.post_settlement_adjustments
     IN ACCESS EXCLUSIVE MODE NOWAIT`,
   /** Switches ordinary triggers off for this session (superuser only). */
   replicaModeOn: 'SET session_replication_role = replica',
@@ -94,6 +125,8 @@ export const admin = {
 
 /** Postgres error code for a CHECK constraint violation. */
 export const CHECK_VIOLATION = '23514';
+/** Postgres error code for a unique or primary key violation. */
+export const UNIQUE_VIOLATION = '23505';
 /** A request hash the schema accepts (64 lowercase hex characters). */
 export const VALID_HASH = 'a'.repeat(64);
 /** The migration lock, as `[namespace, key]`. */
