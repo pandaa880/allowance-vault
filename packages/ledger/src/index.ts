@@ -16,12 +16,24 @@ export {
   type PostOutcome,
   type PostResult,
   type ReserveClaim,
+  type ReverseClaimResult,
 } from './application/ledger.js';
 export type { LedgerRepository, LedgerTx } from './application/ports.js';
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
-export { SCOPE_PATTERN } from './application/schemas.js';
+export {
+  PARTNER_PAYOUT_ID_PATTERN,
+  SCOPE_PATTERN,
+  type RecordFxAdjustmentInput,
+  type ReverseClaimInput,
+} from './application/schemas.js';
 export * from './domain/claim-lifecycle.js';
-export type { ClaimRecord, ClaimView } from './domain/claims.js';
+export { ADJUSTMENT_REASONS } from './domain/claims.js';
+export type {
+  AdjustmentReason,
+  ClaimRecord,
+  ClaimView,
+  PostSettlementAdjustment,
+} from './domain/claims.js';
 export * from './domain/errors.js';
 export * from './domain/journal.js';
 export * from './domain/result.js';

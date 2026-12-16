@@ -134,7 +134,11 @@ describe('PgLedgerRepository retry and timeouts', () => {
 });
 
 // Every migration counts as applied, so these tests exercise only the lock and release path.
-const APPLIED = [{ name: '0001_init.sql' }, { name: '0002_claims.sql' }];
+const APPLIED = [
+  { name: '0001_init.sql' },
+  { name: '0002_claims.sql' },
+  { name: '0003_reversals.sql' },
+];
 const happyQueries = (sql: string) => {
   if (sql === migrationQueries.listApplied) return { rows: APPLIED };
   return { rows: [], rowCount: 0 };

@@ -25,7 +25,24 @@ export type PostRejection =
   /** The posting names another scope, currency or amount than the opened claim. */
   | { readonly kind: 'ClaimMismatch'; readonly claimId: string }
   /** The posting moves `reserved` for a claim that was never opened. */
-  | { readonly kind: 'UnknownClaim'; readonly claimId: string };
+  | { readonly kind: 'UnknownClaim'; readonly claimId: string }
+  /** L1: the posting would credit more `released` for the claim than was ever released. */
+  | { readonly kind: 'ClaimNotReleased'; readonly claimId: string; readonly releasedAfter: bigint }
+  /** The posting would credit `restored` more than the scope's cumulative `refunded`. */
+  | {
+      readonly kind: 'OverRestored';
+      readonly scope: string;
+      readonly restored: bigint;
+      readonly refunded: bigint;
+    }
+  /** `recordFxAdjustment` needs a `paid` or `settled` claim whose payout was not returned. */
+  | { readonly kind: 'ClaimNotPaid'; readonly claimId: string }
+  /** All FX differences on one claim together may not exceed the claim's amount. */
+  | {
+      readonly kind: 'FxAdjustmentExceedsClaim';
+      readonly claimId: string;
+      readonly totalAfter: bigint;
+    };
 
 /** Refusals of the claim records themselves (not of a posting). */
 export type ClaimRejection =
@@ -90,6 +107,33 @@ export class ClaimReserveViolation extends Error {
 /** An amount is not a positive integer that fits a Postgres bigint. */
 export class InvalidAmount extends Error {
   override readonly name = 'InvalidAmount';
+}
+
+/**
+ * Rollback signal for the L1 guard on `released`: a reversal refunds money that was never
+ * released (`ClaimNotReleased`). `releasedAfter` is the net that went negative.
+ */
+export class ClaimReleaseViolation extends Error {
+  override readonly name = 'ClaimReleaseViolation';
+  constructor(
+    readonly claimId: string,
+    /** The claim's `released` balance (debits minus credits) the posting would have left. */
+    readonly releasedAfter: bigint,
+  ) {
+    super(`claim ${claimId}: released would be ${releasedAfter}`);
+  }
+}
+
+/** The posting would credit `restored` more than the scope's cumulative `refunded`. */
+export class OverRestored extends Error {
+  override readonly name = 'OverRestored';
+  constructor(
+    readonly scope: string,
+    readonly restored: bigint,
+    readonly refunded: bigint,
+  ) {
+    super(`scope ${scope}: restored ${restored} exceeds refunded ${refunded}`);
+  }
 }
 
 export class CurrencyMismatch extends Error {
