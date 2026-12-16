@@ -461,6 +461,7 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       recordedAs = 'reversed';
     } else if (view.status.state === 'settled') {
       await tx.insertPostSettlementAdjustment({
+        id: newId(),
         claimId: claim.claimId,
         partnerPayoutId: cmd.partnerPayoutId,
         reason: cmd.adjustmentReason,

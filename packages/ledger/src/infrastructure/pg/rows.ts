@@ -68,6 +68,7 @@ const totalsPairRow = z.object({ debits: integerText, credits: integerText });
 
 const postSettlementAdjustmentRow = z
   .object({
+    id: z.string(),
     claim_id: z.string(),
     partner_payout_id: z.string(),
     reason: z.enum(ADJUSTMENT_REASONS),
@@ -75,6 +76,7 @@ const postSettlementAdjustmentRow = z
     created_at: z.string(),
   })
   .transform((r): PostSettlementAdjustment => ({
+    id: r.id,
     claimId: r.claim_id,
     partnerPayoutId: r.partner_payout_id,
     reason: r.reason,

@@ -182,6 +182,7 @@ class PgLedgerTx implements LedgerTx {
 
   async insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void> {
     await this.client.query(ledgerQueries.insertPostSettlementAdjustment, [
+      row.id,
       row.claimId,
       row.partnerPayoutId,
       row.reason,

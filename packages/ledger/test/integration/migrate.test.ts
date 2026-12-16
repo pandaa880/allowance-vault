@@ -155,9 +155,10 @@ describe('migrate() on an empty database', () => {
 
     it('M3 rejects a second row for the same (claim_id, partner_payout_id)', async () => {
       const row = await adjustmentRow();
-      // A different refund id, so only the primary key can be what refuses it first.
+      // A new id and a different refund id, so only the pair rule can be what refuses it first.
       await expect(
         fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          randomUUID(),
           row.claimId,
           row.partnerPayoutId,
           'other',
@@ -165,7 +166,7 @@ describe('migrate() on an empty database', () => {
         ]),
       ).rejects.toMatchObject({
         code: UNIQUE_VIOLATION,
-        constraint: 'post_settlement_adjustments_pkey',
+        constraint: 'post_settlement_adjustments_claim_payout_uq',
       });
     });
 
@@ -173,6 +174,7 @@ describe('migrate() on an empty database', () => {
       const row = await adjustmentRow();
       await expect(
         fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          randomUUID(),
           row.claimId,
           `${row.partnerPayoutId}-other`,
           'other',
@@ -181,6 +183,33 @@ describe('migrate() on an empty database', () => {
       ).rejects.toMatchObject({
         code: UNIQUE_VIOLATION,
         constraint: 'post_settlement_adjustments_refund_uq',
+      });
+    });
+
+    it('M7 the row has its own uuid id, and a reused id is refused by the primary key', async () => {
+      const row = await adjustmentRow();
+      expect(row.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+      // A paid claim's reversal leaves an unused refund of that claim: with a new pair and that
+      // refund, every other rule passes, so only the reused id can be what refuses the row.
+      const fixtures = reversalFixtures(createPgLedger(fresh));
+      const other = await fixtures.paidClaim();
+      const payoutId = randomUUID();
+      valueOf(await fixtures.reverse(other, { partnerPayoutId: payoutId }));
+      const refund = await new PgLedgerRepository(fresh).withTransaction((tx) =>
+        tx.findIdempotencyKey(`refund:${other.claimId}:${payoutId}`),
+      );
+      await expect(
+        fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+          row.id,
+          other.claimId,
+          payoutId,
+          'other',
+          refund?.txnId,
+        ]),
+      ).rejects.toMatchObject({
+        code: UNIQUE_VIOLATION,
+        constraint: 'post_settlement_adjustments_pkey',
       });
     });
 
@@ -202,6 +231,7 @@ describe('migrate() on an empty database', () => {
       for (const txnId of [reserved.txnId, otherRefund?.txnId]) {
         await expect(
           fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+            randomUUID(),
             claim.claimId,
             randomUUID(),
             'other',

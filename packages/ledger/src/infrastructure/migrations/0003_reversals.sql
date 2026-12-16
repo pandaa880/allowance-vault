@@ -54,12 +54,17 @@ ALTER TABLE ledger.claim_transitions ADD CONSTRAINT claim_transitions_failure_re
 ALTER TABLE ledger.transactions ADD CONSTRAINT transactions_id_claim_kind_uq UNIQUE (id, claim_id, kind);
 
 CREATE TABLE ledger.post_settlement_adjustments (
+  id                uuid NOT NULL,
   claim_id          uuid NOT NULL,
   partner_payout_id text NOT NULL,
   reason            text NOT NULL,
   refund_txn_id     uuid NOT NULL,
   created_at        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT post_settlement_adjustments_pkey PRIMARY KEY (claim_id, partner_payout_id),
+  -- Own id, so later adjustments without a partner payout (manual, ADR 0012) and an approval
+  -- record pointing at one fit without reshaping the table.
+  CONSTRAINT post_settlement_adjustments_pkey PRIMARY KEY (id),
+  -- One record per returned partner payout of a claim: the replay rule, kept in the database.
+  CONSTRAINT post_settlement_adjustments_claim_payout_uq UNIQUE (claim_id, partner_payout_id),
   CONSTRAINT post_settlement_adjustments_claim_fk FOREIGN KEY (claim_id) REFERENCES ledger.claims (claim_id),
   -- The refund must be a `refund` transaction of this same claim, not any transaction id.
   refund_kind       text NOT NULL DEFAULT 'refund',

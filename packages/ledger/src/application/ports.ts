@@ -15,6 +15,7 @@ export interface NewTransaction {
 
 /** A `post_settlement_adjustment` row before it is stored (no `createdAt` yet). */
 export interface NewPostSettlementAdjustment {
+  readonly id: string;
   readonly claimId: string;
   readonly partnerPayoutId: string;
   readonly reason: PostSettlementAdjustment['reason'];

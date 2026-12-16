@@ -80,6 +80,7 @@ export type AdjustmentReason = (typeof ADJUSTMENT_REASONS)[number];
  * the return is recorded here and linked to the refund transaction (`refundTxnId`).
  */
 export interface PostSettlementAdjustment {
+  readonly id: string;
   readonly claimId: string;
   /** The partner's payout id, the second half of the `refund:<claimId>:<payoutId>` key. */
   readonly partnerPayoutId: string;

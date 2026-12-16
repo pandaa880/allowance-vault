@@ -130,20 +130,20 @@ export const ledgerQueries = {
 
   /** $1 claim id, $2 partner payout id, $3 reason, $4 refund txn id. */
   insertPostSettlementAdjustment: `INSERT INTO ledger.post_settlement_adjustments
-      (claim_id, partner_payout_id, reason, refund_txn_id)
-    VALUES ($1, $2, $3, $4)`,
+      (id, claim_id, partner_payout_id, reason, refund_txn_id)
+    VALUES ($1, $2, $3, $4, $5)`,
 
   /** $1 claim id, $2 partner payout id. */
-  findPostSettlementAdjustment: `SELECT claim_id::text AS claim_id, partner_payout_id, reason,
+  findPostSettlementAdjustment: `SELECT id::text AS id, claim_id::text AS claim_id, partner_payout_id, reason,
       refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
     FROM ledger.post_settlement_adjustments
     WHERE claim_id = $1 AND partner_payout_id = $2`,
 
   /** $1 claim id. */
-  listPostSettlementAdjustments: `SELECT claim_id::text AS claim_id, partner_payout_id, reason,
+  listPostSettlementAdjustments: `SELECT id::text AS id, claim_id::text AS claim_id, partner_payout_id, reason,
       refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
     FROM ledger.post_settlement_adjustments
-    WHERE claim_id = $1 ORDER BY created_at, partner_payout_id`,
+    WHERE claim_id = $1 ORDER BY created_at, id`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above
