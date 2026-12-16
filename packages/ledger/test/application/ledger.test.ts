@@ -4,7 +4,6 @@ import { createLedger } from '../../src/application/ledger.js';
 import type { LedgerRepository } from '../../src/application/ports.js';
 import {
   ClaimMismatch,
-  ClaimNotPaid,
   ClaimReleaseViolation,
   ClaimReserveViolation,
   CurrencyMismatch,
@@ -50,6 +49,7 @@ const accepting: LedgerRepository = {
       insertClaimTransition: () => Promise.resolve(),
       claimReservedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
       claimReleasedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+      claimFxTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
       insertPostSettlementAdjustment: () => Promise.resolve(),
       findPostSettlementAdjustment: () => Promise.resolve(undefined),
       listPostSettlementAdjustments: () => Promise.resolve([]),
@@ -100,11 +100,6 @@ describe('expected refusals come back as values', () => {
   it('ClaimNotReleased, with the claim and the released balance it would have left', async () => {
     const outcome = await fund(failingWith(new ClaimReleaseViolation('c-1', -5n)));
     expect(outcome).toEqual(err({ kind: 'ClaimNotReleased', claimId: 'c-1', releasedAfter: -5n }));
-  });
-
-  it('ClaimNotPaid, with the claim', async () => {
-    const outcome = await fund(failingWith(new ClaimNotPaid('c-1')));
-    expect(outcome).toEqual(err({ kind: 'ClaimNotPaid', claimId: 'c-1' }));
   });
 });
 

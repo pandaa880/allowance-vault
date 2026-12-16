@@ -5,7 +5,7 @@ import { InvalidRequest, LockTimeout, UnbalancedTransaction } from '../../src/do
 import { MAX_AMOUNT, type EntryInput, type PostingRequest } from '../../src/domain/journal.js';
 import { err, type Result } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
-import { ledgerQueries, unitOfWork } from '../../src/infrastructure/pg/queries.js';
+import { unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl } from '../support/db.js';
 import {
   attackWithTablesLocked,
@@ -18,6 +18,7 @@ import {
   insertScopeWithAccounts,
   insertTxn,
 } from '../support/raw.js';
+import { reversalFixtures } from '../support/reversal-fixtures.js';
 import { attacks, inspect } from '../support/sql.js';
 
 const big = 2n ** 60n + 7n; // above Number.MAX_SAFE_INTEGER
@@ -67,20 +68,14 @@ const fundedScope = async (): Promise<string> => {
 };
 const FUND_ROWS = 2;
 
-/** Row-level guards only fire on existing rows, so give every ledger table one, claims included. */
+/**
+ * Row-level guards only fire on existing rows, so give every ledger table one. A settled claim
+ * whose payout came back writes to all of them (the adjustment row needs a real refund).
+ */
 const everyTableHasARow = async (): Promise<void> => {
-  const claimId = randomUUID();
-  const claim = { claimId, scope: await fundedScope(), currency: 'USDC', amount: 1n } as const;
-  valueOf(await ledger.openClaim(claim));
-  valueOf(await ledger.applyClaimEvent(claimId, { type: 'reserved' }));
-  // A post_settlement_adjustments row: any claim and any real transaction id satisfy the keys.
-  const { txnId } = valueOf(await ledger.postTransaction(reserveRequest(claim.scope, 1n)));
-  await pool.query(ledgerQueries.insertPostSettlementAdjustment, [
-    claimId,
-    randomUUID(),
-    'other',
-    txnId,
-  ]);
+  const fixtures = reversalFixtures(ledger);
+  const claim = await fixtures.settledClaim();
+  valueOf(await fixtures.reverse(claim));
 };
 
 // Posting mechanics only: no claim, so the per-claim guard (claims.test.ts) stays out of the way.

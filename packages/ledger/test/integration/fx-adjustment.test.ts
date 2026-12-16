@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createLedger } from '../../src/application/ledger.js';
 import { InvalidAmount } from '../../src/domain/errors.js';
+import { MAX_AMOUNT } from '../../src/domain/journal.js';
 import { err, ok } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
 import { databaseUrl } from '../support/db.js';
@@ -140,6 +142,60 @@ describe('recordFxAdjustment', () => {
     // A new payout id on the reversed claim is not a replay: the claim is no longer paid.
     expect(await adjust(claim, FX_LOSS)).toEqual(
       err({ kind: 'ClaimNotPaid', claimId: claim.claimId }),
+    );
+  });
+
+  it('F8 caps the total of all differences on a claim at the claim amount', async () => {
+    const claim = await fx.paidClaim();
+    valueOf(await adjust(claim, CLAIM - 1n));
+    const before = await ledger.periodSummary(claim.scope);
+    const payoutId = randomUUID();
+
+    expect(await adjust(claim, 2n, payoutId)).toEqual(
+      err({ kind: 'FxAdjustmentExceedsClaim', claimId: claim.claimId, totalAfter: CLAIM + 1n }),
+    );
+    expect(await countOf(pool, inspect.keyRows, [`fx:${claim.claimId}:${payoutId}`])).toBe(0);
+    expect(await countOf(pool, inspect.fxEntriesInScope, [claim.scope])).toBe(1);
+    expect(await ledger.periodSummary(claim.scope)).toEqual(before);
+
+    expect(await adjust(claim, 1n, payoutId)).toMatchObject({
+      ok: true,
+      value: { status: 'created' },
+    });
+    expect(await ledger.periodSummary(claim.scope)).toMatchObject({ fxAdjustment: CLAIM });
+  });
+
+  it('F9 refuses a new difference after a post-settlement return; an earlier one still replays', async () => {
+    const claim = await fx.settledClaim();
+    const payoutId = randomUUID();
+    const first = valueOf(await adjust(claim, FX_LOSS, payoutId));
+    expect(valueOf(await fx.reverse(claim)).recordedAs).toBe('post_settlement_adjustment');
+
+    expect(await adjust(claim, FX_LOSS)).toEqual(
+      err({ kind: 'ClaimNotPaid', claimId: claim.claimId }),
+    );
+    expect(await adjust(claim, FX_LOSS, payoutId)).toEqual(
+      ok({ status: 'replayed', txnId: first.txnId }),
+    );
+  });
+
+  it('F10 checks the range before a connection, and replays before the claim amount', async () => {
+    const repo = { withTransaction: vi.fn<() => Promise<never>>() };
+    const untouched = createLedger({ repo, newId: randomUUID });
+    await expect(
+      untouched.recordFxAdjustment({
+        claimId: randomUUID(),
+        partnerPayoutId: 'p1',
+        amount: MAX_AMOUNT + 1n,
+      }),
+    ).rejects.toBeInstanceOf(InvalidAmount);
+    expect(repo.withTransaction).not.toHaveBeenCalled();
+
+    const claim = await fx.paidClaim();
+    const payoutId = randomUUID();
+    valueOf(await adjust(claim, FX_LOSS, payoutId));
+    expect(await adjust(claim, CLAIM + 1n, payoutId)).toEqual(
+      err({ kind: 'IdempotencyConflict', idempotencyKey: `fx:${claim.claimId}:${payoutId}` }),
     );
   });
 

@@ -127,6 +127,8 @@ export const admin = {
 export const CHECK_VIOLATION = '23514';
 /** Postgres error code for a unique or primary key violation. */
 export const UNIQUE_VIOLATION = '23505';
+/** Postgres error code for a foreign key violation. */
+export const FOREIGN_KEY_VIOLATION = '23503';
 /** A request hash the schema accepts (64 lowercase hex characters). */
 export const VALID_HASH = 'a'.repeat(64);
 /** The migration lock, as `[namespace, key]`. */

@@ -119,6 +119,15 @@ export const ledgerQueries = {
     JOIN ledger.accounts a ON a.id = e.account_id
     WHERE t.claim_id = $1 AND a.kind = 'released'`,
 
+  /** $1 claim id. Everything ever booked as an FX difference for the claim. */
+  claimFxTotals: `SELECT
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'debit'), 0)::text AS debits,
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'credit'), 0)::text AS credits
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'fx_adjustment'`,
+
   /** $1 claim id, $2 partner payout id, $3 reason, $4 refund txn id. */
   insertPostSettlementAdjustment: `INSERT INTO ledger.post_settlement_adjustments
       (claim_id, partner_payout_id, reason, refund_txn_id)

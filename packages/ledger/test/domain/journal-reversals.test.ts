@@ -112,15 +112,22 @@ describe('restored and refunded in the period summary', () => {
           anyLines('source'),
           debitNormal('refunded'),
           fc.nat(100),
+          amounts,
+          amounts,
         ),
-        ([reserved, released, fxAdj, authorized, source, refunded, share]) => {
+        ([reserved, released, fxAdj, authorized, source, refunded, share, extra, taken]) => {
           const refundedTotal = refunded.reduce(
             (sum, l) => sum + (l.direction === 'debit' ? l.amount : -l.amount),
             0n,
           );
-          // restored credits up to `refunded`; extra debits only lower it.
-          const restoredCredit = (refundedTotal * BigInt(share)) / 100n;
-          const restored = restoredCredit > 0n ? [line('restored', 'credit', restoredCredit)] : [];
+          // `restored` nets to at most `refunded`: each extra amount is credited and debited back,
+          // then a share of `refunded` is credited on top. Unpaired debits only lower the net.
+          const restoredNet = (refundedTotal * BigInt(share)) / 100n;
+          const restored = [
+            ...extra.flatMap((a) => [line('restored', 'credit', a), line('restored', 'debit', a)]),
+            ...(restoredNet > 0n ? [line('restored', 'credit', restoredNet)] : []),
+            ...taken.map((a) => line('restored', 'debit', a)),
+          ];
           const summary = summarize(
             totalsOf([
               ...reserved,

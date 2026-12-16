@@ -66,6 +66,8 @@ export interface LedgerTx {
    * `credits` = everything refunded back. The L1 guard on refunds reads this.
    */
   claimReleasedTotals(claimId: string): Promise<Totals>;
+  /** Totals of the claim's postings on `fx_adjustment` accounts (debits = everything booked). */
+  claimFxTotals(claimId: string): Promise<Totals>;
   /** Writes one post-settlement adjustment (a reversal after the claim already `settled`). */
   insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void>;
   /** The adjustment for one payout, or undefined when the reversal has not been recorded. */

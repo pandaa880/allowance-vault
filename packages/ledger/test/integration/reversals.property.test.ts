@@ -232,10 +232,6 @@ interface Step {
 
 /** P1 and P2 for one scope, after one step. */
 function expectScopeInvariants(previous: PeriodSummary | undefined, s: PeriodSummary): void {
-  // `unused <= authorized` holds while every other account is non-negative; a raw generic posting
-  // without a claim can credit `reserved` or `released` below zero.
-  const othersNonNegative =
-    s.reserved >= 0n && s.released >= 0n && s.refunded >= 0n && s.fxAdjustment >= 0n;
   // Read from state, not from the commands tried: a refused fx posting changes nothing.
   const fxRan = s.fxAdjustment > 0n;
   expect({
@@ -243,7 +239,7 @@ function expectScopeInvariants(previous: PeriodSummary | undefined, s: PeriodSum
     refundedMonotonic: s.refunded >= (previous?.refunded ?? 0n),
     restoredWithinRefunded: s.restored <= s.refunded,
     unusedNotNegative: fxRan || s.unused >= 0n,
-    unusedWithinAuthorized: !othersNonNegative || s.unused <= s.authorized,
+    unusedWithinAuthorized: s.unused <= s.authorized,
   }).toMatchObject({
     refundedMonotonic: true,
     restoredWithinRefunded: true,

@@ -35,8 +35,14 @@ export type PostRejection =
       readonly restored: bigint;
       readonly refunded: bigint;
     }
-  /** `recordFxAdjustment` needs the claim already `paid` or `settled`. */
-  | { readonly kind: 'ClaimNotPaid'; readonly claimId: string };
+  /** `recordFxAdjustment` needs a `paid` or `settled` claim whose payout was not returned. */
+  | { readonly kind: 'ClaimNotPaid'; readonly claimId: string }
+  /** All FX differences on one claim together may not exceed the claim's amount. */
+  | {
+      readonly kind: 'FxAdjustmentExceedsClaim';
+      readonly claimId: string;
+      readonly totalAfter: bigint;
+    };
 
 /** Refusals of the claim records themselves (not of a posting). */
 export type ClaimRejection =
@@ -127,14 +133,6 @@ export class OverRestored extends Error {
     readonly refunded: bigint,
   ) {
     super(`scope ${scope}: restored ${restored} exceeds refunded ${refunded}`);
-  }
-}
-
-/** `recordFxAdjustment` can only record a difference for a claim that already paid or settled. */
-export class ClaimNotPaid extends Error {
-  override readonly name = 'ClaimNotPaid';
-  constructor(readonly claimId: string) {
-    super(`claim ${claimId}: fx adjustment needs a paid or settled claim`);
   }
 }
 

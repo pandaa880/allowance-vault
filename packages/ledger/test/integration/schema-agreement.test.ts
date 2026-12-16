@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   parsePostingRequest,
+  PARTNER_PAYOUT_ID_PATTERN,
   SCOPE_PATTERN,
   TXN_KIND_PATTERN,
 } from '../../src/application/schemas.js';
@@ -73,6 +74,12 @@ describe('value lists agree with the SQL CHECK constraints', () => {
 });
 
 describe('format rules agree with the SQL CHECK constraints', () => {
+  it('J5b PARTNER_PAYOUT_ID_PATTERN is the pattern of the partner payout CHECK', async () => {
+    expect(await constraintWords('post_settlement_adjustments_partner_payout_ck')).toEqual([
+      PARTNER_PAYOUT_ID_PATTERN.source,
+    ]);
+  });
+
   it('scope: TypeScript accepts a string exactly when the database does', async () => {
     const scopeSample = fc.oneof(
       fc.stringMatching(/^[A-Za-z0-9._:-]{0,130}$/),

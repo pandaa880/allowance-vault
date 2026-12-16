@@ -14,7 +14,6 @@ import {
 } from '../domain/claims.js';
 import {
   ClaimMismatch,
-  ClaimNotPaid,
   ClaimReleaseViolation,
   ClaimReserveViolation,
   CurrencyMismatch,
@@ -29,6 +28,7 @@ import {
 import {
   assertBalanced,
   assertCallerPosting,
+  MAX_AMOUNT,
   requestHash,
   summarize,
   touchedScopes,
@@ -166,9 +166,6 @@ function asRejection(error: unknown): PostRejection | undefined {
   }
   if (error instanceof ClaimReleaseViolation) {
     return { kind: 'ClaimNotReleased', claimId: error.claimId, releasedAfter: error.releasedAfter };
-  }
-  if (error instanceof ClaimNotPaid) {
-    return { kind: 'ClaimNotPaid', claimId: error.claimId };
   }
   if (error instanceof ClaimMismatch) return { kind: error.kind, claimId: error.claimId };
   return undefined;
@@ -308,13 +305,22 @@ const fxAdjustmentRequest = (claim: ClaimRecord, cmd: RecordFxAdjustmentInput): 
   ],
 });
 
-/** What the first reversal for this payout did, read back from the rows it wrote. */
+/**
+ * What the first reversal for this payout did, read back from the rows it wrote. The refund hash
+ * cannot see the adjustment reason, so a retry that names another reason is a changed request
+ * (`IdempotencyConflict`), not a silent replay. `currentScope` is deliberately not compared: the
+ * second trigger may arrive in a later period and must still replay (R5).
+ */
 async function replayedReversal(
   tx: LedgerTx,
   claim: ClaimRecord,
-  partnerPayoutId: string,
+  cmd: ReverseClaimInput,
 ): Promise<ReverseClaimResult> {
+  const { partnerPayoutId } = cmd;
   const adjustment = await tx.findPostSettlementAdjustment(claim.claimId, partnerPayoutId);
+  if (adjustment && adjustment.reason !== cmd.adjustmentReason) {
+    throw new IdempotencyConflict(refundRequest(claim, partnerPayoutId).idempotencyKey);
+  }
   const restore = await tx.findIdempotencyKey(
     restoreRequest(claim, partnerPayoutId).idempotencyKey,
   );
@@ -332,6 +338,15 @@ async function currentView(tx: LedgerTx, claimId: string): Promise<ClaimView> {
 
 export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   /**
+   * Internal-only posting knobs. `allowNegativeUnused` lets the fx-adjustment posting drive a
+   * scope's `unused` below zero (a currency difference is a real loss, not a cap overrun); it is
+   * set by `recordFxAdjustment` and never read from a caller's request.
+   */
+  interface PostOptions {
+    readonly allowNegativeUnused?: boolean;
+  }
+
+  /**
    * The only way entries reach the journal. Every posting, whatever its kind:
    * 1. is already validated and copied (see `postTransaction`),
    * 2. locks each touched scope in one fixed order (no deadlock, and the cap check below cannot
@@ -343,15 +358,6 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
    * Correctness relies on READ COMMITTED (each statement after the lock sees fresh data); the
    * repository starts every unit of work at that level.
    */
-  /**
-   * Internal-only posting knobs. `allowNegativeUnused` lets the fx-adjustment posting drive a
-   * scope's `unused` below zero (a currency difference is a real loss, not a cap overrun); it is
-   * set by `recordFxAdjustment` and never read from a caller's request.
-   */
-  interface PostOptions {
-    readonly allowNegativeUnused?: boolean;
-  }
-
   async function post(
     tx: LedgerTx,
     request: PostingRequest,
@@ -409,9 +415,6 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     return { status: 'created', txnId };
   }
 
-  // Validation and the balance rule run first, once, before a connection is taken: a bad request
-  // never uses the pool, and the copy made here is what gets posted even if the caller changes
-  // its own array while the posting waits for a connection or a lock.
   /**
    * One database transaction for a reversal (ADR 0012 addendum 2026-12-09): the claim transition
    * (or the post-settlement record), the refund and, in the claim's own period, the restore.
@@ -436,7 +439,7 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       if (earlier.requestHash !== requestHash(refund)) {
         throw new IdempotencyConflict(refund.idempotencyKey);
       }
-      return ok(await replayedReversal(tx, claim, cmd.partnerPayoutId));
+      return ok(await replayedReversal(tx, claim, cmd));
     }
 
     const view = await currentView(tx, claim.claimId);
@@ -482,13 +485,11 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   async function fxAdjustInTx(tx: LedgerTx, cmd: RecordFxAdjustmentInput): Promise<PostOutcome> {
     const claim = await tx.findClaim(cmd.claimId);
     if (!claim) return err({ kind: 'UnknownClaim', claimId: cmd.claimId });
-    if (cmd.amount > claim.amount) {
-      throw new InvalidAmount(`fx adjustment must not exceed the claim amount ${claim.amount}`);
-    }
     await tx.lockScopes([claim.scope]);
     await tx.lockClaim(claim.claimId);
     const request = fxAdjustmentRequest(claim, cmd);
-    // Replay first: a recorded adjustment stays replayable after the claim moves on (reversed).
+    // Replay first: a recorded adjustment stays replayable after the claim moves on (reversed),
+    // and a changed retry gets `IdempotencyConflict`, whatever its amount.
     const earlier = await tx.findIdempotencyKey(request.idempotencyKey);
     if (earlier) {
       if (earlier.requestHash !== requestHash(request)) {
@@ -496,13 +497,31 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       }
       return ok({ status: 'replayed', txnId: earlier.txnId });
     }
+    if (cmd.amount > claim.amount) {
+      throw new InvalidAmount(`fx adjustment must not exceed the claim amount ${claim.amount}`);
+    }
     const { status } = await currentView(tx, claim.claimId);
-    if (status.state !== 'paid' && status.state !== 'settled') {
+    // A returned payout (reversed, or settled with a refund) has no FX leg left to adjust.
+    const { credits: refunded } = await tx.claimReleasedTotals(claim.claimId);
+    if ((status.state !== 'paid' && status.state !== 'settled') || refunded > 0n) {
       return err({ kind: 'ClaimNotPaid', claimId: claim.claimId });
+    }
+    // The exemption from `OverCommitted` is bounded here instead: each new payout id could
+    // otherwise add up to the claim amount again and push `unused` down without limit.
+    const { debits: booked } = await tx.claimFxTotals(claim.claimId);
+    if (booked + cmd.amount > claim.amount) {
+      return err({
+        kind: 'FxAdjustmentExceedsClaim',
+        claimId: claim.claimId,
+        totalAfter: booked + cmd.amount,
+      });
     }
     return ok(await post(tx, request, { allowNegativeUnused: true }));
   }
 
+  // Validation and the balance rule run first, once, before a connection is taken: a bad request
+  // never uses the pool, and the copy made here is what gets posted even if the caller changes
+  // its own array while the posting waits for a connection or a lock.
   const postTransaction: Ledger['postTransaction'] = async (input) => {
     const request = parsePostingRequest(input);
     assertBalanced(request.entries);
@@ -590,7 +609,9 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
 
     recordFxAdjustment: async (input) => {
       const cmd = parseRecordFxAdjustment(input);
-      if (cmd.amount < 1n) throw new InvalidAmount('fx adjustment must be at least 1 base unit');
+      if (cmd.amount < 1n || cmd.amount > MAX_AMOUNT) {
+        throw new InvalidAmount(`fx adjustment must be between 1 and ${MAX_AMOUNT}`);
+      }
       return rollbackOnRefusal(() => repo.withTransaction((tx) => fxAdjustInTx(tx, cmd)));
     },
 

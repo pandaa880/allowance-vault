@@ -1,12 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
+import { createPgLedger, createPgPool, migrate, PgLedgerRepository } from '../../src/index.js';
 import { ledgerQueries, migrationQueries } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl, databaseUrlFor } from '../support/db.js';
-import { attackWithTablesLocked, countOf } from '../support/raw.js';
+import {
+  attackWithTablesLocked,
+  countOf,
+  inRawTransaction,
+  insertAccount,
+  insertScope,
+  insertTxn,
+} from '../support/raw.js';
 import { reversalFixtures, valueOf } from '../support/reversal-fixtures.js';
-import { admin, attacks, inspect, MIGRATION_LOCK, UNIQUE_VIOLATION } from '../support/sql.js';
+import {
+  admin,
+  attacks,
+  CHECK_VIOLATION,
+  FOREIGN_KEY_VIOLATION,
+  inspect,
+  MIGRATION_LOCK,
+  UNIQUE_VIOLATION,
+} from '../support/sql.js';
 
 /**
  * The shared test database is already migrated after the first run, so on a warm container
@@ -140,14 +155,18 @@ describe('migrate() on an empty database', () => {
 
     it('M3 rejects a second row for the same (claim_id, partner_payout_id)', async () => {
       const row = await adjustmentRow();
+      // A different refund id, so only the primary key can be what refuses it first.
       await expect(
         fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
           row.claimId,
           row.partnerPayoutId,
           'other',
-          row.refundTxnId,
+          randomUUID(),
         ]),
-      ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
+      ).rejects.toMatchObject({
+        code: UNIQUE_VIOLATION,
+        constraint: 'post_settlement_adjustments_pkey',
+      });
     });
 
     it('M4 rejects two rows that point at the same refund transaction', async () => {
@@ -164,5 +183,69 @@ describe('migrate() on an empty database', () => {
         constraint: 'post_settlement_adjustments_refund_uq',
       });
     });
+
+    it('M5 rejects a refund_txn_id that is not a refund of the same claim', async () => {
+      const ledger = createPgLedger(fresh);
+      const fixtures = reversalFixtures(ledger);
+      const claim = await fixtures.openedClaim();
+      const reserved = valueOf(await ledger.reserveClaim(claim.posting()));
+
+      // A paid claim's reversal writes a refund and no adjustment row, so it backs nothing yet.
+      const other = await fixtures.paidClaim();
+      const payoutId = randomUUID();
+      valueOf(await fixtures.reverse(other, { partnerPayoutId: payoutId }));
+      const otherRefund = await new PgLedgerRepository(fresh).withTransaction((tx) =>
+        tx.findIdempotencyKey(`refund:${other.claimId}:${payoutId}`),
+      );
+      expect(otherRefund).toBeDefined();
+
+      for (const txnId of [reserved.txnId, otherRefund?.txnId]) {
+        await expect(
+          fresh.query(ledgerQueries.insertPostSettlementAdjustment, [
+            claim.claimId,
+            randomUUID(),
+            'other',
+            txnId,
+          ]),
+        ).rejects.toMatchObject({
+          code: FOREIGN_KEY_VIOLATION,
+          constraint: 'post_settlement_adjustments_refund_fk',
+        });
+      }
+    });
+  });
+
+  it('M6 refuses a credit on `fx_adjustment` by exact kind, not by a LIKE pattern', async () => {
+    const scope = `period-${randomUUID()}`;
+    await expect(
+      inRawTransaction(fresh, async (client) => {
+        await insertScope(client, scope);
+        await insertAccount(client, {
+          id: `${scope}/fx_adjustment`,
+          scope,
+          kind: 'fx_adjustment',
+        });
+        await insertAccount(client, { id: `${scope}/source`, scope, kind: 'source' });
+        await client.query(ledgerQueries.insertEntries, [
+          await insertTxn(client),
+          [`${scope}/fx_adjustment`, `${scope}/source`],
+          ['credit', 'debit'],
+          ['5', '5'],
+        ]);
+      }),
+    ).rejects.toMatchObject({
+      code: CHECK_VIOLATION,
+      constraint: 'journal_entries_fx_adjustment_debit_only_ck',
+    });
+
+    for (const name of [
+      'journal_entries_fx_adjustment_debit_only_ck',
+      'journal_entries_refunded_debit_only_ck',
+    ]) {
+      const { rows } = await fresh.query<{ def: string }>(inspect.constraintDef, [name]);
+      expect(rows[0]?.def).toContain('split_part');
+      // Postgres prints LIKE as `~~`.
+      expect(rows[0]?.def).not.toMatch(/LIKE|~~/i);
+    }
   });
 });

@@ -12,14 +12,15 @@ ALTER TABLE ledger.accounts ADD CONSTRAINT accounts_kind_ck CHECK (kind IN
 
 -- `refunded` only ever goes up (ADR 0012 addendum 2026-12-09): a credit would lower the cumulative
 -- refund figure and erase the audit trail, so the database refuses it whatever the caller does.
--- Scopes cannot contain "/", so the suffix match names exactly the `refunded` accounts.
+-- The kind is the text after the only "/" (scopes cannot contain one), compared exactly with
+-- split_part, so no LIKE wildcard (`_`) can match another kind.
 -- `restored <= refunded` per scope is a cross-row sum, so it cannot be a CHECK; the ledger enforces
 -- it under the scope lock (`OverRestored`), as it does for `OverCommitted`.
 ALTER TABLE ledger.journal_entries ADD CONSTRAINT journal_entries_refunded_debit_only_ck
-  CHECK (NOT (direction = 'credit' AND account_id LIKE '%/refunded'));
+  CHECK (NOT (direction = 'credit' AND split_part(account_id, '/', 2) = 'refunded'));
 -- `fx_adjustment` likewise only grows: `unused` subtracts it, so a credit would manufacture cap.
 ALTER TABLE ledger.journal_entries ADD CONSTRAINT journal_entries_fx_adjustment_debit_only_ck
-  CHECK (NOT (direction = 'credit' AND account_id LIKE '%/fx_adjustment'));
+  CHECK (NOT (direction = 'credit' AND split_part(account_id, '/', 2) = 'fx_adjustment'));
 
 -- The claim state machine gains `fx_hold` (an FX quote is on hold) and `reversed` (a partner sent
 -- the payout back), their events, and the two failure reasons that end an FX hold.
@@ -40,9 +41,18 @@ ALTER TABLE ledger.claim_transitions DROP CONSTRAINT claim_transitions_failure_r
 ALTER TABLE ledger.claim_transitions ADD CONSTRAINT claim_transitions_failure_reason_ck CHECK (failure_reason IN
   ('reserve_refused', 'partner_failed', 'fx_declined', 'fx_hold_expired'));
 
+-- "A claim is `reversed` only together with its refund" is enforced in the application, not here:
+-- `applyClaimEvent` refuses `partner_reversed`, and `reverseClaim` writes the transition, the refund
+-- and the restore in one transaction. A database rule would need a deferred trigger that joins
+-- `claim_transitions` to the claim's journal entries at commit; the only writer of both tables is
+-- that one use case, so the trigger would add cost without closing a path the app leaves open.
+
 -- One row per partner payout that came back after the claim already `settled`. The primary key
 -- doubles as the idempotency guard: a second call with the same (claim, payout) replays instead of
 -- recording the return twice. `reason` values are tied to `ADJUSTMENT_REASONS` by a test.
+-- Target for the composite foreign key below (id alone is already unique, so this adds no rule).
+ALTER TABLE ledger.transactions ADD CONSTRAINT transactions_id_claim_kind_uq UNIQUE (id, claim_id, kind);
+
 CREATE TABLE ledger.post_settlement_adjustments (
   claim_id          uuid NOT NULL,
   partner_payout_id text NOT NULL,
@@ -51,7 +61,11 @@ CREATE TABLE ledger.post_settlement_adjustments (
   created_at        timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT post_settlement_adjustments_pkey PRIMARY KEY (claim_id, partner_payout_id),
   CONSTRAINT post_settlement_adjustments_claim_fk FOREIGN KEY (claim_id) REFERENCES ledger.claims (claim_id),
-  CONSTRAINT post_settlement_adjustments_refund_fk FOREIGN KEY (refund_txn_id) REFERENCES ledger.transactions (id),
+  -- The refund must be a `refund` transaction of this same claim, not any transaction id.
+  refund_kind       text NOT NULL DEFAULT 'refund',
+  CONSTRAINT post_settlement_adjustments_refund_kind_ck CHECK (refund_kind = 'refund'),
+  CONSTRAINT post_settlement_adjustments_refund_fk FOREIGN KEY (refund_txn_id, claim_id, refund_kind)
+    REFERENCES ledger.transactions (id, claim_id, kind),
   -- One refund backs at most one adjustment record.
   CONSTRAINT post_settlement_adjustments_refund_uq UNIQUE (refund_txn_id),
   CONSTRAINT post_settlement_adjustments_partner_payout_ck CHECK

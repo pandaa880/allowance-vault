@@ -174,6 +174,12 @@ class PgLedgerTx implements LedgerTx {
     return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
   }
 
+  async claimFxTotals(claimId: string): Promise<Totals> {
+    const { rows } = await this.client.query(ledgerQueries.claimFxTotals, [claimId]);
+    const [row] = parseTotalsPairRows(rows);
+    return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
+  }
+
   async insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void> {
     await this.client.query(ledgerQueries.insertPostSettlementAdjustment, [
       row.claimId,
