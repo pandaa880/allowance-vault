@@ -1,21 +1,39 @@
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
-import type { PartnerErrorBody, PartnerErrorCode } from '../domain/errors.js';
+import {
+  createQuoteService,
+  quoteExpiredRefusal,
+  quoteUsedRefusal,
+  type QuoteRefusal,
+} from './quote-service.js';
+import {
+  InvalidRequest,
+  type PartnerErrorBody,
+  type PartnerErrorCode,
+  type ReverseError,
+} from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
   MAX_IDEMPOTENCY_KEY_LENGTH,
+  REVERSAL_REASONS,
   canonicalJson,
   type CreatePayoutRequest,
   type NewPayoutOutcome,
   type PartnerMode,
   type Payout,
+  type ReversalReason,
   type TimeoutFault,
 } from '../domain/payout.js';
+import type { FxConfig, Quote } from '../domain/quote.js';
+import { err, ok, type Result } from '../domain/result.js';
+import { buildStatement, toNdjson } from '../domain/statement.js';
 
 export interface PayoutServiceConfig {
   readonly mode: PartnerMode;
   readonly store: PayoutStore;
   readonly newPayoutId: () => string;
+  readonly newQuoteId?: () => string;
+  readonly fx?: Partial<FxConfig>;
   readonly now?: () => number;
   readonly keyTtlMs?: number;
   readonly enquiryNotFoundDelayMs?: number;
@@ -49,7 +67,16 @@ export type HttpResponseResult =
       readonly headers?: Readonly<Record<string, string>>;
     };
 
+export type StatementQuery =
+  | { readonly ok: true; readonly body: string }
+  | { readonly ok: false; readonly response: HttpResponseResult };
+
 export interface PayoutService {
+  createQuote(rawBody: unknown): Promise<HttpResponseResult>;
+  setBaseRate(paisePerUsdc: bigint): void;
+  reversePayout(id: string, reason: ReversalReason): Promise<Result<Payout, ReverseError>>;
+  /** NDJSON statement of money that moved in `[from, to)`; `from`/`to` are raw query strings. */
+  statement(from: string | undefined, to: string | undefined): Promise<StatementQuery>;
   submitPayout(cmd: SubmitPayoutCommand): Promise<HttpResponseResult>;
   getPayoutById(id: string): Promise<HttpResponseResult>;
   getPayoutByReference(reference: string): Promise<HttpResponseResult>;
@@ -61,21 +88,106 @@ function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBod
   return { error: { code, message } };
 }
 
+type ExecutedOutcome =
+  | { readonly status: 201; readonly body: Payout }
+  | { readonly status: 500; readonly body: PartnerErrorBody };
+
+type ExecuteOutcome =
+  | ExecutedOutcome
+  | { readonly status: 'refused'; readonly refusal: QuoteRefusal };
+
+function executedResponse(result: ExecutedOutcome, fault: TimeoutFault): HttpResponseResult {
+  return result.status === 500
+    ? { kind: 'json_error', status: 500, body: result.body }
+    : { kind: 'json', status: 201, body: result.body, fault };
+}
+
+function quoteRefusalResponse(refusal: QuoteRefusal): HttpResponseResult {
+  return { kind: 'json_error', status: refusal.status, body: refusal.body };
+}
+
+const STATEMENT_BOUND = /^(0|[1-9]\d*)$/;
+
+function badStatementQuery(message: string): StatementQuery {
+  return {
+    ok: false,
+    response: { kind: 'json_error', status: 400, body: makeErrorBody('validation_error', message) },
+  };
+}
+
 export function createPayoutService(config: PayoutServiceConfig): PayoutService {
   const now = config.now ?? Date.now;
   const keyTtlMs = config.keyTtlMs ?? DEFAULT_KEY_TTL_MS;
   const enquiryNotFoundDelayMs = config.enquiryNotFoundDelayMs ?? 0;
   const defaultTimeout = config.timeout ?? 'none';
   const outcome = config.outcome ?? 'paid';
+  let quoteCounter = 0;
+  const quotes = createQuoteService({
+    store: config.store,
+    now,
+    newQuoteId:
+      config.newQuoteId ??
+      ((): string => {
+        quoteCounter += 1;
+        return `qt_mock_${quoteCounter}`;
+      }),
+    fx: config.fx,
+  });
+
+  async function reversePayout(
+    id: string,
+    reason: ReversalReason,
+  ): Promise<Result<Payout, ReverseError>> {
+    if (!REVERSAL_REASONS.includes(reason)) {
+      throw new InvalidRequest(`reason must be one of: ${REVERSAL_REASONS.join(', ')}`);
+    }
+    // The store does the check and the write atomically; only the caller that wins publishes.
+    const result = await config.store.reversePayout(id, reason, now());
+    if (result.kind === 'not_found') {
+      return err({ kind: 'NotFound', message: `payout ${id} not found` });
+    }
+    if (result.kind === 'invalid_state') {
+      return err({
+        kind: 'InvalidState',
+        message: `payout ${id} is ${result.status}; only a paid payout can be reversed`,
+      });
+    }
+    if (result.kind === 'reversed') {
+      config.events?.publish(result.payout);
+    }
+    return ok(result.payout);
+  }
+
+  async function statement(
+    fromRaw: string | undefined,
+    toRaw: string | undefined,
+  ): Promise<StatementQuery> {
+    if (fromRaw === undefined || toRaw === undefined) {
+      return badStatementQuery('from and to are required unix ms integers');
+    }
+    const from = Number(fromRaw);
+    const to = Number(toRaw);
+    if (
+      !STATEMENT_BOUND.test(fromRaw) ||
+      !STATEMENT_BOUND.test(toRaw) ||
+      !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(to)
+    ) {
+      return badStatementQuery('from and to must be non-negative unix ms integers');
+    }
+    if (from > to) {
+      return badStatementQuery('from must not be after to');
+    }
+    const payouts = await config.store.listPayouts();
+    return { ok: true, body: toNdjson(buildStatement(payouts, from, to)) };
+  }
 
   async function executeNewPayout(
     request: CreatePayoutRequest,
     idempotencyKey: string | undefined,
     registerDedupe: boolean,
-  ): Promise<
-    | { readonly status: 201; readonly body: Payout }
-    | { readonly status: 500; readonly body: PartnerErrorBody }
-  > {
+    quote: Quote | undefined,
+  ): Promise<ExecuteOutcome> {
     try {
       if (config.onExecute) {
         await config.onExecute({
@@ -83,6 +195,8 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
           idempotencyKey,
         });
       }
+      // The payout starts now: this instant is both its `createdAt` and the quote's expiry test.
+      const startedAt = now();
       const payout: Payout = {
         id: config.newPayoutId(),
         amount: request.amount,
@@ -90,9 +204,25 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         reference: request.reference,
         status: outcome,
         metadata: request.metadata,
-        createdAt: now(),
+        createdAt: startedAt,
+        ...(quote
+          ? {
+              quoteId: quote.id,
+              targetAmount: quote.targetAmount,
+              targetCurrency: quote.targetCurrency,
+            }
+          : {}),
       };
-      await config.store.savePayout(payout, { registerDedupe });
+      // One quote, one payout, never after expiry: the store checks both and consumes the quote in
+      // the same step that saves. Anything that failed earlier leaves the quote unconsumed.
+      const saved = await config.store.savePayout(payout, {
+        registerDedupe,
+        ...(quote ? { quote: { id: quote.id, nowMs: startedAt } } : {}),
+      });
+      if (quote && saved !== 'saved') {
+        const refusalFor = saved === 'quote_expired' ? quoteExpiredRefusal : quoteUsedRefusal;
+        return { status: 'refused', refusal: refusalFor(quote.id) };
+      }
       // Publish after the payout is durably saved: a debit-then-timeout caller still gets its HTTP
       // silence, but the receiver learns the outcome from the event. `publish` only builds the event
       // and schedules the first attempt; network work runs later, so a slow or failing receiver
@@ -105,6 +235,20 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     }
   }
 
+  /** Checks the quote, then executes. An `err` is a quote refusal: nothing was debited. */
+  async function redeemAndExecute(
+    request: CreatePayoutRequest,
+    idempotencyKey: string | undefined,
+    registerDedupe: boolean,
+  ): Promise<Result<ExecutedOutcome, QuoteRefusal>> {
+    const redeemed = await quotes.redeem(request);
+    if (!redeemed.ok) {
+      return redeemed;
+    }
+    const result = await executeNewPayout(request, idempotencyKey, registerDedupe, redeemed.value);
+    return result.status === 'refused' ? err(result.refusal) : ok(result);
+  }
+
   async function handleStrongSubmit(
     request: CreatePayoutRequest,
     idempotencyKey: string | undefined,
@@ -113,11 +257,10 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     if (idempotencyKey === undefined) {
       // Matches Stripe v1: a POST without Idempotency-Key is accepted but gets no replay
       // protection, so a retry creates a second payout.
-      const result = await executeNewPayout(request, undefined, false);
-      if (result.status === 500) {
-        return { kind: 'json_error', status: 500, body: result.body };
-      }
-      return { kind: 'json', status: 201, body: result.body, fault };
+      const attempt = await redeemAndExecute(request, undefined, false);
+      return attempt.ok
+        ? executedResponse(attempt.value, fault)
+        : quoteRefusalResponse(attempt.error);
     }
 
     const canonicalRequest = canonicalJson(request);
@@ -174,17 +317,28 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       };
     }
 
-    const result = await executeNewPayout(request, idempotencyKey, false);
+    // A store error before execution must not leave the key `in_progress` until it expires.
+    // `executeNewPayout` never throws, so nothing after a saved payout can reach this release.
+    let attempt: Result<ExecutedOutcome, QuoteRefusal>;
+    try {
+      attempt = await redeemAndExecute(request, idempotencyKey, false);
+    } catch (error) {
+      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
+      throw error;
+    }
+    // Stripe rule: a request that fails before execution saves no result under its key, so the
+    // caller can retry the same key with a fresh quote.
+    if (!attempt.ok) {
+      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
+      return quoteRefusalResponse(attempt.error);
+    }
     await config.store.completeIdempotencyKey(
       idempotencyKey,
       startedAt,
-      result.status,
-      result.body,
+      attempt.value.status,
+      attempt.value.body,
     );
-    if (result.status === 500) {
-      return { kind: 'json_error', status: 500, body: result.body };
-    }
-    return { kind: 'json', status: 201, body: result.body, fault };
+    return executedResponse(attempt.value, fault);
   }
 
   async function handleWeakSubmit(
@@ -200,14 +354,23 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       return { kind: 'json', status: 200, body: existing, fault: 'none' };
     }
 
-    const result = await executeNewPayout(request, idempotencyKey, true);
-    if (result.status === 500) {
-      return { kind: 'json_error', status: 500, body: result.body };
-    }
-    return { kind: 'json', status: 201, body: result.body, fault };
+    const attempt = await redeemAndExecute(request, idempotencyKey, true);
+    return attempt.ok
+      ? executedResponse(attempt.value, fault)
+      : quoteRefusalResponse(attempt.error);
   }
 
   return {
+    async createQuote(rawBody) {
+      const created = await quotes.create(rawBody);
+      return created.status === 201
+        ? { kind: 'json', status: 201, body: created.body, fault: 'none' }
+        : { kind: 'json_error', status: 400, body: created.body };
+    },
+    setBaseRate: (paisePerUsdc) => quotes.setBaseRate(paisePerUsdc),
+    reversePayout,
+    statement,
+
     async submitPayout(cmd) {
       if (config.mode === 'strong' && cmd.idempotencyKey !== undefined) {
         if (

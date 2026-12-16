@@ -1,16 +1,21 @@
 import { z } from 'zod';
 import type { PartnerPort } from '../application/ports.js';
 import {
+  parseCreateQuoteRequest,
   parseSubmitPayoutIntent,
   partnerErrorBodySchema,
   payoutSchema,
+  quoteSchema,
+  type CreateQuoteRequest,
 } from '../application/schemas.js';
 import {
   InvalidRequest,
   type EnquireError,
   type PartnerErrorBody,
+  type QuoteError,
   type SubmitError,
 } from '../domain/errors.js';
+import type { Quote } from '../domain/quote.js';
 import {
   DEFAULT_KEY_TTL_MS,
   type PartnerCapabilities,
@@ -107,6 +112,7 @@ export class MockPartnerClient implements PartnerPort {
         // The reference always wins: a caller's metadata.claimId must not override it.
         claimId: parsedIntent.reference,
       },
+      ...(parsedIntent.quoteId !== undefined ? { quoteId: parsedIntent.quoteId } : {}),
     });
 
     const res = await this.#requestAndParse(
@@ -135,17 +141,46 @@ export class MockPartnerClient implements PartnerPort {
         if (status === 400) {
           return { kind: 'ValidationError', message };
         }
+        if (status === 422 && code === 'quote_expired') {
+          return { kind: 'QuoteExpired', message };
+        }
         return { kind: 'UnexpectedStatus', status, code, message };
       },
     );
     if (!res.ok) {
       return res;
     }
+    const { reference, id, status, quoteId, targetAmount, targetCurrency } = res.value;
     return ok({
-      reference: res.value.reference,
-      payoutId: res.value.id,
-      status: res.value.status,
+      reference,
+      payoutId: id,
+      status,
+      ...(quoteId !== undefined ? { quoteId, targetAmount, targetCurrency } : {}),
     });
+  }
+
+  /** Asks the partner for a USDC to INR quote; amounts are base-unit integer strings. */
+  async quote(request: CreateQuoteRequest): Promise<Result<Quote, QuoteError>> {
+    const parsed = parseCreateQuoteRequest(request);
+    if (!parsed.ok) {
+      throw new InvalidRequest(`invalid quote request: ${parsed.message}`);
+    }
+    return this.#requestAndParse(
+      `${this.#baseUrl}/quotes`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(parsed.data),
+      },
+      quoteSchema,
+      (status, _headers, errorBody): QuoteError => {
+        const { code, message } = errorBody.error;
+        if (status === 400) {
+          return { kind: 'ValidationError', message };
+        }
+        return { kind: 'UnexpectedStatus', status, code, message };
+      },
+    );
   }
 
   async enquire(reference: string): Promise<Result<Payout, EnquireError>> {
