@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PartnerPort } from '../application/ports.js';
 import {
+  parseCreateQuoteRequest,
   parseSubmitPayoutIntent,
   partnerErrorBodySchema,
   payoutSchema,
@@ -149,21 +150,27 @@ export class MockPartnerClient implements PartnerPort {
     if (!res.ok) {
       return res;
     }
+    const { reference, id, status, quoteId, targetAmount, targetCurrency } = res.value;
     return ok({
-      reference: res.value.reference,
-      payoutId: res.value.id,
-      status: res.value.status,
+      reference,
+      payoutId: id,
+      status,
+      ...(quoteId !== undefined ? { quoteId, targetAmount, targetCurrency } : {}),
     });
   }
 
   /** Asks the partner for a USDC to INR quote; amounts are base-unit integer strings. */
   async quote(request: CreateQuoteRequest): Promise<Result<Quote, QuoteError>> {
+    const parsed = parseCreateQuoteRequest(request);
+    if (!parsed.ok) {
+      throw new InvalidRequest(`invalid quote request: ${parsed.message}`);
+    }
     return this.#requestAndParse(
       `${this.#baseUrl}/quotes`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(request),
+        body: JSON.stringify(parsed.data),
       },
       quoteSchema,
       (status, _headers, errorBody): QuoteError => {

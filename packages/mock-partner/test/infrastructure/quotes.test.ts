@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  InMemoryPayoutStore,
+  InvalidRequest,
   MockPartnerClient,
   createMockPartner,
   generateWebhookSecret,
@@ -14,6 +16,7 @@ import {
   postQuote,
   readAs,
 } from '../support/requests.js';
+import { makePayout } from '../support/webhook.js';
 
 const START = 1_000_000;
 
@@ -174,6 +177,13 @@ describe('quotes on POST /payouts', () => {
     expect(other.status).toBe(404);
   });
 
+  it('Q6 a quoteId over 255 characters is a validation_error', async () => {
+    const { app } = makePartner();
+    const res = await postPayout(app, payoutBody('claim-q6l', { quoteId: 'q'.repeat(256) }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'validation_error' } });
+  });
+
   it('Q9 one quote backs one payout: a second key, or no key at all, gets 409', async () => {
     const { partner, app } = makePartner();
     const id = await createQuoteId(app);
@@ -282,6 +292,143 @@ describe('quotes on POST /payouts', () => {
     expect(onExecute).toHaveBeenCalledTimes(1);
   });
 
+  it('Q9b the losing key of a concurrent race retries with a fresh quote', async () => {
+    const { partner, app } = makePartner();
+    const id = await createQuoteId(app);
+    const body = payoutBody('claim-q9b', { quoteId: id });
+    const keys = ['key-q9b1', 'key-q9b2'];
+    const responses = await Promise.all(keys.map((key) => postPayout(app, body, key)));
+    const loser = keys[responses.findIndex((res) => res.status === 409)];
+    expect(loser).toBeDefined();
+
+    const fresh = await createQuoteId(app);
+    const retry = await postPayout(app, payoutBody('claim-q9b', { quoteId: fresh }), loser);
+    expect(retry.status).toBe(201);
+    expect(await partner.store.listPayoutsByReference('claim-q9b')).toHaveLength(2);
+  });
+
+  it('Q9b two concurrent keyless requests sharing one quote: one 201, one 409', async () => {
+    const { partner, app } = makePartner();
+    const id = await createQuoteId(app);
+    const body = payoutBody('claim-q9bk', { quoteId: id });
+    const responses = await Promise.all([postPayout(app, body), postPayout(app, body)]);
+    expect(responses.map((r) => r.status).toSorted((x, y) => x - y)).toEqual([201, 409]);
+    expect(await partner.store.listPayoutsByReference('claim-q9bk')).toHaveLength(1);
+  });
+
+  it('Q12b a custom quoteTtlMs sets expiresAt; out-of-range values are InvalidRequest', async () => {
+    const partner = createMockPartner({
+      mode: 'strong',
+      now: () => START,
+      fx: { quoteTtlMs: 5_000 },
+    });
+    const quote = await readAs(await postQuote(partner.app), quoteSchema);
+    expect(quote.expiresAt).toBe(START + 5_000);
+
+    const week = 7 * 24 * 60 * 60 * 1000;
+    expect(() => createMockPartner({ mode: 'strong', fx: { quoteTtlMs: week } })).not.toThrow();
+    for (const quoteTtlMs of [0, -1, 1.5, Number.NaN, week + 1]) {
+      expect(() => createMockPartner({ mode: 'strong', fx: { quoteTtlMs } })).toThrow(
+        InvalidRequest,
+      );
+    }
+  });
+
+  it('Q13 a quote that expires during execution is refused and stays unconsumed', async () => {
+    let clock = START;
+    let slow = true;
+    const partner = createMockPartner({
+      mode: 'strong',
+      now: () => clock,
+      onExecute: async () => {
+        if (slow) {
+          slow = false;
+          clock = START + 60_000;
+        }
+      },
+    });
+    const id = await createQuoteId(partner.app);
+    const refused = await postPayout(
+      partner.app,
+      payoutBody('claim-q13', { quoteId: id }),
+      'key-q13',
+    );
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: { code: 'quote_expired' } });
+    expect(await partner.store.listPayoutsByReference('claim-q13')).toHaveLength(0);
+    expect(await partner.store.isQuoteConsumed(id)).toBe(false);
+
+    const fresh = await createQuoteId(partner.app);
+    const retry = await postPayout(
+      partner.app,
+      payoutBody('claim-q13', { quoteId: fresh }),
+      'key-q13',
+    );
+    expect(retry.status).toBe(201);
+  });
+
+  it('Q14 two concurrent saves with one quote: one saved, one quote_already_used', async () => {
+    const { partner, app } = makePartner();
+    const quote = { id: await createQuoteId(app), nowMs: START };
+    const outcomes = await Promise.all([
+      partner.store.savePayout(makePayout({ id: 'po_a' }), { quote }),
+      partner.store.savePayout(makePayout({ id: 'po_b' }), { quote }),
+    ]);
+    expect(outcomes).toEqual(['saved', 'quote_already_used']);
+    expect(await partner.store.findPayoutById('po_b')).toBeUndefined();
+    // Spent and expired: the store reports the expiry first.
+    const late = { id: quote.id, nowMs: START + 60_000 };
+    expect(await partner.store.savePayout(makePayout({ id: 'po_c' }), { quote: late })).toBe(
+      'quote_expired',
+    );
+  });
+
+  it('Q14 a save that throws leaves the quote unconsumed', async () => {
+    const { partner, app } = makePartner();
+    const id = await createQuoteId(app);
+    await partner.store.savePayout(makePayout({ id: 'po_taken' }));
+    await expect(
+      partner.store.savePayout(makePayout({ id: 'po_taken' }), { quote: { id, nowMs: START } }),
+    ).rejects.toThrow('already exists');
+    expect(await partner.store.isQuoteConsumed(id)).toBe(false);
+  });
+
+  it('Q14 a saved quote cannot be overwritten', async () => {
+    const { partner, app } = makePartner();
+    const quote = await readAs(await postQuote(app), quoteSchema);
+    await expect(partner.store.saveQuote(quote)).rejects.toThrow('already exists');
+  });
+
+  it('Q15 a store error while checking the quote releases the key', async () => {
+    class FlakyStore extends InMemoryPayoutStore {
+      failNext = true;
+      override async findQuote(id: string) {
+        if (this.failNext) {
+          this.failNext = false;
+          throw new Error('store down');
+        }
+        return super.findQuote(id);
+      }
+    }
+    const partner = createMockPartner({ mode: 'strong', store: new FlakyStore() });
+    const id = await createQuoteId(partner.app);
+    const body = payoutBody('claim-q15', { quoteId: id });
+    expect((await postPayout(partner.app, body, 'key-q15')).status).toBe(500);
+    expect((await postPayout(partner.app, body, 'key-q15')).status).toBe(201);
+  });
+
+  it('Q16 forgetting a claim never deletes a completed record', async () => {
+    const store = new InMemoryPayoutStore();
+    const claim = { key: 'k', canonicalRequest: '{}', createdAt: 5, expiresAt: 100 };
+    await store.claimIdempotencyKey(claim, 5);
+    await store.completeIdempotencyKey('k', 5, 201, {});
+    await store.forgetIdempotencyKey('k', 5);
+    expect(await store.claimIdempotencyKey(claim, 6)).toMatchObject({
+      outcome: 'exists',
+      record: { state: 'completed' },
+    });
+  });
+
   it('Q7 a request without quoteId behaves as in slice 1', async () => {
     const { app } = makePartner();
     const res = await postPayout(app, payoutBody('claim-q7', { currency: 'INR', amount: '5000' }));
@@ -376,10 +523,53 @@ describe('MockPartnerClient quotes', () => {
     });
 
     const bad = await client.quote({
-      sourceAmount: '0',
+      sourceAmount: '118',
       sourceCurrency: 'USDC',
       targetCurrency: 'INR',
     });
     expect(bad).toMatchObject({ ok: false, error: { kind: 'ValidationError' } });
+  });
+
+  it('Q8c submit returns what the partner committed to, and enquire parses a reversal', async () => {
+    runningServer = await startTestPartner({ mode: 'strong', now: () => START });
+    const client = new MockPartnerClient({ baseUrl: runningServer.baseUrl, timeoutMs: 2_000 });
+    const quoted = await client.quote({
+      sourceAmount: '10000000',
+      sourceCurrency: 'USDC',
+      targetCurrency: 'INR',
+    });
+    if (!quoted.ok) throw new Error('quote failed');
+
+    const submitted = await client.submit({
+      idempotencyKey: 'client-q8c',
+      amount: '10000000',
+      currency: 'USDC',
+      reference: 'claim-q8c',
+      quoteId: quoted.value.id,
+    });
+    expect(submitted).toMatchObject({
+      ok: true,
+      value: { quoteId: quoted.value.id, targetAmount: '84690', targetCurrency: 'INR' },
+    });
+    if (!submitted.ok) return;
+
+    await runningServer.partner.reversePayout(submitted.value.payoutId, 'bank_return');
+    expect(await client.enquire('claim-q8c')).toMatchObject({
+      ok: true,
+      value: { status: 'reversed', reversedAt: START, reversalReason: 'bank_return' },
+    });
+  });
+
+  it('Q8c quote() with a bad request throws InvalidRequest without calling fetch', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const client = new MockPartnerClient({
+      baseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 1_000,
+      fetch,
+    });
+    await expect(
+      client.quote({ sourceAmount: '0', sourceCurrency: 'USDC', targetCurrency: 'INR' }),
+    ).rejects.toThrow(InvalidRequest);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

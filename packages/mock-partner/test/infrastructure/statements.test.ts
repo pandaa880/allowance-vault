@@ -119,7 +119,7 @@ describe('GET /statements', () => {
     expect(result[2]).not.toHaveProperty('targetAmount');
   });
 
-  it('S3 a payout reversed in the same ms lists the payout line first, with target fields only on it', async () => {
+  it('S3 a payout reversed in the same ms lists the payout line first, with target fields on both', async () => {
     const { partner, at } = setup();
     at(5_000);
     const quoteId = await createQuoteId(partner.app);
@@ -129,9 +129,24 @@ describe('GET /statements', () => {
     const result = await lines(await statement(partner.app, '?from=0&to=9999'));
     expect(result.map((l) => l.type)).toEqual(['payout', 'reversal']);
     expect(result[0]).toMatchObject({ at: 5_000, targetAmount: '84690', targetCurrency: 'INR' });
-    expect(result[1]).toMatchObject({ at: 5_000 });
-    expect(result[1]).not.toHaveProperty('targetAmount');
-    expect(result[1]).not.toHaveProperty('targetCurrency');
+    expect(result[1]).toMatchObject({ at: 5_000, targetAmount: '84690', targetCurrency: 'INR' });
+  });
+
+  it('S3b a reversal line outside the payout line range still carries the target fields', async () => {
+    const { partner, at } = setup();
+    at(5_000);
+    const quoteId = await createQuoteId(partner.app);
+    await postPayout(partner.app, payoutBody('c-quoted-rev', { quoteId }), 'k1');
+    at(6_000);
+    await partner.reversePayout('po_s_1', 'other');
+
+    const result = await lines(await statement(partner.app, '?from=6000&to=9999'));
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      type: 'reversal',
+      targetAmount: '84690',
+      targetCurrency: 'INR',
+    });
   });
 
   it('S3 the largest safe integer is a valid bound, one more is not', async () => {

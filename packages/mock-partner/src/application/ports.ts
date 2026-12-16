@@ -1,4 +1,4 @@
-import type { EnquireError, SubmitError } from '../domain/errors.js';
+import type { EnquireError, QuoteError, SubmitError } from '../domain/errors.js';
 import type {
   PartnerCapabilities,
   Payout,
@@ -9,6 +9,7 @@ import type {
 } from '../domain/payout.js';
 import type { Quote } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
+import type { CreateQuoteRequest } from './schemas.js';
 
 export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 422 | 500;
 
@@ -41,6 +42,14 @@ export type IdempotencyClaimResult =
   | { readonly outcome: 'claimed' }
   | { readonly outcome: 'exists'; readonly record: IdempotencyRecord };
 
+export interface SavePayoutOptions {
+  readonly registerDedupe?: boolean;
+  /** The quote this payout spends; `nowMs` is the instant the payout starts. */
+  readonly quote?: { readonly id: string; readonly nowMs: number };
+}
+
+export type SavePayoutOutcome = 'saved' | 'quote_expired' | 'quote_already_used';
+
 /** Storage port behind the mock partner HTTP server. */
 export interface PayoutStore {
   claimIdempotencyKey(
@@ -53,10 +62,21 @@ export interface PayoutStore {
     responseStatus: PartnerHttpStatus,
     responseBody: unknown,
   ): Promise<void>;
-  /** With `startedAt`, deletes only the claim this request made (same guard as `complete`). */
+  /**
+   * With `startedAt`, releases only the claim this request made: the record must still be
+   * `in_progress` with that `createdAt`, so a completed result is never deleted. Two claims in the
+   * same millisecond look alike; a claim token would close that, the mock accepts the limit.
+   * Without `startedAt`, deletes unconditionally (test hook).
+   */
   forgetIdempotencyKey(key: string, startedAt?: number): Promise<void>;
 
-  savePayout(payout: Payout, options?: { readonly registerDedupe?: boolean }): Promise<void>;
+  /**
+   * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep four
+   * steps atomic: the expiry check, the already-used check (in that order), consuming the quote and
+   * saving the payout. A refusal or a throw changes nothing: no payout, quote still unconsumed.
+   * Throws for an unknown quote or a payout id that already exists.
+   */
+  savePayout(payout: Payout, options?: SavePayoutOptions): Promise<SavePayoutOutcome>;
   findPayoutById(id: string): Promise<Payout | undefined>;
   findLatestPayoutByReference(reference: string): Promise<Payout | undefined>;
   findDedupedPayoutByReference(reference: string): Promise<Payout | undefined>;
@@ -64,14 +84,10 @@ export interface PayoutStore {
   forgetReferenceDedupe(reference: string): Promise<void>;
   listPayouts(): Promise<readonly Payout[]>;
 
+  /** Throws if the id already exists: a saved quote's terms never change. */
   saveQuote(quote: Quote): Promise<void>;
   findQuote(id: string): Promise<Quote | undefined>;
   isQuoteConsumed(quoteId: string): Promise<boolean>;
-  /**
-   * Marks a quote as spent by one payout. Atomic check-and-set: the first caller gets `true`, every
-   * later caller gets `false`, whatever the payout. Call it right before `savePayout`.
-   */
-  consumeQuote(quoteId: string, payoutId: string): Promise<boolean>;
   /**
    * Moves a paid payout to reversed. Atomic: the state check and the write have no await between
    * them, so two concurrent reversals cannot both win.
@@ -99,4 +115,5 @@ export interface PartnerPort {
   readonly capabilities: PartnerCapabilities;
   submit(intent: SubmitPayoutIntent): Promise<Result<SubmitPayoutResult, SubmitError>>;
   enquire(reference: string): Promise<Result<Payout, EnquireError>>;
+  quote(request: CreateQuoteRequest): Promise<Result<Quote, QuoteError>>;
 }

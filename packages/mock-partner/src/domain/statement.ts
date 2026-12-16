@@ -21,9 +21,19 @@ export interface ReversalStatementLine {
   readonly status: 'reversed';
   readonly reason: ReversalReason;
   readonly at: number;
+  readonly targetAmount?: string;
+  readonly targetCurrency?: string;
 }
 
 export type StatementLine = PayoutStatementLine | ReversalStatementLine;
+
+/** The INR leg of a quoted payout, on both of its lines so a reversal reconciles on its own. */
+function targetLeg(payout: Payout): { targetAmount?: string; targetCurrency?: string } {
+  const { targetAmount, targetCurrency } = payout;
+  return targetAmount !== undefined && targetCurrency !== undefined
+    ? { targetAmount, targetCurrency }
+    : {};
+}
 
 function payoutLine(payout: Payout): PayoutStatementLine {
   return {
@@ -34,9 +44,7 @@ function payoutLine(payout: Payout): PayoutStatementLine {
     currency: payout.currency,
     status: 'paid',
     at: payout.createdAt,
-    ...(payout.targetAmount !== undefined && payout.targetCurrency !== undefined
-      ? { targetAmount: payout.targetAmount, targetCurrency: payout.targetCurrency }
-      : {}),
+    ...targetLeg(payout),
   };
 }
 
@@ -50,6 +58,7 @@ function reversalLine(payout: Payout, at: number, reason: ReversalReason): Rever
     status: 'reversed',
     reason,
     at,
+    ...targetLeg(payout),
   };
 }
 

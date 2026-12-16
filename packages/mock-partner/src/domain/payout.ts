@@ -58,6 +58,10 @@ export interface SubmitPayoutResult {
   readonly reference: string;
   readonly payoutId: string;
   readonly status: PayoutStatus;
+  /** What the partner committed to, when the payout was bound to a quote. */
+  readonly quoteId?: string | undefined;
+  readonly targetAmount?: string | undefined;
+  readonly targetCurrency?: string | undefined;
 }
 
 /** Declares partner behaviour so workflows read capabilities instead of forking on vendor name. */

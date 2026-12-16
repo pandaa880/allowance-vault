@@ -5,9 +5,11 @@ import type {
   PartnerHttpStatus,
   PayoutStore,
   ReversePayoutOutcome,
+  SavePayoutOptions,
+  SavePayoutOutcome,
 } from '../application/ports.js';
 import type { Payout, ReversalReason } from '../domain/payout.js';
-import type { Quote } from '../domain/quote.js';
+import { isExpired, type Quote } from '../domain/quote.js';
 
 export class InMemoryPayoutStore implements PayoutStore {
   readonly #idempotency = new Map<string, IdempotencyRecord>();
@@ -58,13 +60,24 @@ export class InMemoryPayoutStore implements PayoutStore {
 
   async forgetIdempotencyKey(key: string, startedAt?: number): Promise<void> {
     const existing = this.#idempotency.get(key);
-    if (startedAt !== undefined && existing?.createdAt !== startedAt) {
+    const ownsClaim = existing?.state === 'in_progress' && existing.createdAt === startedAt;
+    if (startedAt !== undefined && !ownsClaim) {
       return;
     }
     this.#idempotency.delete(key);
   }
 
-  async savePayout(payout: Payout, options?: { readonly registerDedupe?: boolean }): Promise<void> {
+  async savePayout(payout: Payout, options?: SavePayoutOptions): Promise<SavePayoutOutcome> {
+    // No await anywhere in this method: JS runs it to completion, so the quote checks, the write
+    // and the consume are one atomic step.
+    const spend = options?.quote;
+    const refused = spend && this.#quoteRefusal(spend.id, spend.nowMs);
+    if (refused) {
+      return refused;
+    }
+    if (this.#payoutsById.has(payout.id)) {
+      throw new Error(`payout ${payout.id} already exists`);
+    }
     this.#payoutsById.set(payout.id, payout);
     const list = this.#payoutsByReference.get(payout.reference);
     if (list) {
@@ -75,6 +88,21 @@ export class InMemoryPayoutStore implements PayoutStore {
     if (options?.registerDedupe) {
       this.#dedupeByReference.set(payout.reference, payout.id);
     }
+    if (spend) {
+      this.#consumedQuotes.set(spend.id, payout.id);
+    }
+    return 'saved';
+  }
+
+  #quoteRefusal(quoteId: string, nowMs: number): Exclude<SavePayoutOutcome, 'saved'> | undefined {
+    const quote = this.#quotes.get(quoteId);
+    if (!quote) {
+      throw new Error(`quote ${quoteId} not found`);
+    }
+    if (isExpired(quote, nowMs)) {
+      return 'quote_expired';
+    }
+    return this.#consumedQuotes.has(quoteId) ? 'quote_already_used' : undefined;
   }
 
   async findPayoutById(id: string): Promise<Payout | undefined> {
@@ -110,6 +138,9 @@ export class InMemoryPayoutStore implements PayoutStore {
   }
 
   async saveQuote(quote: Quote): Promise<void> {
+    if (this.#quotes.has(quote.id)) {
+      throw new Error(`quote ${quote.id} already exists`);
+    }
     this.#quotes.set(quote.id, quote);
   }
 
@@ -119,15 +150,6 @@ export class InMemoryPayoutStore implements PayoutStore {
 
   async isQuoteConsumed(quoteId: string): Promise<boolean> {
     return this.#consumedQuotes.has(quoteId);
-  }
-
-  async consumeQuote(quoteId: string, payoutId: string): Promise<boolean> {
-    // Check and set with no await between them: JS runs this to completion, so one caller wins.
-    if (this.#consumedQuotes.has(quoteId)) {
-      return false;
-    }
-    this.#consumedQuotes.set(quoteId, payoutId);
-    return true;
   }
 
   async reversePayout(
@@ -152,7 +174,7 @@ export class InMemoryPayoutStore implements PayoutStore {
     const list = this.#payoutsByReference.get(reversed.reference);
     const index = list?.findIndex((saved) => saved.id === id) ?? -1;
     if (list && index !== -1) {
-      list[index] = reversed;
+      this.#payoutsByReference.set(reversed.reference, list.with(index, reversed));
     }
     return { kind: 'reversed', payout: reversed };
   }

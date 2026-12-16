@@ -1,13 +1,23 @@
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 import {
+  InvalidRequest,
   createMockPartner,
   generateWebhookSecret,
+  payoutSchema,
   verifyWebhook,
   webhookEventSchema,
   type MockPartnerConfig,
 } from '../../src/index.js';
-import { createPayoutId, looseRecordSchema, postReverse } from '../support/requests.js';
+import {
+  createPayoutId,
+  createQuoteId,
+  looseRecordSchema,
+  payoutBody,
+  postPayout,
+  postReverse,
+  readAs,
+} from '../support/requests.js';
 import { createRecordingFetch, signWebhook, webhookHeaders } from '../support/webhook.js';
 
 function makeWebhookPartner(config: Partial<MockPartnerConfig> = {}) {
@@ -60,7 +70,11 @@ describe('reversals', () => {
     expect(verified.ok).toBe(true);
     if (!verified.ok) return;
     expect(verified.value.type).toBe('payout.reversed');
-    expect(verified.value.data).toMatchObject({ status: 'reversed', reason: 'bank_return' });
+    expect(verified.value.data).toMatchObject({
+      status: 'reversed',
+      reason: 'bank_return',
+      reversedAt: reversed.ok ? reversed.value.reversedAt : undefined,
+    });
     // Dedupe by id: the reversal has its own event id, not the paid event's.
     expect(verified.value.id).toBe('evt_x_2');
   });
@@ -160,6 +174,44 @@ describe('reversals', () => {
     }
   });
 
+  it('X2 bad JSON on the admin route and a bad reason in code are refused', async () => {
+    const { partner } = makeWebhookPartner();
+    const id = await createPaid(partner.app, 'claim-x2j');
+    const res = await partner.app.request(`/_admin/payouts/${id}/reverse`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { message: 'request body must be valid JSON' },
+    });
+    // @ts-expect-error: a caller outside TypeScript can pass any string.
+    await expect(partner.reversePayout(id, 'because')).rejects.toThrow(InvalidRequest);
+    expect((await partner.store.findPayoutById(id))?.status).toBe('paid');
+  });
+
+  it('X8 a reversed quoted payout keeps its target fields and the stored 201 still replays', async () => {
+    const { partner } = makeWebhookPartner();
+    const quoteId = await createQuoteId(partner.app);
+    const body = payoutBody('claim-x8', { quoteId });
+    const first = await postPayout(partner.app, body, 'key-x8');
+    const created = await readAs(first, payoutSchema);
+    await partner.reversePayout(created.id, 'bank_return');
+
+    const byId = await partner.app.request(`/payouts/${created.id}`);
+    expect(await byId.json()).toMatchObject({
+      status: 'reversed',
+      quoteId,
+      targetAmount: '84690',
+      targetCurrency: 'INR',
+    });
+    const replay = await postPayout(partner.app, body, 'key-x8');
+    expect(replay.status).toBe(201);
+    expect(await replay.json()).toEqual(created);
+    expect(created.status).toBe('paid');
+  });
+
   it('X3 the admin route is absent unless admin is true', async () => {
     const off = createMockPartner({ mode: 'strong' });
     const id = await createPayoutId(off.app, 'claim-x3');
@@ -185,7 +237,7 @@ describe('webhook event schema', () => {
     const reversed = { ...base, type: 'payout.reversed' };
     const reversedOk = {
       ...reversed,
-      data: { ...base.data, status: 'reversed', reason: 'other' },
+      data: { ...base.data, status: 'reversed', reason: 'other', reversedAt: 2 },
     };
     expect(webhookEventSchema.safeParse(reversedOk).success).toBe(true);
     expect(
@@ -218,6 +270,34 @@ describe('webhook event schema', () => {
         signWebhook(secret, 'evt_x6', timestamp, body),
       );
       expect(verifyWebhook(body, headers, secret)).toEqual({ ok: false, error: 'invalid_payload' });
+    }
+  });
+
+  it('X7 reversed and failed events are strict', () => {
+    const secret = generateWebhookSecret();
+    const timestamp = Date.now();
+    const verify = (type: string, data: Record<string, unknown>) => {
+      const body = JSON.stringify({
+        id: 'evt_x7',
+        type,
+        createdAt: 1,
+        data: { ...base.data, ...data },
+      });
+      const signature = signWebhook(secret, 'evt_x7', timestamp, body);
+      return verifyWebhook(body, webhookHeaders('evt_x7', timestamp, signature), secret);
+    };
+    const reversed = { status: 'reversed', reason: 'other', reversedAt: 2 };
+    expect(verify('payout.reversed', reversed).ok).toBe(true);
+    const refused: Array<[string, Record<string, unknown>]> = [
+      ['payout.reversed', { ...reversed, status: 'paid' }],
+      ['payout.reversed', { ...reversed, reason: 'because' }],
+      ['payout.reversed', { status: 'reversed', reason: 'other' }],
+      ['payout.reversed', { ...reversed, extra: 1 }],
+      ['payout.failed', { status: 'failed', reason: 'other' }],
+      ['payout.failed', { status: 'failed', reversedAt: 2 }],
+    ];
+    for (const [type, data] of refused) {
+      expect(verify(type, data)).toEqual({ ok: false, error: 'invalid_payload' });
     }
   });
 

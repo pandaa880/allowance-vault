@@ -1,10 +1,21 @@
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
-import { createQuoteService, quoteUsedRefusal, type QuoteRefusal } from './quote-service.js';
-import type { PartnerErrorBody, PartnerErrorCode, ReverseError } from '../domain/errors.js';
+import {
+  createQuoteService,
+  quoteExpiredRefusal,
+  quoteUsedRefusal,
+  type QuoteRefusal,
+} from './quote-service.js';
+import {
+  InvalidRequest,
+  type PartnerErrorBody,
+  type PartnerErrorCode,
+  type ReverseError,
+} from '../domain/errors.js';
 import {
   DEFAULT_KEY_TTL_MS,
   MAX_IDEMPOTENCY_KEY_LENGTH,
+  REVERSAL_REASONS,
   canonicalJson,
   type CreatePayoutRequest,
   type NewPayoutOutcome,
@@ -77,10 +88,19 @@ function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBod
   return { error: { code, message } };
 }
 
-type ExecuteOutcome =
+type ExecutedOutcome =
   | { readonly status: 201; readonly body: Payout }
-  | { readonly status: 500; readonly body: PartnerErrorBody }
+  | { readonly status: 500; readonly body: PartnerErrorBody };
+
+type ExecuteOutcome =
+  | ExecutedOutcome
   | { readonly status: 'refused'; readonly refusal: QuoteRefusal };
+
+function executedResponse(result: ExecutedOutcome, fault: TimeoutFault): HttpResponseResult {
+  return result.status === 500
+    ? { kind: 'json_error', status: 500, body: result.body }
+    : { kind: 'json', status: 201, body: result.body, fault };
+}
 
 function quoteRefusalResponse(refusal: QuoteRefusal): HttpResponseResult {
   return { kind: 'json_error', status: refusal.status, body: refusal.body };
@@ -118,6 +138,9 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     id: string,
     reason: ReversalReason,
   ): Promise<Result<Payout, ReverseError>> {
+    if (!REVERSAL_REASONS.includes(reason)) {
+      throw new InvalidRequest(`reason must be one of: ${REVERSAL_REASONS.join(', ')}`);
+    }
     // The store does the check and the write atomically; only the caller that wins publishes.
     const result = await config.store.reversePayout(id, reason, now());
     if (result.kind === 'not_found') {
@@ -172,6 +195,8 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
           idempotencyKey,
         });
       }
+      // The payout starts now: this instant is both its `createdAt` and the quote's expiry test.
+      const startedAt = now();
       const payout: Payout = {
         id: config.newPayoutId(),
         amount: request.amount,
@@ -179,7 +204,7 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         reference: request.reference,
         status: outcome,
         metadata: request.metadata,
-        createdAt: now(),
+        createdAt: startedAt,
         ...(quote
           ? {
               quoteId: quote.id,
@@ -188,12 +213,16 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
             }
           : {}),
       };
-      // One quote, one payout: consume it atomically right before saving. Anything that failed
-      // earlier (including `onExecute`) leaves the quote unconsumed.
-      if (quote && !(await config.store.consumeQuote(quote.id, payout.id))) {
-        return { status: 'refused', refusal: quoteUsedRefusal(quote.id) };
+      // One quote, one payout, never after expiry: the store checks both and consumes the quote in
+      // the same step that saves. Anything that failed earlier leaves the quote unconsumed.
+      const saved = await config.store.savePayout(payout, {
+        registerDedupe,
+        ...(quote ? { quote: { id: quote.id, nowMs: startedAt } } : {}),
+      });
+      if (quote && saved !== 'saved') {
+        const refusalFor = saved === 'quote_expired' ? quoteExpiredRefusal : quoteUsedRefusal;
+        return { status: 'refused', refusal: refusalFor(quote.id) };
       }
-      await config.store.savePayout(payout, { registerDedupe });
       // Publish after the payout is durably saved: a debit-then-timeout caller still gets its HTTP
       // silence, but the receiver learns the outcome from the event. `publish` only builds the event
       // and schedules the first attempt; network work runs later, so a slow or failing receiver
@@ -206,6 +235,20 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     }
   }
 
+  /** Checks the quote, then executes. An `err` is a quote refusal: nothing was debited. */
+  async function redeemAndExecute(
+    request: CreatePayoutRequest,
+    idempotencyKey: string | undefined,
+    registerDedupe: boolean,
+  ): Promise<Result<ExecutedOutcome, QuoteRefusal>> {
+    const redeemed = await quotes.redeem(request);
+    if (!redeemed.ok) {
+      return redeemed;
+    }
+    const result = await executeNewPayout(request, idempotencyKey, registerDedupe, redeemed.value);
+    return result.status === 'refused' ? err(result.refusal) : ok(result);
+  }
+
   async function handleStrongSubmit(
     request: CreatePayoutRequest,
     idempotencyKey: string | undefined,
@@ -214,18 +257,10 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     if (idempotencyKey === undefined) {
       // Matches Stripe v1: a POST without Idempotency-Key is accepted but gets no replay
       // protection, so a retry creates a second payout.
-      const redeemed = await quotes.redeem(request);
-      if (!redeemed.ok) {
-        return quoteRefusalResponse(redeemed.error);
-      }
-      const result = await executeNewPayout(request, undefined, false, redeemed.value);
-      if (result.status === 'refused') {
-        return quoteRefusalResponse(result.refusal);
-      }
-      if (result.status === 500) {
-        return { kind: 'json_error', status: 500, body: result.body };
-      }
-      return { kind: 'json', status: 201, body: result.body, fault };
+      const attempt = await redeemAndExecute(request, undefined, false);
+      return attempt.ok
+        ? executedResponse(attempt.value, fault)
+        : quoteRefusalResponse(attempt.error);
     }
 
     const canonicalRequest = canonicalJson(request);
@@ -282,28 +317,28 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       };
     }
 
+    // A store error before execution must not leave the key `in_progress` until it expires.
+    // `executeNewPayout` never throws, so nothing after a saved payout can reach this release.
+    let attempt: Result<ExecutedOutcome, QuoteRefusal>;
+    try {
+      attempt = await redeemAndExecute(request, idempotencyKey, false);
+    } catch (error) {
+      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
+      throw error;
+    }
     // Stripe rule: a request that fails before execution saves no result under its key, so the
     // caller can retry the same key with a fresh quote.
-    const redeemed = await quotes.redeem(request);
-    if (!redeemed.ok) {
+    if (!attempt.ok) {
       await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
-      return quoteRefusalResponse(redeemed.error);
-    }
-    const result = await executeNewPayout(request, idempotencyKey, false, redeemed.value);
-    if (result.status === 'refused') {
-      await config.store.forgetIdempotencyKey(idempotencyKey, startedAt);
-      return quoteRefusalResponse(result.refusal);
+      return quoteRefusalResponse(attempt.error);
     }
     await config.store.completeIdempotencyKey(
       idempotencyKey,
       startedAt,
-      result.status,
-      result.body,
+      attempt.value.status,
+      attempt.value.body,
     );
-    if (result.status === 500) {
-      return { kind: 'json_error', status: 500, body: result.body };
-    }
-    return { kind: 'json', status: 201, body: result.body, fault };
+    return executedResponse(attempt.value, fault);
   }
 
   async function handleWeakSubmit(
@@ -319,18 +354,10 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       return { kind: 'json', status: 200, body: existing, fault: 'none' };
     }
 
-    const redeemed = await quotes.redeem(request);
-    if (!redeemed.ok) {
-      return quoteRefusalResponse(redeemed.error);
-    }
-    const result = await executeNewPayout(request, idempotencyKey, true, redeemed.value);
-    if (result.status === 'refused') {
-      return quoteRefusalResponse(result.refusal);
-    }
-    if (result.status === 500) {
-      return { kind: 'json_error', status: 500, body: result.body };
-    }
-    return { kind: 'json', status: 201, body: result.body, fault };
+    const attempt = await redeemAndExecute(request, idempotencyKey, true);
+    return attempt.ok
+      ? executedResponse(attempt.value, fault)
+      : quoteRefusalResponse(attempt.error);
   }
 
   return {

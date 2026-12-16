@@ -5,6 +5,8 @@ export type {
   PartnerPort,
   PayoutEventSink,
   PayoutStore,
+  SavePayoutOptions,
+  SavePayoutOutcome,
 } from './application/ports.js';
 export {
   createPayoutService,
@@ -65,6 +67,8 @@ export {
   DEFAULT_BASE_RATE_PAISE_PER_USDC,
   DEFAULT_QUOTE_TTL_MS,
   DEFAULT_SPREAD_BPS,
+  MAX_QUOTE_ID_LENGTH,
+  MAX_QUOTE_TTL_MS,
   quotedRate,
   targetPaise,
   type FxConfig,

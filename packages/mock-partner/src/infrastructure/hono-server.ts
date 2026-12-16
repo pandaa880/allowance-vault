@@ -73,6 +73,13 @@ function parseFaultHeader(raw: string | undefined): TimeoutFault | undefined | '
   return matched ?? 'invalid';
 }
 
+function invalidJsonResponse(c: Context): Response {
+  return c.json(
+    { error: { code: 'validation_error', message: 'request body must be valid JSON' } },
+    400,
+  );
+}
+
 function alreadySentResponse(): Response {
   return new Response(null, { headers: { 'x-hono-already-sent': 'true' } });
 }
@@ -192,15 +199,7 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     try {
       rawBody = await c.req.json();
     } catch {
-      return c.json(
-        {
-          error: {
-            code: 'validation_error',
-            message: 'request body must be valid JSON',
-          },
-        },
-        400,
-      );
+      return invalidJsonResponse(c);
     }
 
     const outcome = await service.submitPayout({
@@ -216,10 +215,7 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     try {
       rawBody = await c.req.json();
     } catch {
-      return c.json(
-        { error: { code: 'validation_error', message: 'request body must be valid JSON' } },
-        400,
-      );
+      return invalidJsonResponse(c);
     }
     return sendOutcome(c, await service.createQuote(rawBody));
   });
@@ -238,7 +234,7 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
       try {
         rawBody = await c.req.json();
       } catch {
-        rawBody = undefined;
+        return invalidJsonResponse(c);
       }
       const parsed = parseReversalRequest(rawBody);
       if (!parsed.ok) {

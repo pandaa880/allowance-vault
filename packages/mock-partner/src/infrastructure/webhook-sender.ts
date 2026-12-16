@@ -78,12 +78,13 @@ function buildEvent(payout: Payout, eventId: string, createdAt: number): Webhook
   if (payout.status === 'failed') {
     return { id: eventId, type: 'payout.failed', createdAt, data: { ...data, status: 'failed' } };
   }
-  if (payout.status === 'reversed' && payout.reversalReason !== undefined) {
+  const { status, reversalReason: reason, reversedAt } = payout;
+  if (status === 'reversed' && reason !== undefined && reversedAt !== undefined) {
     return {
       id: eventId,
       type: 'payout.reversed',
       createdAt,
-      data: { ...data, status: 'reversed', reason: payout.reversalReason },
+      data: { ...data, status, reason, reversedAt },
     };
   }
   return undefined;

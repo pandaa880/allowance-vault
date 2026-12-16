@@ -52,6 +52,26 @@ describe('quote math', () => {
     }
   });
 
+  it('Q1 sweep across base rates and spreads, past Number.MAX_SAFE_INTEGER', async () => {
+    const source = 9_007_199_254_740_993_000_001n;
+    for (const [base, spreadBps] of [
+      [8_512n, 0],
+      [10_000n, 9_999],
+      [123_456_789n, 9_999],
+    ] as const) {
+      const partner = createMockPartner({
+        mode: 'strong',
+        fx: { baseRatePaisePerUsdc: base, spreadBps },
+      });
+      const res = await postQuote(partner.app, { sourceAmount: String(source) });
+      const quote = await readAs(res, quoteSchema);
+      const rate = (base * BigInt(10_000 - spreadBps)) / 10_000n;
+      expect(quote.ratePaisePerUsdc).toBe(String(rate));
+      expect(quote.targetAmount).toBe(String((source * rate) / 1_000_000n));
+    }
+    expect(() => quotedRate(8_512n, 0.5)).toThrow(InvalidRequest);
+  });
+
   it('Q1 rejects an out-of-range spread and a non-positive base rate', () => {
     expect(() => createMockPartner({ mode: 'strong', fx: { spreadBps: 10_001 } })).toThrow(
       InvalidRequest,
