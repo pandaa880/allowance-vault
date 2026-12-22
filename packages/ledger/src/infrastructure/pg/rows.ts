@@ -84,6 +84,35 @@ const postSettlementAdjustmentRow = z
     createdAt: r.created_at,
   }));
 
+const claimIdRow = z.object({ claim_id: z.string() });
+
+const PAYOUT_KEY = /^(settle|refund):([0-9A-Fa-f-]{36}):(.+)$/;
+
+/**
+ * A settle or refund posting with the payout id read from its key. A key of any other shape
+ * throws: a report that skipped the posting could call a mismatch clean.
+ */
+const payoutPostingRow = z
+  .object({
+    claim_id: z.string(),
+    kind: z.enum(['settle', 'refund']),
+    key: z.string(),
+    booked_at: integerText,
+  })
+  .transform((r, ctx) => {
+    const [, prefix, claimId, payoutId] = PAYOUT_KEY.exec(r.key) ?? [];
+    if (prefix !== r.kind || claimId?.toLowerCase() !== r.claim_id || payoutId === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `${r.kind} posting of claim ${r.claim_id} has no payout id in its key: ${r.key}`,
+      });
+      return z.NEVER;
+    }
+    return { claimId: r.claim_id, kind: r.kind, payoutId, bookedAt: Number(r.booked_at) };
+  });
+
+export const parseClaimIdRows = (rows: unknown) => z.array(claimIdRow).parse(rows);
+export const parsePayoutPostingRows = (rows: unknown) => z.array(payoutPostingRow).parse(rows);
 export const parseClaimRows = (rows: unknown) => z.array(claimRow).parse(rows);
 export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransitionRow).parse(rows);
 export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);

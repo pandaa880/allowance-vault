@@ -89,3 +89,19 @@ export interface PostSettlementAdjustment {
   readonly refundTxnId: string;
   readonly createdAt: string;
 }
+
+/** A payout the journal booked for a claim (its `settle` posting). */
+export interface BookedPayout {
+  readonly payoutId: string;
+  /** Unix ms of the database transaction that booked it. */
+  readonly bookedAt: number;
+}
+
+/** What the ledger knows about one claim, read in one snapshot (reconciliation). */
+export interface ClaimFacts {
+  readonly record: ClaimRecord;
+  readonly status: ClaimStatus;
+  readonly payouts: readonly BookedPayout[];
+  /** Partner payout ids that have a `refund` posting. */
+  readonly refundedPayoutIds: readonly string[];
+}

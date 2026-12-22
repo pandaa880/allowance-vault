@@ -1,4 +1,5 @@
 import type {
+  ClaimFacts,
   ClaimRecord,
   ClaimTransitionRow,
   PostSettlementAdjustment,
@@ -88,4 +89,18 @@ export interface LedgerRepository {
    * repeat: it may only touch the database through the `LedgerTx` it is given.
    */
   withTransaction<T>(work: (tx: LedgerTx) => Promise<T>): Promise<T>;
+}
+
+export interface ClaimFactsQuery {
+  /** Claims to read; ids the ledger never opened are left out of the answer. */
+  readonly claimIds: readonly string[];
+  /** Also read every claim with a payout booked in `[bookedFrom, bookedTo)`, unix ms. */
+  readonly bookedFrom: number;
+  readonly bookedTo: number;
+}
+
+/** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */
+export interface LedgerReader {
+  /** All claims come from one database snapshot. */
+  claimFacts(query: ClaimFactsQuery): Promise<readonly ClaimFacts[]>;
 }
