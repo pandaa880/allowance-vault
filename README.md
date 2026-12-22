@@ -4,11 +4,10 @@ Send a monthly USDC allowance to family, with rules they can see and you can tru
 spending categories, time-locked releases, a guardian for large claims, and receipts on Solana.
 Family members don't need SOL to claim.
 
-> **Status (Dec 2026):** slice 1 released as `v0.1.0`: the off-chain payout path (ledger, payout
-> workflow, mock partner) is built and tested. Slice 2 (webhooks, reversals, FX quote and hold,
-> reconciliation, property tests) is built and tested but not yet released. The Solana program is
-> still Anchor's template. Devnet and test tokens only. The INR payout partner is a mock; nothing
-> here moves real money.
+> **Status (Dec 2026):** slices 1 and 2 are released (`v0.2.0`): the off-chain payout path, with
+> webhooks, reversals, FX quote and hold, reconciliation and property tests, is built and tested.
+> The Solana program is still Anchor's template. Devnet and test tokens only. The INR payout
+> partner is a mock; nothing here moves real money.
 
 ## How it works
 A claim names one of two payout routes, under the same caps, periods and guardian:
@@ -157,7 +156,7 @@ cd packages/reconciliation && pnpm demo
 
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
-2. **Webhooks, FX, reversals and reconciliation** (off-chain). Built; not yet released.
+2. **Webhooks, FX, reversals and reconciliation** (off-chain). Released as `v0.2.0`.
 3. **Real chain:** Anchor program, wallet route, indexer.
 4. **Product and hosted demo** on devnet.
 

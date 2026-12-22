@@ -4,9 +4,8 @@
 
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status:** slice 1 (off-chain payout path) is released as `v0.1.0`; slice 2 (webhooks,
-> reversals, FX quotes and hold, reconciliation, property tests) is built on `develop` and not yet
-> released. The program still contains Anchor's
+> **Status:** slices 1 and 2 (off-chain payout path, webhooks, reversals, FX quote and hold,
+> reconciliation, property tests) are released as `v0.2.0`. The program still contains Anchor's
 > template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
