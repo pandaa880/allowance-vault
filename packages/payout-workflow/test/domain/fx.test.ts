@@ -84,6 +84,12 @@ describe('FX rules', () => {
     expect(quoteMismatch(big, huge)).not.toBeNull();
   });
 
+  it('P2 a quote that would deliver 0 paise is refused', () => {
+    const dust = { ...claim, amount: '1' };
+    const empty = { ...quote, sourceAmount: '1', targetAmount: '0' };
+    expect(quoteMismatch(empty, dust)).not.toBeNull();
+  });
+
   it('P3 rates are positive integer strings within a bigint column, compared without floats', () => {
     expect(isRateString('8469')).toBe(true);
     for (const bad of [8469, '84.69', '0', '-1', '1e4', '', undefined, '9223372036854775808']) {

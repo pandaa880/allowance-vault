@@ -19,6 +19,22 @@ export const DEFAULT_QUOTE_POLICY: QuotePolicy = {
   holdTtlMs: 24 * 60 * 60_000,
 };
 
+const MAX_INT4 = 2_147_483_647;
+
+const isIntegerIn = (value: number, min: number, max: number): boolean =>
+  Number.isSafeInteger(value) && value >= min && value <= max;
+
+/** Why the ledger could not snapshot this policy, or null when it can. */
+export function quotePolicyProblem(policy: QuotePolicy): string | null {
+  if (!policy.policyId) return 'policyId is missing';
+  if (!isIntegerIn(policy.policyVersion, 1, MAX_INT4)) return 'policyVersion must be 1 or more';
+  if (!isIntegerIn(policy.bandBps, 0, 10_000)) return 'bandBps must be an integer from 0 to 10000';
+  if (!isIntegerIn(policy.holdTtlMs, 1, Number.MAX_SAFE_INTEGER)) {
+    return 'holdTtlMs must be a positive integer';
+  }
+  return null;
+}
+
 /** A partner quote as the workflow carries it: integers as strings, so it survives JSON. */
 export interface QuoteRef {
   readonly quoteId: string;
@@ -55,6 +71,7 @@ export function quoteMismatch(quote: Quote, claim: PayoutClaim): string | null {
     return `quote ${quote.id} has rate ${String(quote.ratePaisePerUsdc)}, not a positive integer string`;
   }
   const expected = (BigInt(claim.amount) * BigInt(quote.ratePaisePerUsdc)) / USDC_BASE_UNITS;
+  if (expected < 1n) return `quote ${quote.id} would deliver 0 paise`;
   if (expected > MAX_RATE) {
     return `quote ${quote.id} targets ${expected} INR, more than the ledger can hold`;
   }

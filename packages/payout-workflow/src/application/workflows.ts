@@ -374,6 +374,8 @@ async function waitForQuote(
 
 /** A quote from the partner, or why the wait for it ended. The request is cancelled then. */
 async function awaitQuote(run: Run, wait: QuoteWait): Promise<QuoteRef | Exclude<Waited, 'ready'>> {
+  // Checked before the request is scheduled: none is sent for a hold that has ended.
+  if (Date.now() >= run.holdDeadline()) return 'hold_over';
   let reply: { readonly quote: QuoteRef } | { readonly error: unknown } | undefined;
   const scope = new CancellationScope();
   const request = scope

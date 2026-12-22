@@ -785,6 +785,37 @@ describe('PayoutWorkflow: holds', { timeout: 60_000 }, () => {
     });
   });
 
+  it('H5 no quote is asked for once the hold has ended', async () => {
+    let offsetMs = 0;
+    let endsAtMs = 0;
+    const t = held({
+      partner: { mode: 'strong', fx: FX, now: () => Date.now() + offsetMs },
+      quotePolicy: { ...DEFAULT_QUOTE_POLICY, holdTtlMs: 2_500 },
+      // The pay call returns after the hold's end, refused because its quote expired.
+      beforePayCall: async () => {
+        await expect.poll(() => Date.now(), { timeout: 5_000 }).toBeGreaterThan(endsAtMs);
+        offsetMs = 120_000;
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    const result = await run(t, claim, async () => {
+      await untilHeld(claim);
+      endsAtMs = Number((await handleOf(claim).query(payoutStatusQuery)).holdEndsAtMs);
+      await reconfirm(claim, String(OUTSIDE));
+      return resultOf(claim);
+    });
+
+    expect(result).toEqual({ outcome: 'fx_hold_expired', payCalls: 1 });
+    // Not even scheduled: a request cancelled at once could still reach the partner.
+    const history = await handleOf(claim).fetchHistory();
+    const requests = (history.events ?? []).filter(
+      (event) => event.activityTaskScheduledEventAttributes?.activityType?.name === 'requestQuote',
+    );
+    expect(requests).toHaveLength(2);
+    await expectReleasedUnpaid(claim, 'fx_hold_expired');
+  });
+
   it('H7 while not held, reconfirm is rejected and decline is ignored', async () => {
     const t = setup({ partner: { mode: 'strong', fx: FX, outcome: 'pending' } });
     const claim = await fundedClaim(ledger);
