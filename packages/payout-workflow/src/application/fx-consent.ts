@@ -22,6 +22,15 @@ export type HoldDecision =
   | { readonly kind: 'declined' }
   | { readonly kind: 'expired' };
 
+/** The rate in an Update argument, which is untrusted and may have any shape. */
+const rateOf = (input: unknown): string | null =>
+  typeof input === 'object' &&
+  input !== null &&
+  'ratePaisePerUsdc' in input &&
+  typeof input.ratePaisePerUsdc === 'string'
+    ? input.ratePaisePerUsdc
+    : null;
+
 /** Registers the handlers. Both are refused or ignored unless `wait` is running. */
 export function createHold() {
   /** The rate the family is being asked about; null while nothing is held. */
@@ -37,9 +46,13 @@ export function createHold() {
     reconfirmUpdate,
     ({ ratePaisePerUsdc }) => decide({ kind: 'reconfirmed', ratePaisePerUsdc }),
     {
-      validator: ({ ratePaisePerUsdc }) => {
+      validator: (input: unknown) => {
+        const rate = rateOf(input);
+        if (rate === null) {
+          throw ApplicationFailure.nonRetryable('reconfirm needs { ratePaisePerUsdc: string }');
+        }
         if (shownRate === null) throw ApplicationFailure.nonRetryable('the claim is not held');
-        if (ratePaisePerUsdc !== shownRate) {
+        if (rate !== shownRate) {
           throw ApplicationFailure.nonRetryable(`rate changed: the current rate is ${shownRate}`);
         }
       },

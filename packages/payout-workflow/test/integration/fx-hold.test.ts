@@ -9,7 +9,7 @@ import {
 } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { declineSignal, reconfirmUpdate } from '../../src/application/fx-consent.js';
-import { payoutStatusQuery } from '../../src/application/workflows.js';
+import { partnerEventSignal, payoutStatusQuery } from '../../src/application/workflows.js';
 import { DEFAULT_QUOTE_POLICY } from '../../src/domain/fx.js';
 import { NEEDS_ATTENTION, type PayoutClaim, type PayoutResult } from '../../src/domain/payout.js';
 import { payoutWorkflowId, workflowsPath } from '../../src/infrastructure/temporal.js';
@@ -194,7 +194,228 @@ describe('PayoutWorkflow: quotes', { timeout: 60_000 }, () => {
       { quoteId: t.quoteId(1), idempotencyKey: key },
       { quoteId: t.quoteId(2), idempotencyKey: key },
     ]);
-    expect(await statusOf(claim)).toEqual({ state: 'paid', receiptVerified: false });
+    const status = await ledger.claimStatus(claim.claimId);
+    // Two transitions, reserved and paid: `quote_expired` never made it `payout_unknown`.
+    expect(status.ok && status.value).toEqual({
+      status: { state: 'paid', receiptVerified: false },
+      seq: 2,
+    });
+  });
+
+  it('Q5 quote_expired on pay, then a rate outside the band → held, not unknown', async () => {
+    let offsetMs = 0;
+    const t = setup({
+      partner: { mode: 'strong', fx: FX, now: () => Date.now() + offsetMs },
+      beforePayCall: () => {
+        offsetMs = 120_000;
+        t.partner.setBaseRate(OUTSIDE);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilHeld(claim);
+      const status = await ledger.claimStatus(claim.claimId);
+      expect(status.ok && status.value).toEqual({ status: { state: 'fx_hold' }, seq: 2 });
+      expect(t.payBodies).toHaveLength(1);
+      await handleOf(claim).terminate('test done');
+    });
+  });
+
+  it('P2 attack: a malformed quote needs a human, it is not asked for again', async () => {
+    const t = setup({
+      rewrite: (kind, body) => (kind === 'quote' ? { ...body, ratePaisePerUsdc: '08500' } : body),
+    });
+    const claim = await fundedClaim(ledger);
+
+    const failure = await run(t, claim, () => failureOf(claim));
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(t.quoteCalls()).toBe(1);
+    expect(t.payBodies).toEqual([]);
+  });
+
+  it('P1 attack: a paid payout when no quote was ever bound stops for a human', async () => {
+    const t = setup({ timing: { ...FAST, notFoundWindowMs: 500 } });
+    const claim = await fundedClaim(ledger);
+    // An earlier run reserved and paid without a quote.
+    const record = { ...claim, amount: BigInt(claim.amount) };
+    await ledger.openClaim(record);
+    await ledger.reserveClaim({ ...record, idempotencyKey: `reserve:${claim.claimId}` });
+    await ledger.applyClaimEvent(claim.claimId, { type: 'reserved' });
+    await t.partner.app.request('/payouts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': claim.claimId },
+      body: JSON.stringify({
+        amount: claim.amount,
+        currency: claim.currency,
+        reference: claim.claimId,
+        metadata: { claimId: claim.claimId },
+      }),
+    });
+
+    const failure = await run(t, claim, () => failureOf(claim));
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n, released: 0n });
+  });
+
+  it('a claim that is not USDC is refused before anything is reserved', async () => {
+    const t = setup();
+    const funded = await fundedClaim(ledger);
+    const claim: PayoutClaim = { ...funded, scope: `inr-${funded.claimId}`, currency: 'INR' };
+    await ledger.fundAllowance({
+      idempotencyKey: `fund-${claim.claimId}`,
+      scope: claim.scope,
+      currency: 'INR',
+      amount: 10_000_000n,
+    });
+
+    const failure = await run(t, claim, () => failureOf(claim));
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.input);
+    expect(await statusOf(claim)).toBe('UnknownClaim');
+    expect(await totals(claim)).toMatchObject({ reserved: 0n });
+  });
+
+  it('a new run counts the rates already confirmed', async () => {
+    const t = setup();
+    const claim = await fundedClaim(ledger);
+    const record = { ...claim, amount: BigInt(claim.amount) };
+    await ledger.openClaim(record);
+    await ledger.reserveClaim({ ...record, idempotencyKey: `reserve:${claim.claimId}` });
+    await ledger.applyClaimEvent(claim.claimId, { type: 'reserved' });
+    expect(await t.activities.openFx(claim.claimId, CONFIRMED)).toMatchObject({
+      confirmations: 0,
+    });
+    await ledger.applyClaimEvent(claim.claimId, { type: 'fx_hold' });
+    await ledger.recordConfirmedRate({
+      claimId: claim.claimId,
+      idempotencyKey: `reconfirm:${claim.claimId}:1`,
+      ratePaisePerUsdc: OUTSIDE,
+    });
+
+    expect(await t.activities.openFx(claim.claimId, CONFIRMED)).toMatchObject({
+      confirmations: 1,
+      anchorRatePaisePerUsdc: String(OUTSIDE),
+    });
+  });
+
+  it('a quote that never comes marks the claim stuck, reserve kept', async () => {
+    const t = setup({
+      timing: { ...FAST, stuckAfterMs: 500 },
+      rewrite: (kind, body) => {
+        if (kind === 'quote') throw new TypeError('fetch failed: the partner is down');
+        return body;
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await expect
+        .poll(() => handleOf(claim).query(payoutStatusQuery), { timeout: 10_000, interval: 50 })
+        .toMatchObject({ stuck: true });
+      expect(t.payBodies).toEqual([]);
+      expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n });
+      await handleOf(claim).terminate('test done');
+    });
+  });
+});
+
+/** Polls so far apart that only a signal makes the workflow ask again. */
+const SLOW = { ...FAST, pollIntervalMs: 60_000, maxPollIntervalMs: 60_000 };
+
+const untilUnknown = (claim: PayoutClaim) =>
+  expect
+    .poll(() => statusOf(claim), { timeout: 15_000, interval: 50 })
+    .toEqual({ state: 'payout_unknown' });
+
+const signalPaid = (claim: PayoutClaim, payoutId = 'po_mock_1') =>
+  handleOf(claim).signal(partnerEventSignal, { kind: 'paid', payoutId });
+
+describe('PayoutWorkflow: a paid webhook is a wake-up, not proof', { timeout: 60_000 }, () => {
+  const dropping = { mode: 'strong', fx: FX, timeout: 'drop' } as const;
+
+  it.each([
+    ['another quote', { quoteId: 'qt_other' }, 'po_mock_1'],
+    ['another target', { targetAmount: '1' }, 'po_mock_1'],
+    ['another payout id', {}, 'po_other'],
+  ])('P1 attack: the signal names a payout with %s → human', async (_name, lie, signalled) => {
+    const t = setup({
+      partner: dropping,
+      timing: SLOW,
+      rewrite: (kind, body) => (kind === 'enquiry' ? { ...body, ...lie } : body),
+    });
+    const claim = await fundedClaim(ledger);
+
+    const failure = await run(t, claim, async () => {
+      await untilUnknown(claim);
+      await signalPaid(claim, signalled);
+      return failureOf(claim);
+    });
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await statusOf(claim)).toEqual({ state: 'payout_unknown' });
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n, released: 0n });
+  });
+
+  it('the signature is remembered while the enquiry has no answer', async () => {
+    let failures = 2;
+    const t = setup({
+      partner: dropping,
+      rewrite: (kind, body) => {
+        if (kind !== 'enquiry' || failures === 0) return body;
+        failures -= 1;
+        throw new TypeError('fetch failed: the partner is down');
+      },
+      afterPayCall: () => signalPaid(claim),
+    });
+    const claim = await fundedClaim(ledger);
+
+    expect(await run(t, claim, () => resultOf(claim))).toEqual(paid());
+    expect(await statusOf(claim)).toEqual({ state: 'paid', receiptVerified: true });
+  });
+
+  it('a signed paid that the enquiry cannot find yet never leads to another pay call', async () => {
+    const t = setup({
+      lostPayCalls: new Set([1]),
+      timing: { ...FAST, notFoundWindowMs: 300 },
+      beforePayCall: () => signalPaid(claim),
+    });
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilUnknown(claim);
+      const since = Date.now();
+      await expect.poll(() => Date.now() - since, { timeout: 5_000 }).toBeGreaterThan(1_000);
+      expect(t.payBodies).toHaveLength(1);
+      await handleOf(claim).terminate('test done');
+    });
+  });
+
+  it('a signal during the re-quote stops the replacement quote from being bound', async () => {
+    let offsetMs = 0;
+    const t = setup({
+      partner: { mode: 'strong', fx: FX, now: () => Date.now() + offsetMs },
+      lostPayCalls: new Set([1]),
+      timing: { ...FAST, notFoundWindowMs: 300 },
+      beforePayCall: (call) => {
+        if (call === 2) offsetMs = 120_000;
+      },
+      afterQuote: async (call) => {
+        if (call === 2) await signalPaid(claim);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await expect.poll(() => t.quoteCalls(), { timeout: 10_000 }).toBe(2);
+      const since = Date.now();
+      await expect.poll(() => Date.now() - since, { timeout: 5_000 }).toBeGreaterThan(1_000);
+      expect((await fxOf(claim)).quotes).toHaveLength(1);
+      expect(t.payBodies).toHaveLength(2);
+      await handleOf(claim).terminate('test done');
+    });
   });
 
   it('Q6 a timed-out pay call is enquired: no new quote while the outcome is unknown', async () => {
@@ -257,7 +478,7 @@ describe('PayoutWorkflow: quotes', { timeout: 60_000 }, () => {
       rewrite: (kind, body) => {
         if (kind !== 'quote' || failures === 0) return body;
         failures -= 1;
-        return {};
+        throw new TypeError('fetch failed: the partner is down');
       },
     });
     const claim = await fundedClaim(ledger);
@@ -390,6 +611,46 @@ describe('PayoutWorkflow: holds', { timeout: 60_000 }, () => {
     });
     await expectReleasedUnpaid(claim, 'fx_hold_expired');
     expect(t.payBodies).toEqual([]);
+  });
+
+  it('H3 attack: a malformed reconfirm is rejected by name, still held', async () => {
+    const t = held();
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilHeld(claim);
+      for (const input of [null, {}, { ratePaisePerUsdc: Number(OUTSIDE) }]) {
+        await expect(
+          handleOf(claim).executeUpdate('reconfirm', { args: [input] }),
+        ).rejects.toMatchObject({
+          cause: { message: expect.stringContaining('ratePaisePerUsdc') },
+        });
+      }
+      await untilHeld(claim);
+      await handleOf(claim).terminate('test done');
+    });
+  });
+
+  it('H5 after a hold, a quote that never comes ends the claim at the hold end', async () => {
+    let down = false;
+    const t = held({
+      quotePolicy: { ...DEFAULT_QUOTE_POLICY, holdTtlMs: 3_000 },
+      rewrite: (kind, body) => {
+        if (kind === 'quote' && down) throw new TypeError('fetch failed: the partner is down');
+        return body;
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    const result = await run(t, claim, async () => {
+      await untilHeld(claim);
+      down = true;
+      await reconfirm(claim, String(OUTSIDE));
+      return resultOf(claim);
+    });
+
+    expect(result).toEqual({ outcome: 'fx_hold_expired', payCalls: 0 });
+    await expectReleasedUnpaid(claim, 'fx_hold_expired');
   });
 
   it('H7 while not held, reconfirm is rejected and decline is ignored', async () => {

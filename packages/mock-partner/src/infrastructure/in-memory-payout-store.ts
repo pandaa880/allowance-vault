@@ -99,10 +99,10 @@ export class InMemoryPayoutStore implements PayoutStore {
     if (!quote) {
       throw new Error(`quote ${quoteId} not found`);
     }
-    if (isExpired(quote, nowMs)) {
-      return 'quote_expired';
+    if (this.#consumedQuotes.has(quoteId)) {
+      return 'quote_already_used';
     }
-    return this.#consumedQuotes.has(quoteId) ? 'quote_already_used' : undefined;
+    return isExpired(quote, nowMs) ? 'quote_expired' : undefined;
   }
 
   async findPayoutById(id: string): Promise<Payout | undefined> {

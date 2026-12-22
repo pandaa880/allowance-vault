@@ -147,7 +147,7 @@ export interface ScenarioOptions {
   /** Runs before each pay call reaches the partner (and before a lost one is dropped). */
   readonly beforePayCall?: (call: number) => Promise<void> | void;
   /** Runs after the partner answered a quote request. */
-  readonly afterQuote?: (call: number) => void;
+  readonly afterQuote?: (call: number) => Promise<void> | void;
   /** Changes what the partner answered (a lying partner). */
   readonly rewrite?: (kind: 'quote' | 'pay' | 'enquiry', body: object) => object;
 }
@@ -168,7 +168,7 @@ export interface PayBody {
 export function scenario(options: ScenarioOptions) {
   const { env, bundle, ledger, timing = FAST } = options;
   const taskQueue = `payouts-${randomUUID()}`;
-  // Quote ids are unique in the ledger, so each setup's partner numbers its own series.
+  // A series per setup, so a test can name the quotes by number.
   const series = randomUUID();
   const quoteId = (n: number): string => `qt_${series}_${n}`;
   let quotesMade = 0;
@@ -196,7 +196,7 @@ export function scenario(options: ScenarioOptions) {
     if (new URL(request.url).pathname === '/quotes') {
       quoteCalls += 1;
       const response = await partner.app.fetch(request);
-      options.afterQuote?.(quoteCalls);
+      await options.afterQuote?.(quoteCalls);
       return rewritten('quote', response);
     }
     payCalls += 1;

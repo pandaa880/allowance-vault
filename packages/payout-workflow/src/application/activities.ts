@@ -50,6 +50,8 @@ export interface ClaimFxState {
   readonly anchorRatePaisePerUsdc: string;
   /** The last quote bound by this or an earlier run. */
   readonly quote: QuoteRef | null;
+  /** Rates re-confirmed so far, so a new run does not reuse an earlier confirmation's key. */
+  readonly confirmations: number;
 }
 
 const quoteRefOf = (quote: BoundQuote): QuoteRef => ({
@@ -127,6 +129,7 @@ function createFxActivities({
           terms,
           anchorRatePaisePerUsdc: anchor === undefined ? rate : String(anchor),
           quote: quote ? quoteRefOf(quote) : null,
+          confirmations: Math.max(0, stored.value.confirmedRates.length - 1),
         };
       }),
 
@@ -146,8 +149,11 @@ function createFxActivities({
           targetCurrency: 'INR',
         });
         if (!reply.ok) {
-          const reason = `quote request failed: ${reply.error.kind}: ${reply.error.message}`;
-          if (reply.error.kind !== 'ValidationError') throw new Error(reason);
+          const { error } = reply;
+          const reason = `quote request failed: ${error.kind}: ${error.message}`;
+          // A success status with a body we cannot read is a bad quote, not an outage.
+          const badQuote = error.kind === 'MalformedResponse' && error.status < 300;
+          if (error.kind !== 'ValidationError' && !badQuote) throw new Error(reason);
           throw ApplicationFailure.nonRetryable(reason, NEEDS_ATTENTION.partner);
         }
         const mismatch = quoteMismatch(reply.value, claim);

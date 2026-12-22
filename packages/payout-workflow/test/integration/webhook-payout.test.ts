@@ -78,7 +78,9 @@ function setup(options: Setup) {
   return { ...t, alerts, deliver };
 }
 
-const paidFor = (claim: PayoutClaim): Payout => paidPayout(claim.claimId, claim.amount, 'po_hook');
+/** Names the partner's real payout: the workflow checks it by enquiry before settling. */
+const paidFor = (claim: PayoutClaim): Payout =>
+  paidPayout(claim.claimId, claim.amount, 'po_mock_1');
 
 const resultOf = (claim: PayoutClaim) =>
   env.client.workflow.getHandle(payoutWorkflowId(claim.claimId)).result();
@@ -129,7 +131,11 @@ describe('payout workflow with webhooks', { timeout: 60_000 }, () => {
       await t.source.publish([releasedEvent(claim)]);
       await untilUnknown(claim);
       expect(await t.deliver(paidFor(claim))).toBe(503);
-      expect(await resultOf(claim)).toEqual({ outcome: 'paid', payoutId: 'po_hook', payCalls: 1 });
+      expect(await resultOf(claim)).toEqual({
+        outcome: 'paid',
+        payoutId: 'po_mock_1',
+        payCalls: 1,
+      });
       expect(await t.deliver(paidFor(claim))).toBe(200);
     });
 

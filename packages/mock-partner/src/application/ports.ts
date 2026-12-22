@@ -72,7 +72,7 @@ export interface PayoutStore {
 
   /**
    * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep four
-   * steps atomic: the expiry check, the already-used check (in that order), consuming the quote and
+   * steps atomic: the already-used check, the expiry check (in that order), consuming the quote and
    * saving the payout. A refusal or a throw changes nothing: no payout, quote still unconsumed.
    * Throws for an unknown quote or a payout id that already exists.
    */

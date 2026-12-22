@@ -121,16 +121,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
   const enquiryNotFoundDelayMs = config.enquiryNotFoundDelayMs ?? 0;
   const defaultTimeout = config.timeout ?? 'none';
   const outcome = config.outcome ?? 'paid';
-  let quoteCounter = 0;
   const quotes = createQuoteService({
     store: config.store,
     now,
-    newQuoteId:
-      config.newQuoteId ??
-      ((): string => {
-        quoteCounter += 1;
-        return `qt_mock_${quoteCounter}`;
-      }),
+    // Random, not a counter: a restarted partner must not reissue an id the ledger already holds.
+    newQuoteId: config.newQuoteId ?? ((): string => `qt_mock_${crypto.randomUUID()}`),
     fx: config.fx,
   });
 

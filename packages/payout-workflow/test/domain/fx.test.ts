@@ -57,6 +57,18 @@ describe('FX rules', () => {
     expect(quoteMismatch({ ...quote, targetAmount: '10494' }, claim)).toMatch(/10494/);
   });
 
+  it('P2 a quote with anything but canonical strings and finite times is refused', () => {
+    expect(quoteMismatch({ ...quote, ratePaisePerUsdc: '08500' }, claim)).not.toBeNull();
+    expect(quoteMismatch({ ...quote, ratePaisePerUsdc: '85.0' }, claim)).not.toBeNull();
+    expect(
+      quoteMismatch({ ...quote, ratePaisePerUsdc: '9223372036854775808' }, claim),
+    ).not.toBeNull();
+    expect(quoteMismatch({ ...quote, targetAmount: '010493' }, claim)).not.toBeNull();
+    expect(quoteMismatch({ ...quote, expiresAt: Number.POSITIVE_INFINITY }, claim)).not.toBeNull();
+    expect(quoteMismatch({ ...quote, createdAt: Number.NaN }, claim)).not.toBeNull();
+    expect(quoteMismatch({ ...quote, targetCurrency: 'USD' }, claim)).toMatch(/USD/);
+  });
+
   it('P3 rates are positive integer strings within a bigint column, compared without floats', () => {
     expect(isRateString('8469')).toBe(true);
     for (const bad of [8469, '84.69', '0', '-1', '1e4', '', undefined, '9223372036854775808']) {

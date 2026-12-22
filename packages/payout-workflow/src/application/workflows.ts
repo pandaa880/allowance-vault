@@ -4,6 +4,7 @@ import type { AdjustmentReason } from '@allowance-vault/ledger';
 import {
   ActivityFailure,
   ApplicationFailure,
+  CancellationScope,
   condition,
   defineQuery,
   defineSignal,
@@ -123,6 +124,10 @@ export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<Payout
   const resolved = resolveTiming(input.timing);
   if (!resolved.ok) throw needsAttention(resolved.reason, NEEDS_ATTENTION.input);
   const { claim, confirmedRatePaisePerUsdc: confirmedRate } = input;
+  // Checked before the reserve: only a USDC claim can be quoted into INR.
+  if (claim.currency !== 'USDC') {
+    throw needsAttention(`claim currency must be USDC`, NEEDS_ATTENTION.input);
+  }
   if (!isRateString(confirmedRate)) {
     throw needsAttention('confirmed rate must be an integer string', NEEDS_ATTENTION.input);
   }
@@ -185,6 +190,7 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
 
     useFx(state: ClaimFxState): void {
       fx = state;
+      confirmations = state.confirmations;
     },
     fx: currentFx,
     requestQuote: (): Promise<QuoteRef> => activities.requestQuote(claim),
@@ -224,11 +230,21 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
       answerOf(() => activities.enquirePayout(claim, currentFx().quote)),
 
     hasSignal: (): boolean => signalled !== null,
-    peekSignal: (): PartnerEvent | null => signalled,
     consumeSignal: (): PartnerEvent | null => {
       const event = signalled;
       signalled = null;
       return event;
+    },
+
+    /** When a hold limits the wait; never once money may have moved. */
+    holdDeadline: (): number =>
+      view.unknownSinceMs === null ? (view.holdEndsAtMs ?? Infinity) : Infinity,
+
+    /** Marks and warns once when a claim has waited past the stuck limit for a usable quote. */
+    checkQuoteStuck(sinceMs: number): void {
+      if (view.stuck || !isStuck(sinceMs, Date.now(), timing.stuckAfterMs)) return;
+      update({ stuck: true });
+      log.warn('no usable quote for the claim', { claimId: claim.claimId, sinceMs });
     },
 
     /** Records `payout_unknown` once, then warns once if it lasts past the stuck limit (OQ-13). */
@@ -271,14 +287,79 @@ async function holdForConsent(run: Run, rate: string): Promise<PayoutResult | nu
   return null;
 }
 
+/** Why a wait for a quote ended: what was waited for, a webhook, or the end of the hold. */
+type Waited = 'ready' | 'signalled' | 'hold_over';
+
+interface QuoteWait {
+  readonly sinceMs: number;
+  /** A pay call may have been sent: a webhook ends the wait before another quote is bound. */
+  readonly replacing: boolean;
+}
+
+/** Waits until `ready()` or `untilMs`, marking the claim stuck on the way. */
+async function waitForQuote(
+  run: Run,
+  wait: QuoteWait,
+  ready: () => boolean,
+  untilMs = Infinity,
+): Promise<Waited> {
+  const signalled = (): boolean => wait.replacing && run.hasSignal();
+  for (;;) {
+    if (signalled()) return 'signalled';
+    const holdEndsAtMs = run.holdDeadline();
+    if (Date.now() >= holdEndsAtMs) return 'hold_over';
+    run.checkQuoteStuck(wait.sinceMs);
+    if (ready() || Date.now() >= untilMs) return 'ready';
+    const stuckAtMs = run.view().stuck ? Infinity : wait.sinceMs + run.timing.stuckAfterMs;
+    const wakeAtMs = Math.min(untilMs, holdEndsAtMs, stuckAtMs);
+    const woken = (): boolean => ready() || signalled();
+    if (wakeAtMs === Infinity) await condition(woken);
+    else await condition(woken, Math.max(wakeAtMs - Date.now(), 1));
+  }
+}
+
+/** A quote from the partner, or why the wait for it ended. The request is cancelled then. */
+async function awaitQuote(run: Run, wait: QuoteWait): Promise<QuoteRef | Exclude<Waited, 'ready'>> {
+  let reply: { readonly quote: QuoteRef } | { readonly error: unknown } | undefined;
+  const scope = new CancellationScope();
+  const request = scope
+    .run(() => run.requestQuote())
+    .then(
+      (quote) => {
+        reply = { quote };
+      },
+      (error: unknown) => {
+        reply = { error };
+      },
+    );
+  const waited = await waitForQuote(run, wait, () => reply !== undefined);
+  if (waited !== 'ready') {
+    scope.cancel();
+    await request;
+    return waited;
+  }
+  if (reply === undefined || 'error' in reply) throw reply?.error;
+  return reply.quote;
+}
+
+/** The hold ran out while the claim was waiting to be quoted again: it ends as expired. */
+async function expireHold(run: Run): Promise<PayoutResult> {
+  await run.ledger.applyClaimEvent(run.claim.claimId, { type: 'fx_hold' });
+  return abandon(run, 'fx_hold_expired');
+}
+
 /**
  * Binds a quote that may be sent: inside the band and not expired. Holds the claim while the price
- * is outside the band. Returns null once a quote is bound, or how the claim ended.
+ * is outside the band. Returns how the claim ended, or null once a quote is bound (or, when
+ * replacing one, once a webhook arrived: nothing is bound then).
  */
-async function bindFreshQuote(run: Run): Promise<PayoutResult | null> {
+async function bindFreshQuote(run: Run, replacing: boolean): Promise<PayoutResult | null> {
+  const wait: QuoteWait = { sinceMs: Date.now(), replacing };
   let stale = 0;
   for (;;) {
-    const quote = await run.requestQuote();
+    const quote = await awaitQuote(run, wait);
+    if (quote === 'signalled') return null;
+    if (quote === 'hold_over') return expireHold(run);
     const { anchorRatePaisePerUsdc: anchor, terms } = run.fx();
     if (!withinBand(quote.ratePaisePerUsdc, anchor, terms.bandBps)) {
       const ended = await holdForConsent(run, quote.ratePaisePerUsdc);
@@ -288,7 +369,10 @@ async function bindFreshQuote(run: Run): Promise<PayoutResult | null> {
     await run.bind(quote);
     if (!isExpired(quote.expiresAt, Date.now())) return null;
     // Backs off, so a partner whose quotes arrive expired is not asked in a tight loop.
-    await sleep(pollDelayMs(run.timing, stale));
+    const retryAtMs = Date.now() + pollDelayMs(run.timing, stale);
+    const waited = await waitForQuote(run, wait, () => false, retryAtMs);
+    if (waited === 'signalled') return null;
+    if (waited === 'hold_over') return expireHold(run);
     stale += 1;
   }
 }
@@ -296,31 +380,40 @@ async function bindFreshQuote(run: Run): Promise<PayoutResult | null> {
 /**
  * Asks or pays first, then loops until the partner gives a definite answer. Never pays again on an
  * unknown; pays again only on a `not_found` past the window (the same quote first) or a definite
- * `quote_expired` (a new one), within the pay-call budget. A verified
- * webhook signal replaces a non-definite poll or pay answer, and wakes the poll wait early.
+ * `quote_expired` (a new one), within the pay-call budget. A webhook signal wakes the poll wait
+ * early: `failed` replaces a non-definite answer, `paid` only makes the workflow enquire.
  */
 async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<PayoutResult> {
   const { claim, timing } = run;
   if (first === 'pay') {
-    const ended = await bindFreshQuote(run);
+    const ended = await bindFreshQuote(run, false);
     if (ended !== null) return ended;
   }
   let answer = first === 'pay' ? await run.pay() : await run.enquire();
   let submittedAtMs = Date.now();
   let polls = 0;
   let payoutSeen = false;
-  let receiptVerified = false;
+  /** The payout a verified `paid` webhook named; only it may mark the receipt verified (S2). */
+  let signedPayoutId: string | null = null;
 
   for (;;) {
-    // A signed answer replaces a non-definite one; a definite answer from the partner's own reply is
-    // kept (the receiver raises a contradiction instead), and so is `needs_attention`, which only a
-    // human may resolve. A paid answer that came from the signal is
-    // the only one allowed to mark the receipt verified.
-    const signalled = run.peekSignal();
-    if (signalled !== null && !isDefinite(answer) && answer.kind !== 'needs_attention') {
-      run.consumeSignal();
-      answer = { kind: signalled.kind, payoutId: signalled.payoutId };
-      receiptVerified = signalled.kind === 'paid';
+    // A definite answer from the partner's own reply is kept, and so is `needs_attention`, which
+    // only a human may resolve.
+    const event = run.consumeSignal();
+    const open = !isDefinite(answer) && answer.kind !== 'needs_attention';
+    if (event?.kind === 'paid') {
+      // A wake-up, not proof: the webhook carries no quote, so ask the partner and check that.
+      signedPayoutId = event.payoutId;
+      if (open) answer = await run.enquire();
+    } else if (event !== null && open) {
+      answer = { kind: 'failed', payoutId: event.payoutId };
+    }
+    // A signed payout exists, so an answer that would pay again only means "not visible yet".
+    if (
+      signedPayoutId !== null &&
+      (answer.kind === 'not_found' || answer.kind === 'quote_expired')
+    ) {
+      answer = { kind: 'pending', payoutId: signedPayoutId };
     }
 
     const payoutId = payoutIdOf(answer);
@@ -328,8 +421,13 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
       payoutSeen = true;
       run.update({ payoutId });
     }
-    if (answer.kind === 'paid') return settle(run, answer.payoutId, receiptVerified);
-    if (answer.kind === 'failed') return release(run, answer.payoutId);
+    if (answer.kind === 'paid') return settleChecked(run, answer.payoutId, signedPayoutId);
+    if (answer.kind === 'failed') {
+      if (signedPayoutId !== null) {
+        throw needsAttention(`payout ${answer.payoutId} failed after a signed paid webhook`);
+      }
+      return release(run, answer.payoutId);
+    }
 
     const step = nextStep(answer, {
       msSinceSubmit: Date.now() - submittedAtMs,
@@ -353,7 +451,7 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
     }
     if (step === 'resubmit' || step === 'requote') {
       if (step === 'requote' || run.fx().quote === null) {
-        const ended = await bindFreshQuote(run);
+        const ended = await bindFreshQuote(run, true);
         if (ended !== null) return ended;
       }
       // A signal that arrived meanwhile says a payout exists: do not send another.
@@ -362,25 +460,33 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
       answer = await run.pay();
       submittedAtMs = Date.now();
       polls = 0;
-      receiptVerified = false;
       continue;
     }
     // Sleep until the next poll or a partner signal, whichever comes first.
     await condition(() => run.hasSignal(), pollDelayMs(timing, polls));
     polls += 1;
-    const event = run.consumeSignal();
-    if (event !== null) {
-      answer = { kind: event.kind, payoutId: event.payoutId };
-      receiptVerified = event.kind === 'paid';
-      continue;
-    }
+    if (run.hasSignal()) continue;
     answer = await run.enquire();
-    receiptVerified = false;
   }
 }
 
 const isDefinite = (answer: PartnerAnswer): boolean =>
   answer.kind === 'paid' || answer.kind === 'failed';
+
+/** Settles a paid answer only if it spent a bound quote and is the payout a webhook named. */
+function settleChecked(
+  run: Run,
+  payoutId: string,
+  signedPayoutId: string | null,
+): Promise<PayoutResult> {
+  if (run.fx().quote === null) {
+    throw needsAttention(`payout ${payoutId} is paid but no quote was bound`);
+  }
+  if (signedPayoutId !== null && signedPayoutId !== payoutId) {
+    throw needsAttention(`webhook names payout ${signedPayoutId}, the partner ${payoutId}`);
+  }
+  return settle(run, payoutId, signedPayoutId !== null);
+}
 
 async function settle(run: Run, payoutId: string, receiptVerified: boolean): Promise<PayoutResult> {
   run.update({ phase: 'settling' });

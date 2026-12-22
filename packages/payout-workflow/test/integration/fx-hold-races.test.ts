@@ -119,7 +119,7 @@ async function expectOneOutcome(
   });
 }
 
-describe('PayoutWorkflow: hidden FX hold cases', { timeout: 60_000 }, () => {
+describe('PayoutWorkflow: FX hold races', { timeout: 60_000 }, () => {
   it('H2 reconfirm then a move past the new anchor holds again, TTL still from the first hold', async () => {
     const holdTtlMs = 8_000;
     const t = setup({ quotePolicy: { ...DEFAULT_QUOTE_POLICY, holdTtlMs } });

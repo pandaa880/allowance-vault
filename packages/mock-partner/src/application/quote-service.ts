@@ -35,7 +35,7 @@ export interface QuoteService {
   create(rawBody: unknown): Promise<CreateQuoteOutcome>;
   /**
    * Checks the quote named by a payout request, before anything is debited. `ok(undefined)` means
-   * the request names no quote. It binds nothing: the store checks expiry and use again when the
+   * the request names no quote. It binds nothing: the store checks use and expiry again when the
    * payout is saved, which is where the quote is consumed.
    */
   redeem(request: CreatePayoutRequest): Promise<Result<Quote | undefined, QuoteRefusal>>;
@@ -115,11 +115,12 @@ export function createQuoteService(config: QuoteServiceConfig): QuoteService {
       if (request.amount !== quote.sourceAmount || request.currency !== quote.sourceCurrency) {
         return refusal(400, 'validation_error', 'amount and currency must match the quote');
       }
-      if (isExpired(quote, config.now())) {
-        return err(quoteExpiredRefusal(quote.id));
-      }
+      // Use before expiry: `quote_expired` tells the caller nothing was paid with this quote.
       if (await config.store.isQuoteConsumed(quote.id)) {
         return err(quoteUsedRefusal(quote.id));
+      }
+      if (isExpired(quote, config.now())) {
+        return err(quoteExpiredRefusal(quote.id));
       }
       return ok(quote);
     },

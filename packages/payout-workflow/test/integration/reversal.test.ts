@@ -566,7 +566,8 @@ describe('ReversalWorkflow', { timeout: 60_000 }, () => {
   it('R10 `reversed` overtakes the `paid` webhook: same end state as in order', async () => {
     // The long poll interval leaves the `paid` webhook as the only way to finish the payout.
     const t = setup({
-      partner: { mode: 'strong', timeout: 'drop' },
+      // The webhook's payout is checked by enquiry, so the partner must really have it.
+      partner: { mode: 'strong', timeout: 'drop', newPayoutId: () => 'po_r10' },
       timing: { ...FAST, pollIntervalMs: 60_000, maxPollIntervalMs: 60_000 },
     });
     const claim = await opened();

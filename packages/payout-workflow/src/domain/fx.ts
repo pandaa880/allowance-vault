@@ -43,14 +43,23 @@ export const withinBand = (rate: string, anchor: string, bandBps: number): boole
 
 export const isExpired = (expiresAt: number, nowMs: number): boolean => nowMs >= expiresAt;
 
+const isUnixMs = (value: number): boolean => Number.isSafeInteger(value) && value > 0;
+
 /** Why a quote may not be bound to this claim, or null when it may. */
 export function quoteMismatch(quote: Quote, claim: PayoutClaim): string | null {
   if (quote.sourceAmount !== claim.amount || quote.sourceCurrency !== claim.currency) {
     return `quote ${quote.id} is for ${quote.sourceAmount} ${quote.sourceCurrency}, claim is ${claim.amount} ${claim.currency}`;
   }
+  if (!isRateString(quote.ratePaisePerUsdc)) {
+    return `quote ${quote.id} has rate ${String(quote.ratePaisePerUsdc)}, not a positive integer string`;
+  }
   const expected = (BigInt(claim.amount) * BigInt(quote.ratePaisePerUsdc)) / USDC_BASE_UNITS;
-  if (quote.targetCurrency !== 'INR' || BigInt(quote.targetAmount) !== expected) {
+  // Compared as strings, so only the canonical form of the expected amount passes.
+  if (quote.targetCurrency !== 'INR' || quote.targetAmount !== String(expected)) {
     return `quote ${quote.id} targets ${quote.targetAmount} ${quote.targetCurrency}, its rate gives ${expected} INR`;
+  }
+  if (!isUnixMs(quote.createdAt) || !isUnixMs(quote.expiresAt)) {
+    return `quote ${quote.id} has no finite creation and expiry times`;
   }
   return null;
 }

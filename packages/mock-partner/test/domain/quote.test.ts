@@ -26,7 +26,7 @@ describe('quote math', () => {
     const res = await postQuote(partner.app, { sourceAmount: '123456789' });
     expect(res.status).toBe(201);
     expect(await readAs(res, looseRecordSchema)).toEqual({
-      id: 'qt_mock_1',
+      id: expect.stringMatching(/^qt_mock_/),
       sourceAmount: '123456789',
       sourceCurrency: 'USDC',
       targetAmount: '1045555',
