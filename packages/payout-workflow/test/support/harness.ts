@@ -16,6 +16,8 @@ import {
 } from '@allowance-vault/mock-partner';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import type { Worker, WorkflowBundle } from '@temporalio/worker';
+import { z } from 'zod';
+import type { QuotePolicy } from '../../src/domain/fx.js';
 import type { PayoutClaim, PayoutTiming } from '../../src/domain/payout.js';
 import { createPayoutActivities } from '../../src/application/activities.js';
 import {
@@ -61,6 +63,9 @@ export async function fundedClaim(ledger: Ledger, amount = 1_234_567n): Promise<
   if (!funded.ok) throw new Error(`funding failed: ${funded.error.kind}`);
   return { claimId: randomUUID(), scope, currency: 'USDC', amount: amount.toString() };
 }
+
+/** What the default mock partner quotes (base 8512, spread 50 bps): the family confirmed it. */
+export const CONFIRMED_RATE = '8469';
 
 export const releasedEvent = (claim: PayoutClaim): ClaimReleased => ({ ...claim });
 
@@ -136,6 +141,23 @@ export interface ScenarioOptions {
   readonly refusePayCalls?: boolean;
   /** Pay calls (1-based) lost on the way: the partner never sees them, the caller gets an error. */
   readonly lostPayCalls?: ReadonlySet<number>;
+  /** The rate the family confirmed, for every claim of this setup. */
+  readonly confirmedRate?: string;
+  readonly quotePolicy?: QuotePolicy;
+  /** Runs before each pay call reaches the partner (and before a lost one is dropped). */
+  readonly beforePayCall?: (call: number) => Promise<void> | void;
+  /** Runs after the partner answered a quote request. */
+  readonly afterQuote?: (call: number) => void;
+  /** Changes what the partner answered (a lying partner). */
+  readonly rewrite?: (kind: 'quote' | 'pay' | 'enquiry', body: object) => object;
+}
+
+const jsonObject = z.record(z.string(), z.unknown());
+const sentPayout = z.object({ quoteId: z.string().optional() });
+
+export interface PayBody {
+  readonly quoteId?: string;
+  readonly idempotencyKey: string | null;
 }
 
 /**
@@ -146,21 +168,52 @@ export interface ScenarioOptions {
 export function scenario(options: ScenarioOptions) {
   const { env, bundle, ledger, timing = FAST } = options;
   const taskQueue = `payouts-${randomUUID()}`;
-  const partner = createMockPartner(options.partner);
+  // Quote ids are unique in the ledger, so each setup's partner numbers its own series.
+  const series = randomUUID();
+  const quoteId = (n: number): string => `qt_${series}_${n}`;
+  let quotesMade = 0;
+  const partner = createMockPartner({
+    ...options.partner,
+    newQuoteId: () => quoteId((quotesMade += 1)),
+  });
 
   let payCalls = 0;
+  let quoteCalls = 0;
+  const payBodies: PayBody[] = [];
+  const rewritten = async (
+    kind: 'quote' | 'pay' | 'enquiry',
+    response: Response,
+  ): Promise<Response> => {
+    if (!options.rewrite || !response.ok) return response;
+    const body = jsonObject.parse(await response.json());
+    return Response.json(options.rewrite(kind, body), { status: response.status });
+  };
   const fetch: FetchLike = async (input, init) => {
     const request = new Request(input, init);
-    if (request.method !== 'POST') return partner.app.fetch(request);
+    if (request.method !== 'POST') {
+      return rewritten('enquiry', await partner.app.fetch(request));
+    }
+    if (new URL(request.url).pathname === '/quotes') {
+      quoteCalls += 1;
+      const response = await partner.app.fetch(request);
+      options.afterQuote?.(quoteCalls);
+      return rewritten('quote', response);
+    }
     payCalls += 1;
     const call = payCalls;
+    const sent = sentPayout.parse(await request.clone().json());
+    payBodies.push({
+      ...(sent.quoteId !== undefined ? { quoteId: sent.quoteId } : {}),
+      idempotencyKey: request.headers.get('idempotency-key'),
+    });
+    await options.beforePayCall?.(call);
     if (options.lostPayCalls?.has(call)) throw new TypeError('fetch failed: lost on the way');
     try {
       if (options.refusePayCalls) {
         const error = { code: 'validation_error', message: 'refused' };
         return Response.json({ error }, { status: 400 });
       }
-      return await partner.app.fetch(request);
+      return await rewritten('pay', await partner.app.fetch(request));
     } finally {
       await options.afterPayCall?.(call);
     }
@@ -170,7 +223,12 @@ export function scenario(options: ScenarioOptions) {
     timeoutMs: 1_000,
     fetch,
   });
-  const starter = createTemporalClaimStarter({ client: env.client.workflow, taskQueue, timing });
+  const starter = createTemporalClaimStarter({
+    client: env.client.workflow,
+    taskQueue,
+    timing,
+    confirmedRateFor: () => options.confirmedRate ?? CONFIRMED_RATE,
+  });
   const source = createFakeClaimSource({
     starter,
     ...(options.knobs ? { knobs: options.knobs } : {}),
@@ -180,6 +238,11 @@ export function scenario(options: ScenarioOptions) {
     taskQueue,
     partner,
     source,
+    /** Every pay call sent, in order. */
+    payBodies,
+    quoteCalls: (): number => quoteCalls,
+    /** The id of the partner's `n`th quote. */
+    quoteId,
     /** The activities as a worker runs them, for calling one directly (as reconciliation would). */
     activities: createPayoutActivities({ ledger, partner: client }),
     newWorker: (): Promise<Worker> =>
@@ -190,6 +253,7 @@ export function scenario(options: ScenarioOptions) {
         ledger,
         partner: client,
         currentScopeFor: options.currentScopeFor ?? ((claim) => claim.scope),
+        ...(options.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
       }),
   };
 }

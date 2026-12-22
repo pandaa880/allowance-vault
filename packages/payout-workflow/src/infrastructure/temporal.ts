@@ -12,13 +12,13 @@ import {
   type PayoutActivityDeps,
   type ReversalActivityDeps,
 } from '../application/activities.js';
-import { parsePayoutClaim } from '../application/payout-claim.js';
+import { parsePayoutClaim, parseRate } from '../application/payout-claim.js';
 import {
   payoutWorkflow,
   reversalWorkflow,
   type ReversalWorkflowInput,
 } from '../application/workflows.js';
-import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
+import { resolveTiming, type PayoutClaim, type PayoutTiming } from '../domain/payout.js';
 
 export const PAYOUT_TASK_QUEUE = 'payouts';
 
@@ -82,6 +82,8 @@ export interface ClaimStarterOptions {
   readonly client: WorkflowClient;
   readonly taskQueue?: string;
   readonly timing?: Partial<PayoutTiming>;
+  /** The rate the family confirmed for the claim: an integer string, paise per USDC. */
+  readonly confirmedRateFor: (claim: PayoutClaim) => string | Promise<string>;
 }
 
 /**
@@ -94,18 +96,20 @@ export function createTemporalClaimStarter({
   client,
   taskQueue = PAYOUT_TASK_QUEUE,
   timing,
+  confirmedRateFor,
 }: ClaimStarterOptions): ClaimStarter {
   const resolved = resolveTiming(timing);
   if (!resolved.ok) throw new RangeError(resolved.reason);
   return {
     async start(event: ClaimReleased) {
       const claim = parsePayoutClaim(event);
+      const confirmedRatePaisePerUsdc = parseRate(await confirmedRateFor(claim));
       try {
         await client.start(payoutWorkflow, {
           workflowId: payoutWorkflowId(claim.claimId),
           taskQueue,
           workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE,
-          args: [timing ? { claim, timing } : { claim }],
+          args: [{ claim, confirmedRatePaisePerUsdc, ...(timing ? { timing } : {}) }],
         });
         return 'started';
       } catch (error) {

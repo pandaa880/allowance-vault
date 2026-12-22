@@ -19,6 +19,8 @@ export interface PayoutClaim {
  *   partner gave one: from then on we know a payout exists and never pay again.
  * - `unknown`: no answer (timeout, dropped connection, 5xx, request in flight). Money may have
  *   moved, so the reserve stays and we ask again; we never pay again on an unknown (ADR 0011).
+ * - `quote_expired`: the pay call was refused before any debit because the quote had expired
+ *   (ADR 0014). A definite answer about that call only: quote again, same key.
  * - `not_found`: the partner has no payout for the reference. Counts as pending until the
  *   not-found window has passed, because a weak partner's enquiry lags its own writes.
  * - `needs_attention`: an answer that no retry can fix (a request we built wrong, a reused key with
@@ -29,10 +31,11 @@ export type PartnerAnswer =
   | { readonly kind: 'failed'; readonly payoutId: string }
   | { readonly kind: 'pending'; readonly payoutId: string | null }
   | { readonly kind: 'not_found' }
+  | { readonly kind: 'quote_expired' }
   | { readonly kind: 'unknown'; readonly reason: string }
   | { readonly kind: 'needs_attention'; readonly reason: string };
 
-export type NextStep = 'settle' | 'release' | 'wait' | 'resubmit' | 'stop';
+export type NextStep = 'settle' | 'release' | 'wait' | 'resubmit' | 'requote' | 'stop';
 
 /** What the workflow knows when it decides, besides the latest answer. */
 export interface PayContext {
@@ -48,15 +51,19 @@ export interface PayContext {
  * What to do after an answer. Only a definite `paid` or `failed` moves money in the ledger. A pay
  * call is repeated only after `not_found` has outlasted the window, no payout was ever named, and
  * the pay-call budget is not spent; then with the same reference and key, so a partner that kept
- * its record still answers with the first payout. A spent budget stops for a human.
+ * its record still answers with the first payout. A `quote_expired` pay call moved nothing, so it is
+ * repeated with a new quote at once, within the same budget. A spent budget stops for a human.
  */
 export function nextStep(answer: PartnerAnswer, ctx: PayContext): NextStep {
+  if (answer.kind === 'quote_expired') return ctx.payCalls < ctx.maxPayCalls ? 'requote' : 'stop';
   if (answer.kind !== 'not_found') return STEP_FOR[answer.kind];
   if (ctx.payoutSeen || ctx.msSinceSubmit < ctx.notFoundWindowMs) return 'wait';
   return ctx.payCalls < ctx.maxPayCalls ? 'resubmit' : 'stop';
 }
 
-const STEP_FOR: Readonly<Record<Exclude<PartnerAnswer['kind'], 'not_found'>, NextStep>> = {
+type MappedKind = Exclude<PartnerAnswer['kind'], 'not_found' | 'quote_expired'>;
+
+const STEP_FOR: Readonly<Record<MappedKind, NextStep>> = {
   paid: 'settle',
   failed: 'release',
   pending: 'wait',
@@ -181,13 +188,16 @@ export const payoutKeys = {
 export type PayoutResult =
   | { readonly outcome: 'paid'; readonly payoutId: string; readonly payCalls: number }
   | { readonly outcome: 'failed'; readonly payoutId: string; readonly payCalls: number }
-  | { readonly outcome: 'reserve_refused' };
+  | { readonly outcome: 'reserve_refused' }
+  /** The family declined, or the hold ran out: the reserve went back, nothing was paid. */
+  | { readonly outcome: 'fx_declined' | 'fx_hold_expired'; readonly payCalls: number };
 
 /** What the `status` query returns while the workflow runs. */
 export interface PayoutView {
   readonly phase:
     | 'opening'
     | 'reserving'
+    | 'fx_hold'
     | 'paying'
     | 'payout_unknown'
     | 'settling'
@@ -199,6 +209,10 @@ export interface PayoutView {
   /** Workflow time when the outcome became unknown; null while it is known. */
   readonly unknownSinceMs: number | null;
   readonly stuck: boolean;
+  /** While `fx_hold`: the rate to show the family (`reconfirm` must carry it); else null. */
+  readonly shownRatePaisePerUsdc: string | null;
+  /** When the hold ends, counted from the claim's first hold; null before any hold. */
+  readonly holdEndsAtMs: number | null;
 }
 
 /** Error types the workflow and activities raise as non-retryable: each one needs a human. */

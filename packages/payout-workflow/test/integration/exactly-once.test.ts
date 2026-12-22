@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
 import { serveMockPartner, type PayoutStore } from '@allowance-vault/mock-partner';
+import { forgetfulQuoteStore } from '../support/forgetful-store.js';
 import { ApplicationFailure, WorkflowFailedError } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
@@ -16,6 +17,7 @@ import { payoutStatusQuery, payoutWorkflow } from '../../src/application/workflo
 import { NEEDS_ATTENTION, type PayoutClaim, type PayoutResult } from '../../src/domain/payout.js';
 import { payoutWorkflowId, workflowsPath } from '../../src/infrastructure/temporal.js';
 import {
+  CONFIRMED_RATE,
   FAST,
   databaseUrl,
   fundedClaim,
@@ -158,7 +160,12 @@ describe('PayoutWorkflow: paid exactly once', { timeout: 60_000 }, () => {
     // dedupe record: the retried pay call creates a second payout. The workflow settles the one it
     // learns about; when the first one turns up (reconciliation, slice 2), its settle is refused.
     const t = setup({
-      partner: { mode: 'weak', timeout: 'drop', enquiryNotFoundDelayMs: 3_000 },
+      partner: {
+        mode: 'weak',
+        timeout: 'drop',
+        enquiryNotFoundDelayMs: 3_000,
+        store: forgetfulQuoteStore(),
+      },
       timing: { ...FAST, notFoundWindowMs: 500 },
       afterPayCall: async (call) => {
         if (call === 1) await t.partner.forgetReference(claim.claimId);
@@ -327,7 +334,12 @@ describe('PayoutWorkflow: other endings', { timeout: 60_000 }, () => {
     // Every pay call is forgotten, so each retry pays again. The budget (3) bounds the damage and
     // hands the claim to a human; the ledger books nothing as paid.
     const t = setup({
-      partner: { mode: 'weak', timeout: 'drop', enquiryNotFoundDelayMs: 3_000 },
+      partner: {
+        mode: 'weak',
+        timeout: 'drop',
+        enquiryNotFoundDelayMs: 3_000,
+        store: forgetfulQuoteStore(),
+      },
       timing: { ...FAST, notFoundWindowMs: 300 },
       afterPayCall: async () => t.partner.forgetReference(claim.claimId),
     });
@@ -357,7 +369,7 @@ describe('PayoutWorkflow: other endings', { timeout: 60_000 }, () => {
       await env.client.workflow.start(payoutWorkflow, {
         workflowId: rerunId,
         taskQueue: t.taskQueue,
-        args: [{ claim, timing: FAST }],
+        args: [{ claim, confirmedRatePaisePerUsdc: CONFIRMED_RATE, timing: FAST }],
       });
       return failureTypeOf(rerunId);
     });

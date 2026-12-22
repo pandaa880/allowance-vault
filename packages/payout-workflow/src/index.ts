@@ -19,6 +19,7 @@ export {
   createReversalActivities,
   type PayoutActivities,
   type PayoutActivityDeps,
+  type ClaimFxState,
   type ReversalActivities,
   type ReversalActivityDeps,
 } from './application/activities.js';
@@ -39,6 +40,8 @@ export {
   type PayoutWorkflowInput,
   type ReversalWorkflowInput,
 } from './application/workflows.js';
+export { declineSignal, reconfirmUpdate, type Reconfirmation } from './application/fx-consent.js';
+export { DEFAULT_QUOTE_POLICY, type QuotePolicy, type QuoteRef } from './domain/fx.js';
 export { answerToEnquiry, answerToSubmit } from './domain/partner-answers.js';
 export {
   DEFAULT_TIMING,
