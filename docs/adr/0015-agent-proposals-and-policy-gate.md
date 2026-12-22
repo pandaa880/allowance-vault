@@ -46,8 +46,11 @@ id with the same content returns the stored proposal; with other content it is a
 
 ### The gate
 A pure function of the answer, the request, facts from our own records, the current time and a
-versioned policy. It collects every reason; `deny` wins over `needs_approval`. Reading the facts,
-running the gate and writing the result happen in one database transaction under the sender's lock.
+versioned policy. The policy hash covers the gate and name-check version, the limits, the time
+windows, the enabled routes and the confirmed rate. It collects every reason; `deny` wins over `needs_approval`. Reading the facts,
+running the gate and writing the result happen in one database transaction under the sender's lock,
+reading the ledger and the proposals from one snapshot (`REPEATABLE READ`), because the workflow does
+not take that lock. "Reserved" means the ledger's claim status says so.
 
 - `deny`: not a payout request, recipient unknown, removed or `none`, route not available, no
   confirmed exchange rate for a `PARTNER` payout, over the period's unused cap, or a model failure.
@@ -105,21 +108,25 @@ stateDiagram-v2
 
 - **Decisions are append-only.** Each gate run adds one, with its own id; the newest is the state.
 - **One lock per sender**, held in the database, around reading facts, deciding and writing. A late
-  model answer cannot overwrite a `denied` request. A `received` request is given up only after a
-  deadline longer than both model attempts together.
+  model answer cannot overwrite a `denied` request. A `received` request has a deadline longer
+  than both model attempts together. A timer, or a retry of the same request, denies it after that;
+  a model answer arriving later is checked against the deadline and dropped.
 - **A claim id exists only from `permitted`.** `permitted`, `denied` and `closed` are final.
 - **The decision is stored before the payout starts**, and only a `permitted` proposal starts one.
   Claim, amount, period and rate are read from the stored proposal. The workflow id comes from the
   claim id and rejects a second start (ADR 0011).
-- **If the start fails,** a resume step tries again for 15 minutes. After that the proposal is listed
+- **If the start fails,** a resume step, driven from the stored proposals, tries again for 15 minutes.
+  It first looks for the claim in the ledger, and "already started" counts as success. After that the proposal is listed
   as stuck and a person starts it by command. Nothing closes a `permitted` proposal, so no cleanup
   can race a payout.
 - **Approval** names the newest decision, so it covers exactly the reasons, period, recipient,
-  amount and route the parent saw. It is refused after 24 hours, if that decision is no longer the
-  newest, or if the policy changed. A `deny` on the re-run is stored and final. A new reason or
-  period is stored as a new decision, and the parent approves that one. A second click therefore
-  cannot accept something unseen. The screen shows recipient, amount and route apart from the
-  message, with hidden characters made visible.
+  amount and route the parent saw. It is refused if that decision is no longer the newest, if the
+  policy changed, or 24 hours after the proposal's first decision; a later decision does not restart
+  that clock. Rejection and expiry are stored as decisions too. A `deny` on the re-run is stored and final. A new reason,
+  period or policy is stored as a new decision, and the parent approves that one. These are saved even
+  though the call reports a refusal. A second click therefore
+  cannot accept something unseen. The decision keeps the recipient's name as shown; the screen shows
+  name, amount and route apart from the message, with hidden characters made visible.
 - All time limits use the database clock.
 - **The period** (UTC, ADR 0005) is fixed when the proposal becomes `permitted`; the claim carries its
   scope, so the ledger reserves against that period.
