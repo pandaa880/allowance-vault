@@ -61,6 +61,18 @@ const reading = {
   now: () => 1_000_000,
 };
 
+/** A ledger read for claim `OTHER`, with or without the refund of `po_2`. */
+const refunds = (booked: boolean) => ({
+  claimFacts: async () => [
+    {
+      record: { claimId: OTHER, scope: 'p', currency: 'USDC' as const, amount: 5n },
+      status: { state: 'paid' as const, receiptVerified: true },
+      payouts: [],
+      refunds: booked ? [{ payoutId: 'po_2', bookedAt: 10 }] : [],
+    },
+  ],
+});
+
 describe('apply actions', () => {
   it('A1 the default run lists what it would do and calls nothing', async () => {
     const s = spies();
@@ -76,6 +88,7 @@ describe('apply actions', () => {
 
   it('A12 a refusal and a throw are listed, the others still run, exit code non-zero', async () => {
     const results = await applyActions([settle(CLAIM), settle(OTHER), reverse], {
+      reader: refunds(false),
       ledger: {
         applyClaimEvent: async (claimId) =>
           claimId === CLAIM ? { ok: false, error: { kind: 'ReceiptNotVerified' } } : changed(false),
@@ -91,6 +104,31 @@ describe('apply actions', () => {
     ]);
     expect(exitCodeFor(results)).toBe(1);
     expect(exitCodeFor(results.slice(1, 2))).toBe(0);
+  });
+});
+
+const apply = (state: 'running' | 'completed', booked: boolean) =>
+  applyActions([reverse], {
+    ledger: spies().ledger,
+    reader: refunds(booked),
+    startReversal: async () => state,
+  });
+
+describe('a reversal workflow that already exists', () => {
+  it('A7 running is already', async () => {
+    expect(await apply('running', false)).toMatchObject([{ outcome: 'already' }]);
+  });
+
+  it('A7 completed with the refund booked is already', async () => {
+    expect(await apply('completed', true)).toMatchObject([{ outcome: 'already' }]);
+  });
+
+  it('A7 completed with no refund in the ledger is a failure', async () => {
+    const results = await apply('completed', false);
+    expect(results).toMatchObject([
+      { outcome: 'failed', failure: 'reversal workflow completed but no refund is booked' },
+    ]);
+    expect(exitCodeFor(results)).toBe(1);
   });
 });
 

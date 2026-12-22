@@ -18,6 +18,7 @@ export { exitCodeFor, planActions, type Action, type ActionResult } from './doma
 export { reconcile } from './domain/reconcile.js';
 export { toJson, toMarkdown } from './domain/render.js';
 export type * from './domain/report.js';
+export { createTemporalReversalStarter } from './infrastructure/temporal-reversal-starter.js';
 export {
   createHttpStatementSource,
   parseStatement,

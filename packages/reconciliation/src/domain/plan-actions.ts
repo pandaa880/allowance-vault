@@ -27,13 +27,27 @@ function settleActions(findings: readonly Finding[]): Action[] {
   return [{ type: 'settle', claimId: only.claimId, payoutId: only.payoutId }];
 }
 
+/** The one reason the partner gave for a payout; `undefined` when its lines disagree. */
+function agreedReason(findings: readonly Finding[]): ReversalReason | undefined {
+  const reasons = new Set(findings.map((f) => f.reason));
+  return reasons.size === 1 ? findings[0]?.reason : undefined;
+}
+
+/** One claim's findings: at most one reversal per payout, and every unbooked payout needs one. */
 function reversalActions(findings: readonly Finding[]): Action[] {
   if (!findings.every((f) => REVERSIBLE.has(f.kind))) return [];
-  return findings.flatMap(({ kind, claimId, payoutId, reason }) =>
-    kind === 'reversal_not_booked' && reason !== undefined
-      ? [{ type: 'start_reversal', claimId, payoutId, reason }]
-      : [],
+  const reversals = Map.groupBy(
+    findings.filter((f) => f.kind === 'reversal_not_booked'),
+    (f) => f.payoutId,
   );
+  if (!findings.every((f) => reversals.has(f.payoutId))) return [];
+  return [...reversals].flatMap(([payoutId, own]) => {
+    const claimId = own[0]?.claimId;
+    const reason = agreedReason(own);
+    return claimId === undefined || reason === undefined
+      ? []
+      : [{ type: 'start_reversal', claimId, payoutId, reason }];
+  });
 }
 
 /** A claim is acted on only when it has no other problem. Pure. */

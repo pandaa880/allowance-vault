@@ -7,11 +7,7 @@ import {
   type Ledger,
 } from '@allowance-vault/ledger';
 import { createMockPartner, MockPartnerClient } from '@allowance-vault/mock-partner';
-import {
-  createPayoutWorker,
-  reversalWorkflowId,
-  startReversalWorkflow,
-} from '@allowance-vault/payout-workflow';
+import { createPayoutWorker, reversalWorkflowId } from '@allowance-vault/payout-workflow';
 import { WorkflowNotFoundError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -24,6 +20,7 @@ import {
 import { runDemo } from '../../src/demo-scenario.js';
 import { exitCodeFor } from '../../src/domain/plan-actions.js';
 import { createHttpStatementSource } from '../../src/infrastructure/http-statement-source.js';
+import { createTemporalReversalStarter } from '../../src/infrastructure/temporal-reversal-starter.js';
 import { createDatabase, dropDatabase, ledgerRowCounts } from '../support/sql.js';
 
 const AMOUNT = 1_234_567n;
@@ -72,8 +69,10 @@ function setup() {
   });
   const taskQueue = `apply-${randomUUID()}`;
   const window = { from: Date.now() - MARGIN, to: Date.now() + MARGIN };
-  const startReversal: ReversalStarter = (input) =>
-    startReversalWorkflow(env.client.workflow, { ...input, taskQueue });
+  const startReversal: ReversalStarter = createTemporalReversalStarter(env.client.workflow, {
+    taskQueue,
+  });
+  const applyDeps = { ledger, reader: createPgLedgerReader(pool), startReversal };
 
   const paidClaim = async ({ verified = true, partnerAmount = AMOUNT } = {}) => {
     const scope = `period-${randomUUID()}`;
@@ -113,11 +112,11 @@ function setup() {
       { apply },
     );
 
-  const newWorker = () =>
+  const newWorker = (workerLedger: Ledger = ledger) =>
     createPayoutWorker({
       connection: env.nativeConnection,
       taskQueue,
-      ledger,
+      ledger: workerLedger,
       partner: new MockPartnerClient({
         baseUrl: 'http://partner.test',
         timeoutMs: 5_000,
@@ -126,7 +125,7 @@ function setup() {
       currentScopeFor: (record) => record.scope,
     });
 
-  return { partner, taskQueue, paidClaim, reconciled, startReversal, newWorker };
+  return { partner, paidClaim, reconciled, applyDeps, startReversal, newWorker };
 }
 
 const stateOf = async (claimId: string) => {
@@ -175,9 +174,8 @@ describe(
       const s = setup();
       await s.paidClaim();
       const { actions } = await s.reconciled(false);
-      const deps = { ledger, startReversal: s.startReversal };
-      await applyActions(actions, deps);
-      expect(await applyActions(actions, deps)).toMatchObject([{ outcome: 'already' }]);
+      await applyActions(actions, s.applyDeps);
+      expect(await applyActions(actions, s.applyDeps)).toMatchObject([{ outcome: 'already' }]);
     });
 
     it('A4 an unverified match stays paid and is still reported', async () => {
@@ -216,10 +214,31 @@ describe(
       const worker = await s.newWorker();
       await worker.runUntil(async () => {
         await result(payoutId);
-        const finished = await applyActions(actions, { ledger, startReversal: s.startReversal });
+        const finished = await applyActions(actions, s.applyDeps);
         expect(finished).toMatchObject([{ outcome: 'already' }]);
       });
       expect(await ledger.periodSummary(scope)).toMatchObject({ refunded: AMOUNT, released: 0n });
+    });
+
+    it('A7 a completed workflow that booked no refund fails the run', async () => {
+      const s = setup();
+      const { payoutId } = await s.paidClaim();
+      await s.partner.reversePayout(payoutId, 'bank_return');
+      // A worker whose ledger claims success and writes nothing.
+      const worker = await s.newWorker({
+        ...ledger,
+        reverseClaim: async () => ({
+          ok: true,
+          value: { status: 'created', recordedAs: 'reversed', restored: true },
+        }),
+      });
+      await worker.runUntil(async () => {
+        expect(outcomes(await s.reconciled(true))).toEqual(['done']);
+        await result(payoutId);
+      });
+      const again = await s.reconciled(true);
+      expect(outcomes(again)).toEqual(['failed']);
+      expect(exitCodeFor(again.actions)).toBe(1);
     });
 
     it('A8 a reversal of a settled claim is one adjustment, and the next report is clean', async () => {
@@ -251,11 +270,15 @@ describe(
         currentScope: changed.scope,
         adjustmentReason: 'bank_return',
       });
-      const results = await applyActions(actions, { ledger, startReversal: s.startReversal });
-      expect(results.find((r) => r.claimId === changed.claimId)).toMatchObject({
-        outcome: 'failed',
-        failure: 'IllegalTransition',
-      });
+      // The failing action goes first, whatever the claim ids, so the other has to run after it.
+      const failingFirst = actions.toSorted(
+        (a, b) => Number(b.claimId === changed.claimId) - Number(a.claimId === changed.claimId),
+      );
+      const results = await applyActions(failingFirst, s.applyDeps);
+      expect(results).toMatchObject([
+        { claimId: changed.claimId, outcome: 'failed', failure: 'IllegalTransition' },
+        { claimId: other.claimId, outcome: 'done' },
+      ]);
       expect(await stateOf(other.claimId)).toBe('settled');
       expect(exitCodeFor(results)).toBe(1);
     });

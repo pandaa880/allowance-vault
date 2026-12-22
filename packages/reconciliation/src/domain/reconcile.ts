@@ -212,6 +212,7 @@ const sortKey = (f: Finding): string =>
     f.kind,
     f.statementAmount?.toString() ?? '',
     f.statementCurrency ?? '',
+    f.reason ?? '',
   ]);
 
 /** Drops repeats (a payout line and its reversal can say the same) and fixes the order. */

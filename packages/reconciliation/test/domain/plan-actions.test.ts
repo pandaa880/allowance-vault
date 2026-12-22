@@ -2,7 +2,7 @@ import type { ClaimFacts, ClaimStatus } from '@allowance-vault/ledger';
 import { describe, expect, it } from 'vitest';
 import { planActions } from '../../src/domain/plan-actions.js';
 import { reconcile } from '../../src/domain/reconcile.js';
-import type { StatementEntry } from '../../src/domain/report.js';
+import type { Finding, StatementEntry } from '../../src/domain/report.js';
 
 const WINDOW = { from: 1_000, to: 2_000 };
 const AMOUNT = 1_234_567n;
@@ -40,6 +40,22 @@ const START = {
   payoutId: 'po_1',
   reason: 'partner_recall',
 };
+
+const unbookedReversal = (overrides: Partial<Finding> = {}): Finding => ({
+  kind: 'reversal_not_booked',
+  claimId: CLAIM,
+  payoutId: 'po_1',
+  reason: 'partner_recall',
+  ...overrides,
+});
+
+const fromFindings = (findings: readonly Finding[]) =>
+  planActions({
+    window: WINDOW,
+    clean: false,
+    findings,
+    matched: { settled: 0, reversed: 0, inProgress: [] },
+  });
 
 describe('planActions', () => {
   it('A1 plans a settle for a verified match and a reversal with the partner reason', () => {
@@ -88,5 +104,30 @@ describe('planActions', () => {
 
   it('A11 a payout we never booked, with no reversal line, gives no action', () => {
     expect(plan([line()], claim({ state: 'reserved' }, null))).toEqual([]);
+  });
+
+  it('A6 one action per claim and payout', () => {
+    expect(fromFindings([unbookedReversal(), unbookedReversal()])).toEqual([START]);
+  });
+
+  it('A6 conflicting reasons for a payout give no action', () => {
+    const other = unbookedReversal({ reason: 'bank_return' });
+    expect(fromFindings([unbookedReversal(), other])).toEqual([]);
+  });
+
+  it('A6 conflicting reversal lines stay reported and block', () => {
+    const lines = [line(), reversal(), reversal({ reason: 'bank_return' })];
+    expect(plan(lines, claim())).toEqual([]);
+    const { findings } = reconcile(lines, [claim()], WINDOW);
+    expect(findings.map((f) => f.kind)).toContain('duplicate_line');
+  });
+
+  it('A11 an unbooked payout without its own reversal blocks the claim', () => {
+    const unbooked: Finding = { kind: 'not_booked', claimId: CLAIM, payoutId: 'po_2' };
+    expect(fromFindings([unbookedReversal(), unbooked])).toEqual([]);
+  });
+
+  it('A6 a payout line older than the lookback does not stop the reversal', () => {
+    expect(plan([reversal()], claim(undefined, 5))).toEqual([START]);
   });
 });
