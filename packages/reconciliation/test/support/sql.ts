@@ -1,7 +1,9 @@
 /** Test-only SQL (same rule as the ledger's: no SQL anywhere else in the package). */
 export const createDatabase = (name: string): string => `CREATE DATABASE ${safeName(name)}`;
-export const dropDatabase = (name: string): string =>
-  `DROP DATABASE ${safeName(name)} WITH (FORCE)`;
+/** No `WITH (FORCE)`: `pool.end()` resolves before its backends have exited, and killing one
+ * then surfaces as an unhandled 57P01. A plain drop waits a few seconds for them, and still
+ * fails loudly if a connection was leaked. */
+export const dropDatabase = (name: string): string => `DROP DATABASE ${safeName(name)}`;
 
 /** Identifiers cannot be bound parameters, so only checked names are accepted. */
 function safeName(name: string): string {

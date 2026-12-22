@@ -120,7 +120,10 @@ const safeName = (name: string): string => {
 
 export const admin = {
   createDatabase: (name: string): string => `CREATE DATABASE ${safeName(name)}`,
-  dropDatabase: (name: string): string => `DROP DATABASE ${safeName(name)} WITH (FORCE)`,
+  /** No `WITH (FORCE)`: `pool.end()` resolves before its backends have exited, and killing one
+   * then surfaces as an unhandled 57P01. A plain drop waits a few seconds for them, and still
+   * fails loudly if a connection was leaked. */
+  dropDatabase: (name: string): string => `DROP DATABASE ${safeName(name)}`,
 } as const;
 
 /** Postgres error code for a CHECK constraint violation. */
