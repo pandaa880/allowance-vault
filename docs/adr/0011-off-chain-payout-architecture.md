@@ -122,7 +122,7 @@ noticing a lost event is slice 2 reconciliation.
 a style guide, not a dependency. No connected-account onboarding or two-step payout until a slice
 needs it. An optional Stripe test-mode adapter may follow in slice 2 or 4 to show the port is real.
 
-**FX risk (slice 2, OQ-07).** A versioned `QuotePolicy` returns decisions only (`proceed | hold |
+**FX risk (slice 2, OQ-07; order and expiry amended 2026-12-22, see the addendum below).** A versioned `QuotePolicy` returns decisions only (`proceed | hold |
 requote | ledger adjustment`) and is configured per route. Its id, version and config are
 snapshotted on the claim when the quote is bound. Slice 2 ships one policy only; no second policy or editor until needed, and the lock point moves
 only within declared workflow shapes. Default policy: the quote is bound to the claim
@@ -187,7 +187,9 @@ exposure. Both defaults above are placeholders, not industry standards.
 This replaces "Order" and the expired-quote part of "FX risk" above.
 - **Order:** reserve, quote, check the band, bind the quote, pay. The ledger binds a quote only to a
   reserved claim.
-- **Expired quote:** it is replaced with a new one; it does not hold the claim.
-- **Hold:** only a rate more than 1% worse than the confirmed rate holds the claim. The family
-  re-confirms or declines, or the hold time ends and the reserve is released.
+- **Expired quote:** it is replaced with a new one; it does not by itself hold the claim.
+  The new quote is checked against the confirmed rate again before it is bound.
+- **Hold:** only a rate more than 1% worse for the family than the confirmed rate holds the
+  claim. The family may re-confirm. If they decline, or the hold time ends, the reserve returns to
+  the unused cap.
 - The full policy is [ADR 0014](0014-fx-quote-policy.md).

@@ -117,7 +117,7 @@ Off-chain invariants L1–L6 are in `05-invariants.md`. Summary:
 
 - **L1 booked at most once** · **L2 ledger balanced and append-only** · **L3 idempotency key replay
   with a different hash rejected** · **L4 money conserved as flows, per claim and per period** (wording decided `OQ-04`, ADR 0012 accepted) ·
-  **L5 a payout starts only on an unexpired quote at most 1% worse than the confirmed rate; an expired quote is re-quoted, and a rate outside that band holds the claim until re-confirmed (ADR 0014)** · **L6 chain, ledger and
+  **L5 a payout starts only on an unexpired quote at most 1% worse for the family than the confirmed rate; an expired quote is re-quoted, and a worse rate holds the claim until re-confirmed, declined or expired (ADR 0014)** · **L6 chain, ledger and
   partner agree, or the report names the mismatch.**
 
 ## 5. Non-functional requirements

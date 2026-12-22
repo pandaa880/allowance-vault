@@ -48,7 +48,8 @@ funds: the ledger records reservations against a limit, not balances. If a vault
 slice 3, it is used with devnet test tokens only, and the same accounts still apply.
 
 **Conservation (replaces L4)**
-(The per-claim wording below is superseded by the addendum's "Per claim" paragraph.)
+(The wording below is superseded by the 2026-12-09 addendum: its "Per claim" paragraph, `+ restored` in
+the period equation, and the `fx_adjustment` exception to `unused >= 0`.)
 - **Per claim:** each claim's reserved amount ends in exactly one of `released` or `refunded`
   (plus an `fx_adjustment` entry when a move is carried).
 - **Per period:** `authorized = unused + reserved + released + refunded + fx_adjustment`. Because
