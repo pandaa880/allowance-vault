@@ -96,11 +96,11 @@ const payoutPostingRow = z
   .object({
     claim_id: z.string(),
     kind: z.enum(['settle', 'refund']),
-    key: z.string(),
+    key: z.string().nullable(),
     booked_at: integerText,
   })
   .transform((r, ctx) => {
-    const [, prefix, claimId, payoutId] = PAYOUT_KEY.exec(r.key) ?? [];
+    const [, prefix, claimId, payoutId] = PAYOUT_KEY.exec(r.key ?? '') ?? [];
     if (prefix !== r.kind || claimId?.toLowerCase() !== r.claim_id || payoutId === undefined) {
       ctx.addIssue({
         code: 'custom',

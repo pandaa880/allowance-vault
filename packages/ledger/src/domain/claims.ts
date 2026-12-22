@@ -102,6 +102,6 @@ export interface ClaimFacts {
   readonly record: ClaimRecord;
   readonly status: ClaimStatus;
   readonly payouts: readonly BookedPayout[];
-  /** Partner payout ids that have a `refund` posting. */
-  readonly refundedPayoutIds: readonly string[];
+  /** Payouts with a `refund` posting; `bookedAt` is when the refund was booked. */
+  readonly refunds: readonly BookedPayout[];
 }

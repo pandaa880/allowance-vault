@@ -6,7 +6,7 @@ import {
   migrate,
 } from '@allowance-vault/ledger';
 import { createMockPartner } from '@allowance-vault/mock-partner';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runReconciliation } from '../../src/application/run-reconciliation.js';
 import { toJson } from '../../src/domain/render.js';
@@ -19,24 +19,29 @@ import { createDatabase, dropDatabase, ledgerRowCounts } from '../support/sql.js
 const AMOUNT = 1_234_567n;
 const baseUrl = process.env['DATABASE_URL'] ?? 'postgres://vault:vault@localhost:54329/vault_test';
 
-/** A database of its own: a window over bookings must not see other suites' claims. */
-const dbName = `reconcile_test_${randomUUID().replaceAll('-', '')}`;
-const dbUrl = new URL(baseUrl);
-dbUrl.pathname = `/${dbName}`;
-
 let adminPool: ReturnType<typeof createPgPool>;
 let pool: ReturnType<typeof createPgPool>;
+let dbName: string;
 
-beforeAll(async () => {
+beforeAll(() => {
   adminPool = createPgPool(baseUrl);
-  await adminPool.query(createDatabase(dbName));
-  pool = createPgPool(dbUrl.href);
-  await migrate(pool);
 });
 afterAll(async () => {
+  await adminPool.end();
+});
+
+/** A database per test: a report reads every booking in its window, so it can be asserted whole. */
+beforeEach(async () => {
+  dbName = `reconcile_test_${randomUUID().replaceAll('-', '')}`;
+  await adminPool.query(createDatabase(dbName));
+  const url = new URL(baseUrl);
+  url.pathname = `/${dbName}`;
+  pool = createPgPool(url.href);
+  await migrate(pool);
+});
+afterEach(async () => {
   await pool.end();
   await adminPool.query(dropDatabase(dbName));
-  await adminPool.end();
 });
 
 /** Margin for the difference between this process's clock and the database's. */
@@ -56,7 +61,7 @@ function setup() {
   });
   const source = createHttpStatementSource({
     baseUrl: 'http://partner.test',
-    fetch: async (url) => partner.app.request(url),
+    fetch: async (url, init) => partner.app.request(url, init),
   });
   const window = { from: Date.now() - MARGIN, to: Date.now() + MARGIN };
 
@@ -74,8 +79,8 @@ function setup() {
     return z.object({ id: z.string() }).parse(await response.json()).id;
   };
 
-  /** A claim reserved, paid by the partner, settled in the journal and `paid`. */
-  const paidClaim = async () => {
+  /** A claim reserved, settled in the journal and `paid`, under the payout id `send` returns. */
+  const bookedClaim = async (send: (claimId: string) => Promise<string>) => {
     const scope = `period-${randomUUID()}`;
     const claimId = randomUUID();
     const record = { claimId, scope, currency: 'USDC', amount: AMOUNT } as const;
@@ -84,7 +89,7 @@ function setup() {
     await ledger.openClaim(record);
     await ledger.reserveClaim(posting(`reserve:${claimId}`));
     await ledger.applyClaimEvent(claimId, { type: 'reserved' });
-    const payoutId = await pay(claimId);
+    const payoutId = await send(claimId);
     await ledger.settleClaim(posting(`settle:${claimId}:${payoutId}`));
     await ledger.applyClaimEvent(claimId, { type: 'partner_paid', receiptVerified: true });
     return { claimId, scope, payoutId };
@@ -94,30 +99,28 @@ function setup() {
     ledger,
     partner,
     window,
-    paidClaim,
+    bookedClaim,
+    paidClaim: () => bookedClaim(pay),
     at: (ms: number): void => {
       clock = ms;
     },
-    reconcile: (overrides: Partial<typeof window> = {}) =>
+    reconcile: () =>
       runReconciliation(
-        { source, ledger: createPgLedgerReader(pool) },
-        { ...window, ...overrides },
+        // A clock past the window, so the window counts as closed.
+        { source, ledger: createPgLedgerReader(pool), now: () => window.to + MARGIN },
+        window,
       ),
   };
 }
 
-/** Each test reads only its own claims: earlier tests' bookings show as missing here. */
-const own = (
-  report: Awaited<ReturnType<ReturnType<typeof setup>['reconcile']>>,
-  claimIds: readonly string[],
-) => report.findings.filter((f) => claimIds.includes(f.claimId));
+const NOTHING = { settled: 0, reversed: 0, inProgress: [] };
 
 describe('reconciliation over Postgres and the mock partner', () => {
   it('M1 a paid and matching claim is ready_to_settle', async () => {
     const s = setup();
     const { claimId, payoutId } = await s.paidClaim();
     const report = await s.reconcile();
-    expect(own(report, [claimId])).toEqual([
+    expect(report.findings).toEqual([
       {
         kind: 'ready_to_settle',
         claimId,
@@ -128,21 +131,38 @@ describe('reconciliation over Postgres and the mock partner', () => {
         statementCurrency: 'USDC',
       },
     ]);
+    expect(report.clean).toBe(true);
+    expect(report.matched).toEqual(NOTHING);
   });
 
-  it('M4 a payout created before from but booked inside it is matched by the lookback', async () => {
+  it('M2 a claim booked with no line at the partner is missing_at_partner', async () => {
     const s = setup();
-    s.at(s.window.from - 1_000);
-    const { claimId } = await s.paidClaim();
+    const { claimId } = await s.bookedClaim(async () => 'po_never_sent');
     const report = await s.reconcile();
-    expect(own(report, [claimId]).map((f) => f.kind)).toEqual(['ready_to_settle']);
+    expect(report.findings.map((f) => [f.kind, f.claimId])).toEqual([
+      ['missing_at_partner', claimId],
+    ]);
+    expect(report.clean).toBe(false);
+    expect(report.matched).toEqual(NOTHING);
+  });
+
+  it('M4 a payout created hours before from is matched by the lookback', async () => {
+    const s = setup();
+    s.at(s.window.from - 3 * 60 * 60 * 1000);
+    await s.paidClaim();
+    const report = await s.reconcile();
+    expect(report.findings.map((f) => f.kind)).toEqual(['ready_to_settle']);
+    expect(report.clean).toBe(true);
+    expect(report.matched).toEqual(NOTHING);
   });
 
   it('M5 a reversal is reversal_not_booked until the refund is posted', async () => {
     const s = setup();
     const { claimId, scope, payoutId } = await s.paidClaim();
     await s.partner.reversePayout(payoutId, 'bank_return');
-    expect(own(await s.reconcile(), [claimId]).map((f) => f.kind)).toEqual(['reversal_not_booked']);
+    const before = await s.reconcile();
+    expect(before.findings.map((f) => f.kind)).toEqual(['reversal_not_booked']);
+    expect(before.clean).toBe(false);
     const reversed = await s.ledger.reverseClaim({
       claimId,
       partnerPayoutId: payoutId,
@@ -150,7 +170,10 @@ describe('reconciliation over Postgres and the mock partner', () => {
       adjustmentReason: 'bank_return',
     });
     expect(reversed.ok).toBe(true);
-    expect(own(await s.reconcile(), [claimId])).toEqual([]);
+    const after = await s.reconcile();
+    expect(after.findings).toEqual([]);
+    expect(after.clean).toBe(true);
+    expect(after.matched).toEqual({ settled: 0, reversed: 1, inProgress: [] });
   });
 
   it('M6 two runs give the same report and write no row', async () => {
@@ -171,7 +194,12 @@ describe('reconciliation over Postgres and the mock partner', () => {
     const second = await s.reconcile();
     expect(toJson(second)).toBe(toJson(first));
     expect((await pool.query(ledgerRowCounts)).rows).toEqual(before);
-    expect(own(first, ['stray']).map((f) => f.kind)).toEqual(['missing_in_ledger']);
+    expect(first.findings.map((f) => f.kind).toSorted()).toEqual([
+      'missing_in_ledger',
+      'ready_to_settle',
+    ]);
+    expect(first.clean).toBe(false);
+    expect(first.matched).toEqual(NOTHING);
   });
 
   it('M7 a malformed line rejects the run', async () => {
@@ -180,7 +208,10 @@ describe('reconciliation over Postgres and the mock partner', () => {
       fetch: async () => new Response('{"type":"payout"}\n'),
     });
     await expect(
-      runReconciliation({ source, ledger: createPgLedgerReader(pool) }, { from: 0, to: 1 }),
+      runReconciliation(
+        { source, ledger: createPgLedgerReader(pool), now: () => 120_000 },
+        { from: 0, to: 1 },
+      ),
     ).rejects.toThrow(StatementError);
   });
 });

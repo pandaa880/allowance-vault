@@ -45,24 +45,60 @@ export function parseStatement(body: string): readonly StatementEntry[] {
     .map((text, index) => parseLine(text, index + 1));
 }
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+
 export interface HttpStatementSourceOptions {
   readonly baseUrl: string;
-  readonly fetch: (url: string) => Promise<Response>;
+  readonly fetch: (url: string, init: { signal: AbortSignal }) => Promise<Response>;
+  /** For the whole request, body included. */
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
+}
+
+/** The body as text, abandoned once it passes `maxBytes` or the signal aborts. */
+async function readCapped(
+  response: Response,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<string> {
+  if (response.body === null) return '';
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal });
+  for await (const chunk of body) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new StatementError(`statement is larger than ${maxBytes} bytes`);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 export function createHttpStatementSource({
   baseUrl,
   fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxBytes = DEFAULT_MAX_BYTES,
 }: HttpStatementSourceOptions): StatementSource {
+  async function fetchBody(url: string): Promise<string> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const response = await fetch(url, { signal });
+    if (!response.ok) {
+      throw new StatementError(`statement request failed with status ${response.status}`);
+    }
+    return readCapped(response, maxBytes, signal);
+  }
+
   return {
     async statement(from, to) {
       const url = new URL('/statements', baseUrl);
       url.search = new URLSearchParams({ from: String(from), to: String(to) }).toString();
-      const response = await fetch(url.href);
-      if (!response.ok) {
-        throw new StatementError(`statement request failed with status ${response.status}`);
-      }
-      return parseStatement(await response.text());
+      const body = await fetchBody(url.href).catch((cause: unknown) => {
+        if (cause instanceof StatementError) throw cause;
+        throw new StatementError('statement request failed', { cause });
+      });
+      return parseStatement(body);
     },
   };
 }

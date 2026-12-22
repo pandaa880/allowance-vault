@@ -1,7 +1,13 @@
 import type { Pool, PoolClient } from 'pg';
 import type { ClaimFactsQuery, LedgerReader } from '../../application/ports.js';
-import { INITIAL_CLAIM_VIEW, statusOf, type ClaimFacts } from '../../domain/claims.js';
+import {
+  INITIAL_CLAIM_VIEW,
+  statusOf,
+  type BookedPayout,
+  type ClaimFacts,
+} from '../../domain/claims.js';
 import { asError } from './pg-errors.js';
+import { DEFAULTS, type PgLedgerOptions } from './pg-ledger-repository.js';
 import { ledgerQueries, unitOfWork } from './queries.js';
 import {
   parseClaimIdRows,
@@ -11,12 +17,18 @@ import {
 } from './rows.js';
 
 async function idsToRead(client: PoolClient, query: ClaimFactsQuery): Promise<string[]> {
-  const { rows } = await client.query(ledgerQueries.claimIdsSettledBetween, [
+  const { rows } = await client.query(ledgerQueries.claimIdsPostedBetween, [
     query.bookedFrom,
     query.bookedTo,
   ]);
   return [...query.claimIds, ...parseClaimIdRows(rows).map((row) => row.claim_id)];
 }
+
+const bookedOfKind = (
+  postings: ReturnType<typeof parsePayoutPostingRows>,
+  kind: 'settle' | 'refund',
+): BookedPayout[] =>
+  postings.filter((p) => p.kind === kind).map(({ payoutId, bookedAt }) => ({ payoutId, bookedAt }));
 
 async function readFacts(client: PoolClient, query: ClaimFactsQuery): Promise<ClaimFacts[]> {
   const params = [await idsToRead(client, query)];
@@ -34,22 +46,37 @@ async function readFacts(client: PoolClient, query: ClaimFactsQuery): Promise<Cl
     return {
       record,
       status: statuses.get(record.claimId) ?? INITIAL_CLAIM_VIEW.status,
-      payouts: own
-        .filter((p) => p.kind === 'settle')
-        .map(({ payoutId, bookedAt }) => ({ payoutId, bookedAt })),
-      refundedPayoutIds: own.filter((p) => p.kind === 'refund').map((p) => p.payoutId),
+      payouts: bookedOfKind(own, 'settle'),
+      refunds: bookedOfKind(own, 'refund'),
     };
   });
 }
 
+export type PgLedgerReaderOptions = Pick<
+  PgLedgerOptions,
+  'lockTimeout' | 'statementTimeout' | 'idleInTransactionTimeout'
+>;
+
 export class PgLedgerReader implements LedgerReader {
-  constructor(private readonly pool: Pick<Pool, 'connect'>) {}
+  private readonly options: Required<PgLedgerReaderOptions>;
+
+  constructor(
+    private readonly pool: Pick<Pool, 'connect'>,
+    options: PgLedgerReaderOptions = {},
+  ) {
+    this.options = { ...DEFAULTS, ...options };
+  }
 
   async claimFacts(query: ClaimFactsQuery): Promise<readonly ClaimFacts[]> {
     const client = await this.pool.connect();
     let rollbackFailure: Error | undefined;
     try {
       await client.query(unitOfWork.beginSnapshot);
+      await client.query(unitOfWork.setTimeouts, [
+        this.options.lockTimeout,
+        this.options.statementTimeout,
+        this.options.idleInTransactionTimeout,
+      ]);
       const facts = await readFacts(client, query);
       await client.query(unitOfWork.commit);
       return facts;

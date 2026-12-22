@@ -147,10 +147,11 @@ export const ledgerQueries = {
     FROM ledger.post_settlement_adjustments
     WHERE claim_id = $1 ORDER BY created_at, id`,
 
-  /** $1 from, $2 to (unix ms, `[from, to)`). Integer interval arithmetic, so the edges are exact. */
-  claimIdsSettledBetween: `SELECT DISTINCT claim_id::text AS claim_id
+  /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Integer interval
+   * arithmetic, so the edges are exact. */
+  claimIdsPostedBetween: `SELECT DISTINCT claim_id::text AS claim_id
     FROM ledger.transactions
-    WHERE kind = 'settle' AND claim_id IS NOT NULL
+    WHERE kind IN ('settle', 'refund') AND claim_id IS NOT NULL
       AND created_at >= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
       AND created_at < timestamptz 'epoch' + $2::bigint * interval '1 millisecond'`,
 
@@ -164,10 +165,11 @@ export const ledgerQueries = {
     FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[])
     ORDER BY claim_id, seq DESC`,
 
-  /** $1 claim ids. The idempotency key carries the partner payout id. */
+  /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
+   * without a key must reach the row parser and fail, not disappear. */
   claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,
       floor(extract(epoch FROM t.created_at) * 1000)::bigint::text AS booked_at
-    FROM ledger.transactions t JOIN ledger.idempotency_keys k ON k.txn_id = t.id
+    FROM ledger.transactions t LEFT JOIN ledger.idempotency_keys k ON k.txn_id = t.id
     WHERE t.claim_id = ANY($1::uuid[]) AND t.kind IN ('settle', 'refund')
     ORDER BY t.created_at, k.key`,
 } as const;

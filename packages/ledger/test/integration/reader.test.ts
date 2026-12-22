@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPgLedger, createPgLedgerReader, createPgPool, migrate } from '../../src/index.js';
 import { databaseUrl, databaseUrlFor } from '../support/db.js';
 import { CLAIM, reversalFixtures, valueOf } from '../support/reversal-fixtures.js';
-import { admin } from '../support/sql.js';
+import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
+import { inRawTransaction, insertEntries, insertScopeWithAccounts } from '../support/raw.js';
+import { admin, attacks } from '../support/sql.js';
 
 /** A database of its own: the window reads every claim settled in it. */
 const dbName = `reader_test_${randomUUID().replaceAll('-', '')}`;
@@ -49,7 +51,7 @@ describe('LedgerReader.claimFacts', () => {
       record: { claimId: claim.claimId, scope: claim.scope, currency: 'USDC', amount: CLAIM },
       status: { state: 'reversed' },
       payouts: [{ payoutId: 'po:with:colons', bookedAt: expect.any(Number) }],
-      refundedPayoutIds: ['po:with:colons'],
+      refunds: [{ payoutId: 'po:with:colons', bookedAt: expect.any(Number) }],
     });
   });
 
@@ -69,6 +71,37 @@ describe('LedgerReader.claimFacts', () => {
     expect(await ids(bookedAt, bookedAt + 1)).toContain(claim.claimId);
     expect(await ids(bookedAt + 1, bookedAt + 2)).not.toContain(claim.claimId);
     expect(await ids(bookedAt - 1, bookedAt)).not.toContain(claim.claimId);
+  });
+
+  it('adds claims refunded in the window, though settled before it', async () => {
+    const { claim, fixtures } = await settled('po_refunded');
+    valueOf(await fixtures.reverse(claim, { partnerPayoutId: 'po_refunded' }));
+    const [facts] = await read([claim.claimId]);
+    const refundedAt = facts?.refunds[0]?.bookedAt ?? 0;
+    const found = await read([], refundedAt, refundedAt + 1);
+    expect(found.map((f) => f.record.claimId)).toContain(claim.claimId);
+  });
+
+  it('throws on a settle posting with no idempotency key at all', async () => {
+    const claim = await reversalFixtures(createPgLedger(pool)).openedClaim();
+    const scope = `raw-${randomUUID()}`;
+    await inRawTransaction(pool, async (c) => {
+      await insertScopeWithAccounts(c, scope);
+      const txnId = randomUUID();
+      await c.query(ledgerQueries.insertTransaction, [txnId, 'settle', claim.claimId]);
+      await insertEntries(c, txnId, scope, 5, 5);
+    });
+    await expect(read([claim.claimId])).rejects.toThrow('has no payout id in its key');
+  });
+
+  it('gives up on a locked table within the lock timeout', async () => {
+    const reader = createPgLedgerReader(pool, { lockTimeout: '100ms' });
+    await inRawTransaction(pool, async (c) => {
+      await c.query(attacks.lockLedgerTablesNowait);
+      await expect(reader.claimFacts({ claimIds: [], bookedFrom: 0, bookedTo: 1 })).rejects.toThrow(
+        'lock timeout',
+      );
+    });
   });
 
   it('throws on a settle key that names no payout, rather than skip the posting', async () => {

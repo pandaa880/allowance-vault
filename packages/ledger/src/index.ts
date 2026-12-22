@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createLedger, type Ledger } from './application/ledger.js';
 import type { LedgerReader } from './application/ports.js';
-import { PgLedgerReader } from './infrastructure/pg/pg-ledger-reader.js';
+import {
+  PgLedgerReader,
+  type PgLedgerReaderOptions,
+} from './infrastructure/pg/pg-ledger-reader.js';
 import {
   PgLedgerRepository,
   type PgLedgerOptions,
@@ -46,6 +49,7 @@ export type {
 export * from './domain/errors.js';
 export * from './domain/journal.js';
 export * from './domain/result.js';
+export type { PgLedgerReaderOptions } from './infrastructure/pg/pg-ledger-reader.js';
 export { migrate } from './infrastructure/pg/migrate.js';
 export {
   createPgPool,
@@ -56,5 +60,7 @@ export {
 export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOptions): Ledger =>
   createLedger({ repo: new PgLedgerRepository(pool, options), newId: randomUUID });
 
-export const createPgLedgerReader = (pool: Pick<Pool, 'connect'>): LedgerReader =>
-  new PgLedgerReader(pool);
+export const createPgLedgerReader = (
+  pool: Pick<Pool, 'connect'>,
+  options?: PgLedgerReaderOptions,
+): LedgerReader => new PgLedgerReader(pool, options);

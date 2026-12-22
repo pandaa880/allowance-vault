@@ -12,12 +12,15 @@ const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(
 const PAID: ClaimStatus = { state: 'paid', receiptVerified: true };
 const FAILED: ClaimStatus = { state: 'failed', reason: 'partner_failed' };
 
+/** The refund posting of payout `po_<n>`, inside the window unless told otherwise. */
+const refund = (n: number, bookedAt = 1_600) => ({ payoutId: `po_${n}`, bookedAt });
+
 /** A claim with payout `po_<n>` booked inside the window. */
 const claim = (n: number, overrides: Partial<ClaimFacts> = {}): ClaimFacts => ({
   record: { claimId: id(n), scope: 'period-1', currency: 'USDC', amount: AMOUNT },
   status: PAID,
   payouts: [{ payoutId: `po_${n}`, bookedAt: 1_500 }],
-  refundedPayoutIds: [],
+  refunds: [],
   ...overrides,
 });
 
@@ -50,11 +53,12 @@ describe('reconcile', () => {
       [line(1), line(2), line(2, { type: 'reversal' })],
       [
         claim(1, { status: { state: 'settled' } }),
-        claim(2, { status: { state: 'reversed' }, refundedPayoutIds: ['po_2'] }),
+        claim(2, { status: { state: 'reversed' }, refunds: [refund(2)] }),
       ],
     );
     expect(report.findings).toEqual([]);
-    expect(report.matched).toEqual({ settled: 1, reversed: 1, inProgress: 0 });
+    expect(report.matched).toEqual({ settled: 1, reversed: 1, inProgress: [] });
+    expect(report.clean).toBe(true);
   });
 
   it('M2 missing_in_ledger: a line for an unknown claim', () => {
@@ -149,11 +153,22 @@ describe('reconcile', () => {
       [claim(1, settled), claim(2, settled), claim(3, settled)],
     );
     expect(report.findings.map((f) => [f.kind, f.claimId])).toEqual([['amount_mismatch', id(2)]]);
+    expect(report.clean).toBe(false);
+    expect(report.matched).toEqual({ settled: 2, reversed: 0, inProgress: [] });
   });
 
-  it('M4 a line at from is reported, a line before it is not', () => {
-    expect(kinds([line(9, { at: 1_000 })], [])).toEqual(['missing_in_ledger']);
-    expect(kinds([line(9, { at: 999 })], [])).toEqual([]);
+  it('M4 an unresolved line from before from (the lookback) is still reported', () => {
+    expect(kinds([line(9, { at: 1 })], [])).toEqual(['missing_in_ledger']);
+    const unbooked = claim(1, { status: { state: 'reserved' }, payouts: [] });
+    expect(kinds([line(1, { at: 1 })], [unbooked])).toEqual(['not_booked']);
+    const failed = claim(1, { status: FAILED, payouts: [] });
+    expect(kinds([line(1, { at: 1 })], [failed])).toEqual(['paid_but_failed']);
+  });
+
+  it('M4 a resolved line from before from belongs to another run', () => {
+    const report = run([line(1, { at: 1, amount: 7n })], [claim(1, { payouts: [booked(5)] })]);
+    expect(report.findings).toEqual([]);
+    expect(report.matched).toEqual({ settled: 0, reversed: 0, inProgress: [] });
   });
 
   it('M4 a line at to is left out, one just before it is reported', () => {
@@ -162,9 +177,9 @@ describe('reconcile', () => {
   });
 
   it('M4 a booking at from is in the window, one at to is not', () => {
-    expect(kinds([], [booked(1_000)])).toEqual(['missing_at_partner']);
-    expect(kinds([], [booked(2_000)])).toEqual([]);
-    expect(kinds([], [booked(999)])).toEqual([]);
+    expect(bookedKinds(1_000)).toEqual(['missing_at_partner']);
+    expect(bookedKinds(2_000)).toEqual([]);
+    expect(bookedKinds(999)).toEqual([]);
   });
 
   it('M4 a payout created before from but booked inside it is not missing_at_partner', () => {
@@ -172,10 +187,83 @@ describe('reconcile', () => {
   });
 
   it('M5 a reversed and refunded payout has nothing to report', () => {
-    const reversed = claim(1, { status: { state: 'reversed' }, refundedPayoutIds: ['po_1'] });
+    const reversed = claim(1, { status: { state: 'reversed' }, refunds: [refund(1)] });
     const report = run([line(1), line(1, { type: 'reversal' })], [reversed]);
     expect(report.findings).toEqual([]);
     expect(report.clean).toBe(true);
+  });
+
+  it('R1 two booked payouts are extra_payout even when the statement lists both', () => {
+    const twice = claim(1, {
+      payouts: [booked(1_500), { payoutId: 'po_other', bookedAt: 1_500 }],
+    });
+    const report = run([line(1), line(1, { payoutId: 'po_other' })], [twice]);
+    expect(report.findings.map((f) => [f.kind, f.payoutId])).toEqual([
+      ['extra_payout', 'po_1'],
+      ['extra_payout', 'po_other'],
+    ]);
+    expect(report.clean).toBe(false);
+  });
+
+  it('R2 a paid claim with a refund posting is a status_mismatch, not ready_to_settle', () => {
+    const report = run([line(1)], [claim(1, { refunds: [refund(1, 5)] })]);
+    expect(report.findings.map((f) => [f.kind, f.payoutId])).toEqual([['status_mismatch', 'po_1']]);
+    expect(report.clean).toBe(false);
+  });
+
+  it('R2 a paid and refunded claim is a status_mismatch from lookback lines alone', () => {
+    const refunded = claim(1, { payouts: [booked(5)], refunds: [refund(1, 6)] });
+    expect(kinds([line(1, { at: 1 })], [refunded])).toEqual(['status_mismatch']);
+  });
+
+  it('R2 a paid claim with a reversal line is not ready_to_settle', () => {
+    expect(kinds([line(1), line(1, { type: 'reversal' })], [claim(1)])).not.toContain(
+      'ready_to_settle',
+    );
+  });
+
+  it('R2 reversed with no refund posting is a status_mismatch', () => {
+    const reversed = claim(1, { status: { state: 'reversed' } });
+    expect(kinds([line(1)], [reversed])).toEqual(['status_mismatch']);
+  });
+
+  it('R2 settled with a refund and a reversal line is clean', () => {
+    const adjusted = claim(1, { status: { state: 'settled' }, refunds: [refund(1)] });
+    const report = run([line(1), line(1, { type: 'reversal' })], [adjusted]);
+    expect(report.findings).toEqual([]);
+    expect(report.clean).toBe(true);
+  });
+
+  it('R3 refund_without_reversal: a refund booked in the window with no reversal line', () => {
+    const settled = { status: { state: 'settled' } } as const;
+    const refunded = (at: number) => claim(1, { ...settled, refunds: [refund(1, at)] });
+    expect(kinds([line(1)], [refunded(1_000)])).toEqual(['refund_without_reversal']);
+    expect(kinds([line(1)], [refunded(999)])).toEqual([]);
+    expect(kinds([line(1)], [refunded(2_000)])).toEqual([]);
+  });
+
+  it('R5 a repeated payout id and type is a duplicate_line', () => {
+    expect(kinds([line(1), line(1)], [claim(1)])).toEqual(['duplicate_line']);
+    expect(kinds([line(9), line(9)], [])).toEqual(['duplicate_line', 'missing_in_ledger']);
+    const old = claim(1, { payouts: [booked(5)] });
+    expect(kinds([line(1, { at: 1 }), line(1, { at: 2 })], [old])).toEqual(['duplicate_line']);
+  });
+
+  it('R5 a reversal line alone does not satisfy missing_at_partner', () => {
+    const reversed = claim(1, { status: { state: 'reversed' }, refunds: [refund(1)] });
+    expect(kinds([line(1, { type: 'reversal' })], [reversed])).toEqual(['missing_at_partner']);
+  });
+
+  it('R7 claims in progress are listed by id', () => {
+    const report = run([line(2), line(1)], [waiting(2), waiting(1)]);
+    expect(report.matched.inProgress).toEqual([id(1), id(2)]);
+    expect(toMarkdown(report)).toContain(`In progress: ${id(1)}, ${id(2)}`);
+  });
+
+  it('R9 markdown drops control characters from statement text', () => {
+    const hostile = run([line(9, { reference: 'a\u001B[2J\u0000b\u202Ec' })], []);
+    // Line feeds are the report's own; no other control or formatting character may remain.
+    expect(toMarkdown(hostile).replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
   });
 
   it('M8 markdown and JSON list the same findings', () => {
@@ -222,9 +310,19 @@ describe('reconcile', () => {
   });
 });
 
-/** Claim 1 with its payout booked at the given time. */
-function booked(bookedAt: number): ClaimFacts {
-  return claim(1, { payouts: [{ payoutId: 'po_1', bookedAt }] });
+/** Payout `po_1` booked at the given time. */
+function booked(bookedAt: number) {
+  return { payoutId: 'po_1', bookedAt };
+}
+
+/** The findings for claim 1 booked at the given time, with an empty statement. */
+function bookedKinds(bookedAt: number): FindingKind[] {
+  return kinds([], [claim(1, { payouts: [booked(bookedAt)] })]);
+}
+
+/** A claim booked and listed, whose status is still `reserved`. */
+function waiting(n: number): ClaimFacts {
+  return claim(n, { status: { state: 'reserved' } });
 }
 
 /** Every ordering: the statements here are small enough to try them all. */

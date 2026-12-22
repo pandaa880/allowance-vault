@@ -26,6 +26,9 @@ export type FindingKind =
   | 'currency_mismatch'
   | 'extra_payout'
   | 'reversal_not_booked'
+  | 'refund_without_reversal'
+  | 'duplicate_line'
+  | 'status_mismatch'
   | 'unverified_receipt'
   | 'ready_to_settle';
 
@@ -40,12 +43,12 @@ export interface Finding {
   readonly statementCurrency?: string;
 }
 
-/** Claims with nothing to report, by the state they are in. */
+/** Claims in the window with nothing to report, by the state they are in. */
 export interface MatchedCounts {
   readonly settled: number;
   readonly reversed: number;
-  /** Payout booked and matching, but the status has not reached `paid` yet. */
-  readonly inProgress: number;
+  /** Ids of the rest: the status has not caught up with the postings (not yet `paid`). */
+  readonly inProgress: readonly string[];
 }
 
 export interface Report {

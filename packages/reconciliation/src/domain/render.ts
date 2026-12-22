@@ -13,7 +13,8 @@ const cell = (value: string | bigint | undefined): string =>
   value === undefined
     ? '-'
     : String(value)
-        .replaceAll(/[\r\n]+/g, ' ')
+        // Control and formatting characters could rewrite a terminal or reorder the text.
+        .replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
         .replaceAll(/[\\|`<>[\]]/g, '\\$&');
 
 const row = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`;
@@ -48,7 +49,8 @@ export function toMarkdown({ window, clean, findings, matched }: Report): string
     '',
     `Window: ${new Date(window.from).toISOString()} (inclusive) to ${new Date(window.to).toISOString()} (exclusive)`,
     `Result: ${clean ? 'clean' : 'mismatches found'}`,
-    `Matched with nothing to report: ${matched.settled} settled, ${matched.reversed} reversed, ${matched.inProgress} in progress`,
+    `Matched with nothing to report: ${matched.settled} settled, ${matched.reversed} reversed, ${matched.inProgress.length} in progress`,
+    ...(matched.inProgress.length > 0 ? [`In progress: ${matched.inProgress.join(', ')}`] : []),
     '',
     ...(findings.length > 0 ? table : ['No findings.']),
     '',
