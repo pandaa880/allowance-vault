@@ -4,10 +4,10 @@
 
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status (2026-10-31): skeleton, pre-design.** The program still contains Anchor's template
-> sample (`initialize` / `increment`). It gets replaced in the first feature PR, after the design
-> docs in `docs/` are written and the user says "confirm". Everything marked *proposed* below is a
-> starting point for planning, not a decision. Business notes live outside this repo (`../`).
+> **Status:** slice 1 (off-chain payout path) is released as `v0.1.0`; slice 2 (FX quotes,
+> reversals, reconciliation) is in progress on `develop`. The program still contains Anchor's
+> template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
+> a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
 ## What this project is
 Family Allowance Vault: a person abroad (an NRI) funds a USDC allowance for family members in
@@ -122,13 +122,13 @@ app/                        planned, slice 4: TanStack Start app (Sender, Family
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
                             client (slice 3); ui (slice 4). See packages/README.md.
 docs/                       design docs, ADRs, threat model, invariants.
-.github/workflows/ci.yml    Rust fmt + clippy (untested until the first push).
+.github/workflows/ci.yml    TypeScript gates with Postgres; Rust fmt + clippy (library only).
 ```
 
 ## Toolchain
 - Anchor CLI 1.2.1 (`Anchor.toml` pins it), Solana CLI 4.3.2, Rust channel from
-  `rust-toolchain.toml` (1.89.0, Anchor template default).
-- Tests: Rust LiteSVM (template ships `litesvm = "0.10.0"`; newer releases exist — ask before bumping).
+  `rust-toolchain.toml` (1.97).
+- Tests: Rust LiteSVM (`litesvm = "0.18.1"`; ask before bumping).
 - Off-chain (slice 1, v2+): TypeScript everywhere; Temporal (TypeScript SDK, local dev server only);
   Postgres (double-entry ledger, integer base units); zod; vitest + fast-check. Docker runtime needed.
 - Web/clients (when added): TypeScript, TanStack Start + TanStack DB + Electric (pre-1.0: pin
@@ -156,4 +156,4 @@ docs/                       design docs, ADRs, threat model, invariants.
   hashes. The guard hook enforces this for gh/git publishing.
 - **TypeScript tests** live in a mirrored `test/` tree per package (not colocated): they need a real Postgres and shared helpers, and the layers (`domain`, `application`, `infrastructure`) are tested at different levels. This is the recorded exception to the global "colocate tests" rule.
 - **SQL conventions** (from the PR 1 database review): every statement is a named constant in `infrastructure/pg/queries.ts` (tests reuse those, and keep test-only inspection and attack SQL in `test/support/sql.ts`; a scan test fails on inline SQL anywhere else); tables are always schema-qualified (`ledger.`); every PL/pgSQL function pins `SET search_path = pg_catalog, pg_temp`; every constraint has an explicit name; an app-level invariant ("X never mixes Y") must also be a database constraint, or the code says why it cannot be; rows read back are parsed with zod, never trusted through `query<T>()`; the TypeScript value lists and the SQL CHECK lists are tied together by a test.
-- **Gates** before any PR: `pnpm run typecheck`, `pnpm run lint` (type-aware), `pnpm run format:check`, `pnpm test` (needs `docker compose up -d --wait`).
+- **Gates** before any PR: `pnpm run gates` (typecheck, type-aware lint, format check, tests; needs `docker compose up -d --wait`). For Rust changes also `cargo fmt --all --check` and `cargo clippy --workspace --lib -- -D warnings`.
