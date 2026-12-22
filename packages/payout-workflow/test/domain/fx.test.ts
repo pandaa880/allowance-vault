@@ -69,6 +69,21 @@ describe('FX rules', () => {
     expect(quoteMismatch({ ...quote, targetCurrency: 'USD' }, claim)).toMatch(/USD/);
   });
 
+  it('P2 a quote needs an id, a later expiry and a target the ledger can hold', () => {
+    expect(quoteMismatch({ ...quote, id: '' }, claim)).not.toBeNull();
+    expect(quoteMismatch({ ...quote, expiresAt: quote.createdAt }, claim)).not.toBeNull();
+    const huge = { ...claim, amount: '9223372036854775807' };
+    const rate = 2_000_000n;
+    const target = String((BigInt(huge.amount) * rate) / 1_000_000n);
+    const big = {
+      ...quote,
+      sourceAmount: huge.amount,
+      ratePaisePerUsdc: String(rate),
+      targetAmount: target,
+    };
+    expect(quoteMismatch(big, huge)).not.toBeNull();
+  });
+
   it('P3 rates are positive integer strings within a bigint column, compared without floats', () => {
     expect(isRateString('8469')).toBe(true);
     for (const bad of [8469, '84.69', '0', '-1', '1e4', '', undefined, '9223372036854775808']) {

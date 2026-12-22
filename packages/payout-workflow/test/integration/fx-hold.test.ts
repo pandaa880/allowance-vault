@@ -301,6 +301,23 @@ describe('PayoutWorkflow: quotes', { timeout: 60_000 }, () => {
     });
   });
 
+  it('a payout_unknown claim with no bound quote is never quoted again', async () => {
+    const t = setup({ timing: { ...FAST, notFoundWindowMs: 300 } });
+    const claim = await fundedClaim(ledger);
+    const record = { ...claim, amount: BigInt(claim.amount) };
+    await ledger.openClaim(record);
+    await ledger.reserveClaim({ ...record, idempotencyKey: `reserve:${claim.claimId}` });
+    await ledger.applyClaimEvent(claim.claimId, { type: 'reserved' });
+    await ledger.applyClaimEvent(claim.claimId, { type: 'submit_unknown' });
+
+    const failure = await run(t, claim, () => failureOf(claim));
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(t.quoteCalls()).toBe(0);
+    expect(t.payBodies).toEqual([]);
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n });
+  });
+
   it('a quote that never comes marks the claim stuck, reserve kept', async () => {
     const t = setup({
       timing: { ...FAST, stuckAfterMs: 500 },
@@ -332,6 +349,9 @@ const untilUnknown = (claim: PayoutClaim) =>
 
 const signalPaid = (claim: PayoutClaim, payoutId = 'po_mock_1') =>
   handleOf(claim).signal(partnerEventSignal, { kind: 'paid', payoutId });
+
+const signalFailed = (claim: PayoutClaim) =>
+  handleOf(claim).signal(partnerEventSignal, { kind: 'failed', payoutId: 'po_mock_1' });
 
 describe('PayoutWorkflow: a paid webhook is a wake-up, not proof', { timeout: 60_000 }, () => {
   const dropping = { mode: 'strong', fx: FX, timeout: 'drop' } as const;
@@ -391,6 +411,48 @@ describe('PayoutWorkflow: a paid webhook is a wake-up, not proof', { timeout: 60
       expect(t.payBodies).toHaveLength(1);
       await handleOf(claim).terminate('test done');
     });
+  });
+
+  it.each([
+    ['paid then failed', [signalPaid, signalFailed]],
+    ['failed then paid', [signalFailed, signalPaid]],
+    ['paid for two payouts', [(c: PayoutClaim) => signalPaid(c, 'po_other'), signalPaid]],
+  ])('attack: %s during a pay call stops for a human', async (_name, signals) => {
+    const t = setup({
+      partner: dropping,
+      afterPayCall: async () => {
+        for (const send of signals) await send(claim);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    const failure = await run(t, claim, () => failureOf(claim));
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n, released: 0n });
+  });
+
+  it('attack: a failed signal during the enquiry after a signed paid stops for a human', async () => {
+    let signalled = false;
+    const t = setup({
+      partner: dropping,
+      timing: SLOW,
+      beforeEnquiry: async () => {
+        if (signalled) return;
+        signalled = true;
+        await signalFailed(claim);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+
+    const failure = await run(t, claim, async () => {
+      await untilUnknown(claim);
+      await signalPaid(claim);
+      return failureOf(claim);
+    });
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n, released: 0n });
   });
 
   it('a signal during the re-quote stops the replacement quote from being bound', async () => {
@@ -651,6 +713,76 @@ describe('PayoutWorkflow: holds', { timeout: 60_000 }, () => {
 
     expect(result).toEqual({ outcome: 'fx_hold_expired', payCalls: 0 });
     await expectReleasedUnpaid(claim, 'fx_hold_expired');
+  });
+
+  it('H1 reconfirm resolves only once the rate is recorded and the hold is left', async () => {
+    const t = held();
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilHeld(claim);
+      await reconfirm(claim, String(OUTSIDE));
+      expect((await fxOf(claim)).confirmedRates).toHaveLength(2);
+      expect(await statusOf(claim)).not.toEqual({ state: 'fx_hold' });
+      await resultOf(claim);
+    });
+  });
+
+  it('H1 reconfirm fails when the rate cannot be recorded', async () => {
+    const t = held();
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilHeld(claim);
+      // The key the workflow will use is taken by another rate.
+      await ledger.recordConfirmedRate({
+        claimId: claim.claimId,
+        idempotencyKey: `reconfirm:${claim.claimId}:1`,
+        ratePaisePerUsdc: 1n,
+      });
+      await expect(reconfirm(claim, String(OUTSIDE))).rejects.toMatchObject({
+        cause: { message: expect.stringContaining('could not be recorded') },
+      });
+      expect((await failureOf(claim))?.type).toBe(NEEDS_ATTENTION.posting);
+      expect(await statusOf(claim)).toEqual({ state: 'fx_hold' });
+    });
+  });
+
+  it.each([
+    ['alone', false],
+    ['with a decline behind it', true],
+  ])('attack: a signed paid while held, %s, never releases the reserve', async (_name, also) => {
+    const t = held({ quotePolicy: { ...DEFAULT_QUOTE_POLICY, holdTtlMs: 3_000 } });
+    const claim = await fundedClaim(ledger);
+
+    const failure = await run(t, claim, async () => {
+      await untilHeld(claim);
+      await handleOf(claim).signal(partnerEventSignal, { kind: 'paid', payoutId: 'po_mock_1' });
+      if (also)
+        await handleOf(claim)
+          .signal(declineSignal)
+          .catch(() => {});
+      return failureOf(claim);
+    });
+
+    expect(failure?.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await statusOf(claim)).toEqual({ state: 'fx_hold' });
+    expect(await totals(claim)).toMatchObject({ reserved: 1_234_567n, released: 0n });
+    expect(t.payBodies).toEqual([]);
+  });
+
+  it('time spent held does not count as waiting for a quote', async () => {
+    const t = held({ timing: { ...FAST, stuckAfterMs: 1_500 } });
+    const claim = await fundedClaim(ledger);
+
+    await run(t, claim, async () => {
+      await untilHeld(claim);
+      const heldAt = Date.now();
+      await expect.poll(() => Date.now() - heldAt, { timeout: 5_000 }).toBeGreaterThan(2_000);
+      await reconfirm(claim, String(OUTSIDE));
+      await resultOf(claim);
+      expect(await handleOf(claim).query(payoutStatusQuery)).toMatchObject({ stuck: false });
+    });
   });
 
   it('H7 while not held, reconfirm is rejected and decline is ignored', async () => {

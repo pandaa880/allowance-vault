@@ -208,9 +208,10 @@ describe('PayoutWorkflow: FX hold races', { timeout: 60_000 }, () => {
         await untilHeld(claim, OUTSIDE);
         const [update] = await Promise.allSettled([reconfirm(claim, OUTSIDE), decline(claim)]);
 
-        expect(['fulfilled', 'rejected']).toContain(update.status);
-
-        await expectOneOutcome(t, claim, update.status === 'fulfilled' ? 'paid' : 'fx_declined');
+        const won = update.status === 'fulfilled';
+        await expectOneOutcome(t, claim, won ? 'paid' : 'fx_declined');
+        const status = await ledger.claimStatus(claim.claimId);
+        expect(status.ok && status.value.status.state).toBe(won ? 'paid' : 'failed');
       });
     },
   );

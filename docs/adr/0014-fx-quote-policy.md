@@ -96,8 +96,9 @@ stateDiagram-v2
 ```
 
 **Note (2026-12-22, implementation):** `reconfirm` is a Temporal **Update**, not a signal. It
-carries the rate the family was shown; another rate, or a claim that is not held, is rejected with
-the current rate. `decline` stays a signal. A `quote_expired` on a resubmit (claim
+carries the rate the family was shown; another rate is rejected with the current rate, and a claim
+that is not held is rejected as not held. The Update resolves only after the new rate is recorded
+and the hold is left, and fails if that fails. `decline` stays a signal. A `quote_expired` on a resubmit (claim
 `payout_unknown`) re-quotes inside the band and stops for a human outside it.
 
 ## Consequences

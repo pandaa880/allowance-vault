@@ -29,7 +29,7 @@ export interface QuoteRef {
 }
 
 const POSITIVE_INTEGER = /^[1-9]\d{0,18}$/;
-/** The largest value of a Postgres bigint, which the ledger stores rates in. */
+/** The largest value of a Postgres bigint, which the ledger stores rates and targets in. */
 const MAX_RATE = 9_223_372_036_854_775_807n;
 const BPS_DENOMINATOR = 10_000n;
 const USDC_BASE_UNITS = 1_000_000n;
@@ -47,6 +47,7 @@ const isUnixMs = (value: number): boolean => Number.isSafeInteger(value) && valu
 
 /** Why a quote may not be bound to this claim, or null when it may. */
 export function quoteMismatch(quote: Quote, claim: PayoutClaim): string | null {
+  if (quote.id === '') return 'quote has no id';
   if (quote.sourceAmount !== claim.amount || quote.sourceCurrency !== claim.currency) {
     return `quote ${quote.id} is for ${quote.sourceAmount} ${quote.sourceCurrency}, claim is ${claim.amount} ${claim.currency}`;
   }
@@ -54,12 +55,18 @@ export function quoteMismatch(quote: Quote, claim: PayoutClaim): string | null {
     return `quote ${quote.id} has rate ${String(quote.ratePaisePerUsdc)}, not a positive integer string`;
   }
   const expected = (BigInt(claim.amount) * BigInt(quote.ratePaisePerUsdc)) / USDC_BASE_UNITS;
+  if (expected > MAX_RATE) {
+    return `quote ${quote.id} targets ${expected} INR, more than the ledger can hold`;
+  }
   // Compared as strings, so only the canonical form of the expected amount passes.
   if (quote.targetCurrency !== 'INR' || quote.targetAmount !== String(expected)) {
     return `quote ${quote.id} targets ${quote.targetAmount} ${quote.targetCurrency}, its rate gives ${expected} INR`;
   }
   if (!isUnixMs(quote.createdAt) || !isUnixMs(quote.expiresAt)) {
     return `quote ${quote.id} has no finite creation and expiry times`;
+  }
+  if (quote.expiresAt <= quote.createdAt) {
+    return `quote ${quote.id} expires before it was created`;
   }
   return null;
 }

@@ -3,6 +3,7 @@
 import type { AdjustmentReason } from '@allowance-vault/ledger';
 import {
   ActivityFailure,
+  allHandlersFinished,
   ApplicationFailure,
   CancellationScope,
   condition,
@@ -153,6 +154,40 @@ export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<Payout
 
 type Run = ReturnType<typeof startRun>;
 
+/**
+ * What the partner's webhooks said. Nothing is overwritten: a signed `paid` stays for the whole
+ * run, and a `failed` or another payout id next to it is a contradiction.
+ */
+function watchPartnerSignals() {
+  let paidId: string | null = null;
+  let failedId: string | null = null;
+  let contradiction: string | null = null;
+  let unread = false;
+  setHandler(partnerEventSignal, ({ kind, payoutId }: PartnerEvent) => {
+    unread = true;
+    const otherPaid = kind === 'paid' && paidId !== null && paidId !== payoutId;
+    const bothKinds = kind === 'paid' ? failedId !== null : paidId !== null;
+    if (otherPaid || bothKinds) {
+      contradiction ??= `webhooks contradict each other: ${kind} for payout ${payoutId}`;
+    }
+    if (kind === 'paid') paidId ??= payoutId;
+    else failedId ??= payoutId;
+  });
+  return {
+    paidId: (): string | null => paidId,
+    hasUnread: (): boolean => unread,
+    /** True if anything arrived since the last call; the failed payout id is handed out once. */
+    read(): { readonly news: boolean; readonly failedId: string | null } {
+      const read = { news: unread, failedId: unread ? failedId : null };
+      unread = false;
+      return read;
+    },
+    assertConsistent(): void {
+      if (contradiction !== null) throw needsAttention(contradiction);
+    },
+  };
+}
+
 /** The run's activities, timing and query state, plus the small steps the loop is built from. */
 function startRun(claim: PayoutClaim, timing: PayoutTiming) {
   const activities = activitiesFor(timing);
@@ -173,10 +208,7 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
     if (fx === null) throw new Error('the claim FX state is not loaded');
     return fx;
   };
-  let signalled: PartnerEvent | null = null;
-  setHandler(partnerEventSignal, (event: PartnerEvent) => {
-    signalled = event;
-  });
+  const signals = watchPartnerSignals();
   const update = (patch: Partial<PayoutView>): void => {
     view = { ...view, ...patch };
   };
@@ -205,7 +237,7 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
       const endsAtMs = view.holdEndsAtMs ?? Date.now() + currentFx().terms.holdTtlMs;
       await activities.ledger.applyClaimEvent(claim.claimId, { type: 'fx_hold' });
       update({ phase: 'fx_hold', shownRatePaisePerUsdc: rate, holdEndsAtMs: endsAtMs });
-      const decision = await hold.wait(rate, endsAtMs);
+      const decision = await hold.wait(rate, endsAtMs, () => signals.paidId() !== null);
       update({ phase: 'reserving', shownRatePaisePerUsdc: null });
       return decision;
     },
@@ -214,9 +246,17 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
     async reanchor(rate: string): Promise<void> {
       confirmations += 1;
       const key = `reconfirm:${claim.claimId}:${confirmations}`;
-      await activities.ledger.recordConfirmedRate(claim.claimId, key, rate);
-      await activities.ledger.applyClaimEvent(claim.claimId, { type: 'reconfirmed' });
+      try {
+        await activities.ledger.recordConfirmedRate(claim.claimId, key, rate);
+        await activities.ledger.applyClaimEvent(claim.claimId, { type: 'reconfirmed' });
+      } catch (error) {
+        hold.finishRecording('the confirmed rate could not be recorded');
+        // The caller must hear it from the Update before the workflow fails.
+        await condition(allHandlersFinished);
+        throw error;
+      }
       fx = { ...currentFx(), anchorRatePaisePerUsdc: rate };
+      hold.finishRecording(null);
     },
 
     pay(): Promise<PartnerAnswer> {
@@ -229,12 +269,7 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
     enquire: (): Promise<PartnerAnswer> =>
       answerOf(() => activities.enquirePayout(claim, currentFx().quote)),
 
-    hasSignal: (): boolean => signalled !== null,
-    consumeSignal: (): PartnerEvent | null => {
-      const event = signalled;
-      signalled = null;
-      return event;
-    },
+    signals,
 
     /** When a hold limits the wait; never once money may have moved. */
     holdDeadline: (): number =>
@@ -265,10 +300,20 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
   };
 }
 
+/** A reserve is never released past a signed `paid`. */
+function assertNotReportedPaid(run: Run): void {
+  const paidId = run.signals.paidId();
+  if (paidId !== null) {
+    throw needsAttention(`webhook says payout ${paidId} is paid: the reserve is not released`);
+  }
+}
+
 /** Ends a held claim with no payout: the reserve goes back to the cap, once. */
 async function abandon(run: Run, reason: 'fx_declined' | 'fx_hold_expired'): Promise<PayoutResult> {
   run.update({ phase: 'releasing' });
+  assertNotReportedPaid(run);
   await run.ledger.applyClaimEvent(run.claim.claimId, { type: reason });
+  assertNotReportedPaid(run);
   await run.ledger.releaseClaim(run.claim);
   run.update({ phase: 'done' });
   return { outcome: reason, payCalls: run.view().payCalls };
@@ -281,6 +326,14 @@ async function holdForConsent(run: Run, rate: string): Promise<PayoutResult | nu
     throw needsAttention(`rate ${rate} is outside the band and the outcome is unknown`);
   }
   const decision = await run.askFamily(rate);
+  if (decision.kind === 'signed_paid') {
+    // Nothing that could be paid is outstanding while held. Ask, for the human's sake, and stop.
+    const answer = await run.enquire();
+    await condition(allHandlersFinished);
+    throw needsAttention(
+      `payout ${run.signals.paidId()} signed paid while held, partner says ${answer.kind}`,
+    );
+  }
   if (decision.kind === 'declined') return abandon(run, 'fx_declined');
   if (decision.kind === 'expired') return abandon(run, 'fx_hold_expired');
   await run.reanchor(decision.ratePaisePerUsdc);
@@ -303,7 +356,8 @@ async function waitForQuote(
   ready: () => boolean,
   untilMs = Infinity,
 ): Promise<Waited> {
-  const signalled = (): boolean => wait.replacing && run.hasSignal();
+  const signalled = (): boolean =>
+    run.signals.paidId() !== null || (wait.replacing && run.signals.hasUnread());
   for (;;) {
     if (signalled()) return 'signalled';
     const holdEndsAtMs = run.holdDeadline();
@@ -354,7 +408,7 @@ async function expireHold(run: Run): Promise<PayoutResult> {
  * replacing one, once a webhook arrived: nothing is bound then).
  */
 async function bindFreshQuote(run: Run, replacing: boolean): Promise<PayoutResult | null> {
-  const wait: QuoteWait = { sinceMs: Date.now(), replacing };
+  let wait: QuoteWait = { sinceMs: Date.now(), replacing };
   let stale = 0;
   for (;;) {
     const quote = await awaitQuote(run, wait);
@@ -364,6 +418,8 @@ async function bindFreshQuote(run: Run, replacing: boolean): Promise<PayoutResul
     if (!withinBand(quote.ratePaisePerUsdc, anchor, terms.bandBps)) {
       const ended = await holdForConsent(run, quote.ratePaisePerUsdc);
       if (ended !== null) return ended;
+      // Time spent held was not spent waiting for a quote.
+      wait = { sinceMs: Date.now(), replacing };
       continue;
     }
     await run.bind(quote);
@@ -389,25 +445,27 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
     const ended = await bindFreshQuote(run, false);
     if (ended !== null) return ended;
   }
-  let answer = first === 'pay' ? await run.pay() : await run.enquire();
+  // A payout already reported paid is never paid again.
+  const payNow = first === 'pay' && run.signals.paidId() === null;
+  let answer = payNow ? await run.pay() : await run.enquire();
   let submittedAtMs = Date.now();
   let polls = 0;
   let payoutSeen = false;
-  /** The payout a verified `paid` webhook named; only it may mark the receipt verified (S2). */
-  let signedPayoutId: string | null = null;
 
   for (;;) {
     // A definite answer from the partner's own reply is kept, and so is `needs_attention`, which
     // only a human may resolve.
-    const event = run.consumeSignal();
+    const { news, failedId } = run.signals.read();
     const open = !isDefinite(answer) && answer.kind !== 'needs_attention';
-    if (event?.kind === 'paid') {
+    if (news && open && run.signals.paidId() !== null) {
       // A wake-up, not proof: the webhook carries no quote, so ask the partner and check that.
-      signedPayoutId = event.payoutId;
-      if (open) answer = await run.enquire();
-    } else if (event !== null && open) {
-      answer = { kind: 'failed', payoutId: event.payoutId };
+      answer = await run.enquire();
+    } else if (failedId !== null && open) {
+      answer = { kind: 'failed', payoutId: failedId };
     }
+    // Read after the enquiry: more may have arrived while it was in flight.
+    run.signals.assertConsistent();
+    const signedPayoutId = run.signals.paidId();
     // A signed payout exists, so an answer that would pay again only means "not visible yet".
     if (
       signedPayoutId !== null &&
@@ -450,12 +508,16 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
       await run.markUnknown(answer.kind === 'unknown' ? answer.reason : answer.kind);
     }
     if (step === 'resubmit' || step === 'requote') {
-      if (step === 'requote' || run.fx().quote === null) {
+      // Only a definite `quote_expired` allows another quote; without one nothing was ever bound.
+      if (step === 'resubmit' && run.fx().quote === null) {
+        throw needsAttention('the outcome is unknown and no quote is bound, nothing may be sent');
+      }
+      if (step === 'requote') {
         const ended = await bindFreshQuote(run, true);
         if (ended !== null) return ended;
       }
       // A signal that arrived meanwhile says a payout exists: do not send another.
-      if (run.hasSignal()) continue;
+      if (run.signals.hasUnread()) continue;
       log.warn('paying again with the same reference', { claimId: claim.claimId });
       answer = await run.pay();
       submittedAtMs = Date.now();
@@ -463,9 +525,9 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
       continue;
     }
     // Sleep until the next poll or a partner signal, whichever comes first.
-    await condition(() => run.hasSignal(), pollDelayMs(timing, polls));
+    await condition(() => run.signals.hasUnread(), pollDelayMs(timing, polls));
     polls += 1;
-    if (run.hasSignal()) continue;
+    if (run.signals.hasUnread()) continue;
     answer = await run.enquire();
   }
 }
@@ -502,7 +564,9 @@ async function settle(run: Run, payoutId: string, receiptVerified: boolean): Pro
 
 async function release(run: Run, payoutId: string): Promise<PayoutResult> {
   run.update({ phase: 'releasing' });
+  assertNotReportedPaid(run);
   await run.ledger.applyClaimEvent(run.claim.claimId, { type: 'partner_failed' });
+  assertNotReportedPaid(run);
   await run.ledger.releaseClaim(run.claim);
   run.update({ phase: 'done' });
   return { outcome: 'failed', payoutId, payCalls: run.view().payCalls };

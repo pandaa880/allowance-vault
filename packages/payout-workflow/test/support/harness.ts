@@ -148,6 +148,8 @@ export interface ScenarioOptions {
   readonly beforePayCall?: (call: number) => Promise<void> | void;
   /** Runs after the partner answered a quote request. */
   readonly afterQuote?: (call: number) => Promise<void> | void;
+  /** Runs before each enquiry reaches the partner. */
+  readonly beforeEnquiry?: () => Promise<void>;
   /** Changes what the partner answered (a lying partner). */
   readonly rewrite?: (kind: 'quote' | 'pay' | 'enquiry', body: object) => object;
 }
@@ -191,6 +193,7 @@ export function scenario(options: ScenarioOptions) {
   const fetch: FetchLike = async (input, init) => {
     const request = new Request(input, init);
     if (request.method !== 'POST') {
+      await options.beforeEnquiry?.();
       return rewritten('enquiry', await partner.app.fetch(request));
     }
     if (new URL(request.url).pathname === '/quotes') {
