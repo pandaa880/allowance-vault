@@ -19,6 +19,8 @@ export const unitOfWork = {
     set_config('lock_timeout', $1, true),
     set_config('statement_timeout', $2, true),
     set_config('idle_in_transaction_session_timeout', $3, true)`,
+  /** For reports: every statement sees the same snapshot, and the database refuses writes. */
+  beginSnapshot: 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY',
   commit: 'COMMIT',
   rollback: 'ROLLBACK',
 } as const;
@@ -144,6 +146,33 @@ export const ledgerQueries = {
       refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
     FROM ledger.post_settlement_adjustments
     WHERE claim_id = $1 ORDER BY created_at, id`,
+
+  /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Postgres multiplies
+   * an interval as a double, which holds whole microseconds exactly until about the year 2255, so
+   * the edges are exact. */
+  claimIdsPostedBetween: `SELECT DISTINCT claim_id::text AS claim_id
+    FROM ledger.transactions
+    WHERE kind IN ('settle', 'refund') AND claim_id IS NOT NULL
+      AND created_at >= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
+      AND created_at < timestamptz 'epoch' + $2::bigint * interval '1 millisecond'`,
+
+  /** $1 claim ids. */
+  findClaims: `SELECT claim_id::text AS claim_id, scope, currency, amount_base_units::text AS amount
+    FROM ledger.claims WHERE claim_id = ANY($1::uuid[]) ORDER BY claim_id`,
+
+  /** $1 claim ids. The highest-`seq` row of each. */
+  latestClaimTransitions: `SELECT DISTINCT ON (claim_id) claim_id::text AS claim_id, seq,
+      from_state, event, to_state, receipt_verified, failure_reason
+    FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[])
+    ORDER BY claim_id, seq DESC`,
+
+  /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
+   * without a key must reach the row parser and fail, not disappear. */
+  claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,
+      floor(extract(epoch FROM t.created_at) * 1000)::bigint::text AS booked_at
+    FROM ledger.transactions t LEFT JOIN ledger.idempotency_keys k ON k.txn_id = t.id
+    WHERE t.claim_id = ANY($1::uuid[]) AND t.kind IN ('settle', 'refund')
+    ORDER BY t.created_at, k.key`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above

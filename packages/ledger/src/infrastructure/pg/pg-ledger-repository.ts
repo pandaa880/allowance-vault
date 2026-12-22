@@ -49,7 +49,8 @@ export interface PgLedgerOptions {
 /** First int of the two-int claim locks (the migration lock uses 7265). */
 export const CLAIM_LOCK_NAMESPACE = 7266;
 
-const DEFAULTS = {
+/** The limits every ledger transaction runs under, reads included. */
+export const DEFAULTS = {
   lockTimeout: '5s',
   statementTimeout: '15s',
   idleInTransactionTimeout: '30s',

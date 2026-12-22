@@ -2,6 +2,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createLedger, type Ledger } from './application/ledger.js';
+import type { LedgerReader } from './application/ports.js';
+import {
+  PgLedgerReader,
+  type PgLedgerReaderOptions,
+} from './infrastructure/pg/pg-ledger-reader.js';
 import {
   PgLedgerRepository,
   type PgLedgerOptions,
@@ -18,7 +23,12 @@ export {
   type ReserveClaim,
   type ReverseClaimResult,
 } from './application/ledger.js';
-export type { LedgerRepository, LedgerTx } from './application/ports.js';
+export type {
+  ClaimFactsQuery,
+  LedgerReader,
+  LedgerRepository,
+  LedgerTx,
+} from './application/ports.js';
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
 export {
   PARTNER_PAYOUT_ID_PATTERN,
@@ -30,6 +40,8 @@ export * from './domain/claim-lifecycle.js';
 export { ADJUSTMENT_REASONS } from './domain/claims.js';
 export type {
   AdjustmentReason,
+  BookedPayout,
+  ClaimFacts,
   ClaimRecord,
   ClaimView,
   PostSettlementAdjustment,
@@ -37,6 +49,7 @@ export type {
 export * from './domain/errors.js';
 export * from './domain/journal.js';
 export * from './domain/result.js';
+export type { PgLedgerReaderOptions } from './infrastructure/pg/pg-ledger-reader.js';
 export { migrate } from './infrastructure/pg/migrate.js';
 export {
   createPgPool,
@@ -46,3 +59,8 @@ export {
 
 export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOptions): Ledger =>
   createLedger({ repo: new PgLedgerRepository(pool, options), newId: randomUUID });
+
+export const createPgLedgerReader = (
+  pool: Pick<Pool, 'connect'>,
+  options?: PgLedgerReaderOptions,
+): LedgerReader => new PgLedgerReader(pool, options);
