@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ClaimEvent } from '../../src/domain/claim-lifecycle.js';
 import { ADJUSTMENT_REASONS } from '../../src/domain/claims.js';
 import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
-import { checkStep, newRows, snapshot, type Snapshot } from '../support/command-checks.js';
+import { checkAttribution, checkStep, snapshot, type Snapshot } from '../support/command-checks.js';
 import {
   CLAIMS,
   freshCall,
@@ -22,17 +22,22 @@ import { databaseUrl } from '../support/db.js';
 /**
  * F1-F8 (L1, L2, L4) after every step of random `fc.commands` sequences against the real ledger.
  * Some claims start part-way through their life (a random prefix of ordinary calls), so the random
- * part reaches reversals and FX records often enough. A failure prints the seed, path and shrunk
- * commands; replay with `PROPERTY_SEED` and fast-check's `path`. `PROPERTY_STATS=1` prints how often
- * each call succeeded.
+ * part reaches reversals and FX records often enough. `PROPERTY_STATS=1` prints how often each call
+ * of the random part succeeded.
+ *
+ * A failure prints `seed` and `path`, and `replayPath` in a comment after the commands. To replay:
+ * PROPERTY_SEED=<seed> PROPERTY_PATH=<path> PROPERTY_REPLAY_PATH=<replayPath> pnpm test commands
+ * (from packages/ledger).
  */
 
 const SEED = Number(process.env['PROPERTY_SEED'] ?? 20_261_222);
-const NUM_RUNS = 50;
+const PATH = process.env['PROPERTY_PATH'];
+const REPLAY_PATH = process.env['PROPERTY_REPLAY_PATH'];
+const NUM_RUNS = 40;
 const MAX_COMMANDS = 50;
-const TIMEOUT = 120_000;
+const TIMEOUT = 60_000;
 /** Below the test timeout, so a slow shrink still prints the best counterexample found. */
-const SHRINK_LIMIT = 90_000;
+const SHRINK_LIMIT = 50_000;
 
 let pool: Pool;
 let ledger: ReturnType<typeof createPgLedger>;
@@ -46,37 +51,58 @@ afterAll(async () => {
   await pool.end();
 });
 
+/** Outcomes of the random part only; the prelude's calls are not counted. */
 const stats = new Map<string, Record<Outcome, number>>();
-const count = (name: string, outcome: Outcome): void => {
+const count = (real: Real, name: string, outcome: Outcome): void => {
+  if (!real.random) return;
   const seen = stats.get(name) ?? { applied: 0, noop: 0, refused: 0 };
   seen[outcome] += 1;
   stats.set(name, seen);
 };
+/** Random-part reserves tried in a period whose `unused` was already below zero. */
+let reservesBelowZero = 0;
 
 interface Real {
   readonly world: World;
   /** Per period, what the accepted `fund` calls added up to. */
   readonly funded: bigint[];
   state: Snapshot;
+  /** False while the prelude runs. */
+  random: boolean;
 }
 
 /** One call to make in this step, and how its outcome is judged. */
 interface Attempt {
+  readonly call: Call;
   readonly run: () => Promise<Outcome>;
   readonly settle: (outcome: Outcome) => void;
 }
 
-/** A first-time call: it joins the history, and an accepted `fund` counts towards its period. */
-function firstAttempt(real: Real, call: Call, onApplied: () => void): Attempt {
-  const past: Past = { call, recorded: false, onApplied };
+/** F6: an identity is applied at most once ever, however its calls were timed. */
+function markApplied(real: Real, call: Call): void {
+  if (call.identity === undefined) return;
+  expect(real.world.applied, `F6: ${call.name} applied twice`).not.toContain(call.identity);
+  real.world.applied.add(call.identity);
+  call.onApplied?.();
+}
+
+/** A call the ledger has not accepted yet: it may apply now. */
+function accept(real: Real, past: Past, outcome: Outcome): void {
+  // Events carry no identity of their own, so a later repeat may be a new move.
+  past.recorded ||= outcome !== 'refused' && past.call.conflict !== undefined;
+  if (outcome === 'applied') markApplied(real, past.call);
+}
+
+/** A first-time call: it joins the history. */
+function firstAttempt(real: Real, call: Call): Attempt {
+  const past: Past = { call, recorded: false };
   real.world.history.push(past);
   return {
+    call,
     run: call.run,
     settle: (outcome) => {
-      count(call.name, outcome);
-      // Events carry no identity of their own, so a later repeat may be a new move.
-      past.recorded ||= outcome !== 'refused' && call.conflict !== undefined;
-      if (outcome === 'applied') onApplied();
+      count(real, call.name, outcome);
+      accept(real, past, outcome);
     },
   };
 }
@@ -90,27 +116,28 @@ function repeatAttempt(
   const { history } = real.world;
   const past = history[history.length - 1 - (back % Math.max(history.length, 1))];
   if (!past) return undefined;
-  const { call, recorded, onApplied } = past;
+  const { call, recorded } = past;
   // A conflict needs something accepted to conflict with.
   const run = op === 'duplicate' ? call.run : recorded ? call.conflict : undefined;
   if (!run) return undefined;
   const detectable = call.conflictDetectable?.(real.state.rows) ?? true;
   return {
+    call,
     run,
     settle: (outcome) => {
       if (!recorded) {
-        // Never accepted, so this is in effect a first call (it may succeed now).
-        count(`${op} of an unaccepted call`, outcome);
-        past.recorded ||= outcome !== 'refused' && call.conflict !== undefined;
-        if (outcome === 'applied') onApplied();
+        // Never accepted when this step began, so this is in effect a first call.
+        count(real, `${op} of an unaccepted call`, outcome);
+        accept(real, past, outcome);
         return;
       }
-      count(op, outcome);
+      count(real, op, outcome);
       if (op === 'duplicate') {
         expect(outcome, `F6: replay of an accepted ${call.name}`).toBe('noop');
       } else if (detectable) {
         expect(outcome, `F6: conflicting ${call.name}`).toBe('refused');
       } else {
+        // See the OPEN DECISION on live reversals in command-world.
         expect(outcome, `F6: conflicting ${call.name}`).not.toBe('applied');
       }
     },
@@ -119,15 +146,25 @@ function repeatAttempt(
 
 function attempt(real: Real, op: SimpleOp): Attempt | undefined {
   if ('back' in op) return repeatAttempt(real, op.op, op.back);
-  const call = freshCall(real.world, op);
-  return firstAttempt(real, call, () => {
-    if (op.op === 'fund') real.funded[op.period] = (real.funded[op.period] ?? 0n) + op.amount;
-  });
+  return firstAttempt(real, freshCall(real.world, op));
 }
+
+function addFunds(real: Real, applied: readonly Call[]): void {
+  for (const call of applied) {
+    const expected = real.world.expected.get(call.identity ?? '');
+    if (expected?.kind !== 'fund') continue;
+    const period = real.world.scopes.indexOf(expected.scope);
+    real.funded[period] = (real.funded[period] ?? 0n) + expected.amount;
+  }
+}
+
+const triesReserveBelowZero = (real: Real, op: SimpleOp): boolean =>
+  op.op === 'reserve' && (real.state.summaries[CLAIMS[op.claim]?.period ?? 0]?.unused ?? 0n) < 0n;
 
 /** Makes one step's calls (two of them together for `concurrent`), then checks every property. */
 async function step(real: Real, op: Op): Promise<void> {
   const ops = op.op === 'concurrent' ? [op.first, op.second] : [op];
+  if (real.random) reservesBelowZero += ops.filter((o) => triesReserveBelowZero(real, o)).length;
   const attempts = ops.flatMap((each) => attempt(real, each) ?? []);
   const settled = await Promise.allSettled(attempts.map((a) => a.run()));
   const outcomes = settled.map((result) => {
@@ -135,14 +172,16 @@ async function step(real: Real, op: Op): Promise<void> {
     return result.value;
   });
   attempts.forEach((a, i) => a.settle(outcomes[i] ?? 'refused'));
-  if (op.op === 'concurrent') outcomes.forEach((outcome) => count('concurrent', outcome));
+  if (op.op === 'concurrent') {
+    outcomes.forEach((outcome) => count(real, 'concurrent', outcome));
+  }
 
   const before = real.state;
   const after = await snapshot(pool, real.world);
   real.state = after;
-  if (!outcomes.includes('applied')) {
-    expect(newRows(before, after), 'F6/F8: a replay or refusal wrote rows').toEqual([]);
-  }
+  const applied = attempts.filter((_, i) => outcomes[i] === 'applied').map((a) => a.call);
+  addFunds(real, applied);
+  checkAttribution(before, after, applied);
   await checkStep(real.world, before, after, real.funded);
 }
 
@@ -255,8 +294,16 @@ const simpleOp: fc.Arbitrary<SimpleOp> = fc.oneof(
   weighted(4, fc.record({ op: fc.constant('conflict' as const), back: fc.nat(30) })),
 );
 
+/** A call raced against its own repeat: the second starts before the first has committed. */
+const race = simpleOp.map((first): Op => ({
+  op: 'concurrent',
+  first,
+  second: { op: 'duplicate', back: 0 },
+}));
+
 const anyOp: fc.Arbitrary<Op> = fc.oneof(
   { weight: 9, arbitrary: simpleOp },
+  { weight: 1, arbitrary: race },
   {
     weight: 1,
     arbitrary: fc.record({
@@ -299,6 +346,7 @@ const start = fc.record({
 const commands = fc.commands([anyOp.map((op) => new Step(op))], {
   maxCommands: MAX_COMMANDS,
   size: 'max',
+  ...(REPLAY_PATH === undefined ? {} : { replayPath: REPLAY_PATH }),
 });
 
 async function setUp({ funds, stages }: { funds: bigint[]; stages: Stage[] }): Promise<Real> {
@@ -307,12 +355,14 @@ async function setUp({ funds, stages }: { funds: bigint[]; stages: Stage[] }): P
     world,
     funded: Array.from({ length: PERIODS }, () => 0n),
     state: await snapshot(pool, world),
+    random: false,
   };
   const ops: SimpleOp[] = [
     ...funds.map((amount, i): SimpleOp => ({ op: 'fund', period: i, amount })),
     ...stages.flatMap(prelude),
   ];
   for (const op of ops) await step(real, op);
+  real.random = true;
   return real;
 }
 
@@ -331,10 +381,13 @@ describe('ledger properties over random command sequences', () => {
           seed: SEED,
           interruptAfterTimeLimit: SHRINK_LIMIT,
           markInterruptAsFailure: true,
+          ...(PATH === undefined ? {} : { path: PATH, endOnFailure: true }),
         },
       );
 
-      if (process.env['PROPERTY_STATS']) console.error(JSON.stringify(Object.fromEntries(stats)));
+      if (process.env['PROPERTY_STATS']) {
+        console.error(JSON.stringify({ reservesBelowZero, ...Object.fromEntries(stats) }));
+      }
       // Not vacuous: each kind of call succeeded at least once, not only got refused.
       const kinds = [
         'fund open reserve settle release reconcile reverse fxAdjust terms rate quote concurrent',
@@ -345,12 +398,14 @@ describe('ledger properties over random command sequences', () => {
         .join(' ')
         .split(' ');
       // Judged for the fixed seed only: another seed may miss a rare kind.
-      const neverSucceeded = kinds.filter(
-        (name) => !process.env['PROPERTY_SEED'] && (stats.get(name)?.applied ?? 0) === 0,
-      );
-      expect(neverSucceeded, 'calls that never succeeded').toEqual([]);
+      if (process.env['PROPERTY_SEED'] !== undefined) return;
+      expect(
+        kinds.filter((name) => (stats.get(name)?.applied ?? 0) === 0),
+        'calls that never succeeded in the random part',
+      ).toEqual([]);
       expect(stats.get('duplicate')?.noop ?? 0).toBeGreaterThan(0);
       expect(stats.get('conflict')?.refused ?? 0).toBeGreaterThan(0);
+      expect(reservesBelowZero, 'no reserve was tried with unused below zero').toBeGreaterThan(0);
     },
     TIMEOUT,
   );

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { expect } from 'vitest';
 import type { Ledger } from '../../src/application/ledger.js';
 import type { ClaimEvent } from '../../src/domain/claim-lifecycle.js';
 import type { AdjustmentReason } from '../../src/domain/claims.js';
-import { InvalidAmount, InvalidRequest, UnbalancedTransaction } from '../../src/domain/errors.js';
+import { InvalidRequest } from '../../src/domain/errors.js';
 
 /**
  * The calls a random command sequence makes. One `Op` is one ledger call, generated without looking
@@ -57,6 +58,14 @@ export interface Call {
   readonly run: () => Promise<Outcome>;
   /** The same identity (idempotency key, payout id, quote id) with another body. */
   readonly conflict?: (() => Promise<Outcome>) | undefined;
+  /** What the ledger may apply at most once; absent for events, which carry no identity. */
+  readonly identity?: string | undefined;
+  /** The signatures of the rows this call may write (see `signature` in command-checks). */
+  readonly footprint: readonly string[];
+  /** The one status row an applied event writes. */
+  readonly transition?: string | undefined;
+  /** Run once, when the identity is first applied. */
+  readonly onApplied?: (() => void) | undefined;
   /** False when the ledger kept no record of the conflicting field, so it may replay. */
   readonly conflictDetectable?: ((rows: ReadonlySet<string>) => boolean) | undefined;
 }
@@ -65,16 +74,25 @@ export interface Call {
 export interface Past {
   readonly call: Call;
   recorded: boolean;
-  /** Told when this call (first time or repeated) is the one that wrote rows. */
-  readonly onApplied: () => void;
+}
+
+/** The one transaction a key may stand for. */
+export interface ExpectedTxn {
+  readonly kind: string;
+  readonly claimId: string | null;
+  readonly scope: string;
+  readonly amount: bigint;
 }
 
 export interface World {
   readonly ledger: Ledger;
   readonly scopes: readonly string[];
   readonly claimIds: readonly string[];
-  readonly keyPrefix: string;
   readonly history: Past[];
+  /** By idempotency key, from the calls made (refunds and restores follow from the claim). */
+  readonly expected: Map<string, ExpectedTxn>;
+  /** Identities already applied. */
+  readonly applied: Set<string>;
   nextKey: () => string;
 }
 
@@ -85,8 +103,9 @@ export function newWorld(ledger: Ledger): World {
     ledger,
     scopes: Array.from({ length: PERIODS }, (_, i) => `period-${run}-${i}`),
     claimIds: CLAIMS.map(() => randomUUID()),
-    keyPrefix: `${run}:`,
     history: [],
+    expected: new Map(),
+    applied: new Set(),
     nextKey: () => `${run}:${keys++}`,
   };
 }
@@ -96,23 +115,12 @@ interface Result {
   readonly value?: { readonly status?: unknown; readonly changed?: boolean };
 }
 
-/** Malformed requests throw and write nothing; anything else thrown fails the property. */
+/** Every generated request is well formed, so anything thrown fails the property. */
 async function outcomeOf(work: () => Promise<Result>): Promise<Outcome> {
-  try {
-    const result = await work();
-    if (!result.ok) return 'refused';
-    const { status, changed } = result.value ?? {};
-    return status === 'replayed' || changed === false ? 'noop' : 'applied';
-  } catch (error) {
-    if (
-      error instanceof InvalidRequest ||
-      error instanceof InvalidAmount ||
-      error instanceof UnbalancedTransaction
-    ) {
-      return 'refused';
-    }
-    throw error;
-  }
+  const result = await work();
+  if (!result.ok) return 'refused';
+  const { status, changed } = result.value ?? {};
+  return status === 'replayed' || changed === false ? 'noop' : 'applied';
 }
 
 const at = <T>(list: readonly T[], i: number): T => {
@@ -121,14 +129,24 @@ const at = <T>(list: readonly T[], i: number): T => {
   return item;
 };
 
+type Extra = Pick<Call, 'identity' | 'footprint' | 'transition' | 'onApplied'>;
+
 const call = (
   name: string,
+  extra: Extra,
   work: () => Promise<Result>,
   conflict?: () => Promise<Result>,
 ): Call => ({
+  ...extra,
   name,
   run: () => outcomeOf(work),
   conflict: conflict && (() => outcomeOf(conflict)),
+});
+
+/** A call that posts one transaction under its own key. */
+const posted = (key: string, scope: string): Extra => ({
+  identity: key,
+  footprint: [`key:${key}`, `txn:${key}`, `scope:${scope}`],
 });
 
 function fundCall(w: World, period: number, amount: bigint): Call {
@@ -138,8 +156,10 @@ function fundCall(w: World, period: number, amount: bigint): Call {
     currency: 'USDC' as const,
     amount,
   };
+  w.expected.set(cmd.idempotencyKey, { kind: 'fund', claimId: null, scope: cmd.scope, amount });
   return call(
     'fund',
+    posted(cmd.idempotencyKey, cmd.scope),
     () => w.ledger.fundAllowance(cmd),
     () => w.ledger.fundAllowance({ ...cmd, amount: amount + 1n }),
   );
@@ -154,6 +174,8 @@ function postingCall(w: World, op: 'reserve' | 'settle' | 'release', claim: numb
     currency: 'USDC' as const,
     amount,
   };
+  const { claimId, scope } = cmd;
+  w.expected.set(cmd.idempotencyKey, { kind: op, claimId, scope, amount });
   const post = (kind: typeof op) => {
     if (kind === 'reserve') return w.ledger.reserveClaim(cmd);
     return kind === 'settle' ? w.ledger.settleClaim(cmd) : w.ledger.releaseClaim(cmd);
@@ -162,6 +184,7 @@ function postingCall(w: World, op: 'reserve' | 'settle' | 'release', claim: numb
   const other = op === 'settle' ? 'release' : 'settle';
   return call(
     op,
+    posted(cmd.idempotencyKey, scope),
     () => post(op),
     () => post(other),
   );
@@ -174,8 +197,20 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
     currentScope: at(w.scopes, op.current),
     adjustmentReason: op.reason,
   };
+  const id = `${cmd.claimId}:${cmd.partnerPayoutId}`;
+  const restores = op.current === at(CLAIMS, op.claim).period;
+  const keys = restores ? [`refund:${id}`, `restore:${id}`] : [`refund:${id}`];
   const reversal = call(
     'reverse',
+    {
+      identity: `reverse:${id}`,
+      footprint: [
+        ...keys.flatMap((key) => [`key:${key}`, `txn:${key}`]),
+        `transition:${cmd.claimId}:partner_reversed`,
+        `adjustment:${id}`,
+        `scope:${at(w.scopes, at(CLAIMS, op.claim).period)}`,
+      ],
+    },
     () => w.ledger.reverseClaim(cmd),
     () =>
       w.ledger.reverseClaim({
@@ -183,7 +218,8 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
         adjustmentReason: op.reason === 'other' ? 'bank_return' : 'other',
       }),
   );
-  // The reason is stored only in a post-settlement adjustment row, not for a live reversal.
+  // OPEN DECISION (no ADR yet): should a live reversal retried with another reason be refused?
+  // Its reason is not stored, so today it replays; only a post-settlement adjustment keeps one.
   const conflictDetectable = (rows: ReadonlySet<string>): boolean =>
     [...rows].some(
       (row) =>
@@ -195,17 +231,26 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
 }
 
 function fxAdjustCall(w: World, op: Extract<SimpleOp, { op: 'fxAdjust' }>): Call {
+  const claim = at(CLAIMS, op.claim);
   const cmd = {
     claimId: at(w.claimIds, op.claim),
     partnerPayoutId: `payout-${op.payout}`,
-    amount: op.amount,
+    // Above the claim amount is a malformed request, which the generator does not make.
+    amount: op.amount < claim.amount ? op.amount : claim.amount,
   };
+  const key = `fx:${cmd.claimId}:${cmd.partnerPayoutId}`;
+  const scope = at(w.scopes, claim.period);
+  const expected = { kind: 'fx_adjustment', claimId: cmd.claimId, scope, amount: cmd.amount };
   return call(
     'fxAdjust',
+    { ...posted(key, scope), onApplied: () => w.expected.set(key, expected) },
     () => w.ledger.recordFxAdjustment(cmd),
     () => w.ledger.recordFxAdjustment({ ...cmd, amount: cmd.amount + 1n }),
   );
 }
+
+/** A record with no posting: its identity is also the signature of the row it writes. */
+const stored = (identity: string): Extra => ({ identity, footprint: [identity] });
 
 function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 'rate' }>): Call {
   const claimId = at(w.claimIds, op.claim);
@@ -215,6 +260,7 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
       w.ledger.recordFxTerms({ claimId, terms, ratePaisePerUsdc: rate });
     return call(
       'terms',
+      stored(`terms:${claimId}`),
       () => record(op.rate),
       () => record(op.rate + 1n),
     );
@@ -225,6 +271,7 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
       w.ledger.recordConfirmedRate({ claimId, idempotencyKey, ratePaisePerUsdc: rate });
     return call(
       'rate',
+      stored(`rate:${claimId}:${idempotencyKey}`),
       () => record(op.rate),
       () => record(op.rate + 1n),
     );
@@ -237,13 +284,26 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
     });
   return call(
     'quote',
+    stored(`quote:${quoteId}`),
     () => bind(op.rate),
     () => bind(op.rate + 1n),
   );
 }
 
 function eventCall(w: World, name: string, claim: number, event: ClaimEvent): Call {
-  return call(name, () => w.ledger.applyClaimEvent(at(w.claimIds, claim), event));
+  const claimId = at(w.claimIds, claim);
+  const transition = `transition:${claimId}:${event.type}`;
+  const apply = () => w.ledger.applyClaimEvent(claimId, event);
+  // A reversal must go through `reverseClaim`; as a plain event it is a caller bug.
+  const refuseReversal = async (): Promise<Result> => {
+    await expect(apply()).rejects.toThrow(InvalidRequest);
+    return { ok: false };
+  };
+  return call(
+    name,
+    { footprint: [transition], transition },
+    event.type === 'partner_reversed' ? refuseReversal : apply,
+  );
 }
 
 /** A new call (fresh idempotency key) for one op that is not a repeat of an earlier one. */
@@ -261,6 +321,7 @@ export function freshCall(w: World, op: Exclude<SimpleOp, { back: number }>): Ca
       };
       return call(
         'open',
+        stored(`claim:${record.claimId}`),
         () => w.ledger.openClaim(record),
         () => w.ledger.openClaim({ ...record, amount: amount + 1n }),
       );
