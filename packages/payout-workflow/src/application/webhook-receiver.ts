@@ -9,20 +9,14 @@ import {
   type WebhookEvent,
   type WebhookVerifyError,
 } from '@allowance-vault/mock-partner';
-import {
-  ServiceError,
-  WorkflowExecutionAlreadyStartedError,
-  WorkflowIdReusePolicy,
-  WorkflowNotFoundError,
-  type WorkflowClient,
-} from '@temporalio/client';
+import { ServiceError, WorkflowNotFoundError, type WorkflowClient } from '@temporalio/client';
 import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
 import {
   PAYOUT_TASK_QUEUE,
   payoutWorkflowId,
-  reversalWorkflowId,
+  startReversalWorkflow,
 } from '../infrastructure/temporal.js';
-import { partnerEventSignal, reversalWorkflow, type PartnerEvent } from './workflows.js';
+import { partnerEventSignal, type PartnerEvent } from './workflows.js';
 
 /** A claim id is a hyphenated UUID, the same shape the ledger enforces. */
 const CLAIM_ID_PATTERN =
@@ -225,22 +219,15 @@ async function startReversal(
   reason: ReversalReason,
 ): Promise<WebhookResult> {
   try {
-    await deps.workflows.start(reversalWorkflow, {
-      workflowId: reversalWorkflowId(payoutId),
+    await startReversalWorkflow(deps.workflows, {
+      claimId,
+      payoutId,
+      reason,
       taskQueue,
-      workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
-      args: [
-        {
-          claimId,
-          payoutId,
-          reason,
-          ...(deps.timing !== undefined ? { timing: deps.timing } : {}),
-        },
-      ],
+      ...(deps.timing !== undefined ? { timing: deps.timing } : {}),
     });
     return { status: 200 };
   } catch (error) {
-    if (error instanceof WorkflowExecutionAlreadyStartedError) return { status: 200 };
     if (error instanceof ServiceError) return { status: 502 };
     throw error;
   }

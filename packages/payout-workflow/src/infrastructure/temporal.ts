@@ -13,7 +13,11 @@ import {
   type ReversalActivityDeps,
 } from '../application/activities.js';
 import { parsePayoutClaim } from '../application/payout-claim.js';
-import { payoutWorkflow } from '../application/workflows.js';
+import {
+  payoutWorkflow,
+  reversalWorkflow,
+  type ReversalWorkflowInput,
+} from '../application/workflows.js';
 import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
 
 export const PAYOUT_TASK_QUEUE = 'payouts';
@@ -23,6 +27,32 @@ export const payoutWorkflowId = (claimId: string): string => `payout-${claimId}`
 
 /** One reversal workflow per payout id: duplicate `payout.reversed` webhooks map to one workflow. */
 export const reversalWorkflowId = (payoutId: string): string => `reversal-${payoutId}`;
+
+export interface ReversalStartInput extends ReversalWorkflowInput {
+  readonly taskQueue?: string;
+}
+
+/**
+ * Starts `reversal-<payoutId>`, the one way a reversal is started (webhook and reconciliation).
+ * `already` when it is running or has finished; a failed one may be started again.
+ */
+export async function startReversalWorkflow(
+  client: WorkflowClient,
+  { taskQueue = PAYOUT_TASK_QUEUE, ...input }: ReversalStartInput,
+): Promise<'started' | 'already'> {
+  try {
+    await client.start(reversalWorkflow, {
+      workflowId: reversalWorkflowId(input.payoutId),
+      taskQueue,
+      workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+      args: [input],
+    });
+    return 'started';
+  } catch (error) {
+    if (error instanceof WorkflowExecutionAlreadyStartedError) return 'already';
+    throw error;
+  }
+}
 
 /** The workflow source the worker bundles for the sandbox. */
 export const workflowsPath: string = fileURLToPath(

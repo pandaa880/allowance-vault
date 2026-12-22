@@ -77,7 +77,8 @@ function lineFindings(
     if (line.amount !== amount) found.push(report('amount_mismatch'));
     if (line.currency !== currency) found.push(report('currency_mismatch'));
     if (line.type === 'reversal' && !hasRefund(claim, line.payoutId)) {
-      found.push(report('reversal_not_booked'));
+      const { reason } = line;
+      found.push({ ...report('reversal_not_booked'), ...(reason && { reason }) });
     }
     return found;
   });
@@ -86,9 +87,9 @@ function lineFindings(
 /** Whether the money the partner moved is what the ledger thinks happened to the claim. */
 function bookingFindings(claim: ClaimFacts, lines: readonly StatementEntry[]): Finding[] {
   const report = about(claim, lines);
+  // A reversal line shows a payment too: its payout line may be older than the lookback.
   if (claim.status.state === 'failed') {
-    const paid = lines.filter((line) => line.type === 'payout');
-    return distinctIds(paid).map((id) => report('paid_but_failed', id));
+    return distinctIds(lines).map((id) => report('paid_but_failed', id));
   }
   return claim.payouts.length === 0 ? distinctIds(lines).map((id) => report('not_booked', id)) : [];
 }
@@ -211,6 +212,7 @@ const sortKey = (f: Finding): string =>
     f.kind,
     f.statementAmount?.toString() ?? '',
     f.statementCurrency ?? '',
+    f.reason ?? '',
   ]);
 
 /** Drops repeats (a payout line and its reversal can say the same) and fixes the order. */
@@ -240,6 +242,7 @@ const lineKey = (line: StatementEntry): string =>
     line.at,
     line.amount.toString(),
     line.currency,
+    line.reason ?? '',
   ]);
 
 /**
@@ -267,7 +270,8 @@ export function reconcile(
     unmatched.delete(claim.record.claimId);
     const found = claimFindings(claim, own, repeated, window);
     if (!isReported(claim, own, window)) {
-      findings.push(...found.filter((f) => ALWAYS_REPORTED.has(f.kind)));
+      // With all the claim's other problems: a reversal reported alone would look safe to start.
+      if (found.some((f) => ALWAYS_REPORTED.has(f.kind))) findings.push(...found);
       continue;
     }
     findings.push(...found);

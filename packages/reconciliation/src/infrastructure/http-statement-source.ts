@@ -1,4 +1,5 @@
 import { PARTNER_PAYOUT_ID_PATTERN } from '@allowance-vault/ledger';
+import { REVERSAL_REASONS } from '@allowance-vault/mock-partner';
 import { z } from 'zod';
 import type { StatementSource } from '../application/run-reconciliation.js';
 import type { StatementEntry } from '../domain/report.js';
@@ -21,15 +22,20 @@ const fields = {
 
 const statementLine = z.discriminatedUnion('type', [
   z.object({ type: z.literal('payout'), status: z.literal('paid'), ...fields }),
-  z.object({ type: z.literal('reversal'), status: z.literal('reversed'), ...fields }),
+  z.object({
+    type: z.literal('reversal'),
+    status: z.literal('reversed'),
+    reason: z.enum(REVERSAL_REASONS),
+    ...fields,
+  }),
 ]);
 
 function parseLine(text: string, number: number): StatementEntry {
   try {
-    const { type, payoutId, reference, amount, currency, at } = statementLine.parse(
-      JSON.parse(text),
-    );
-    return { type, payoutId, reference, amount, currency, at };
+    const parsed = statementLine.parse(JSON.parse(text));
+    const { type, payoutId, reference, amount, currency, at } = parsed;
+    const entry = { type, payoutId, reference, amount, currency, at };
+    return parsed.type === 'reversal' ? { ...entry, reason: parsed.reason } : entry;
   } catch (cause) {
     throw new StatementError(`statement line ${number} is malformed`, { cause });
   }
