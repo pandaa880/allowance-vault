@@ -5,8 +5,10 @@ spending categories, time-locked releases, a guardian for large claims, and rece
 Family members don't need SOL to claim.
 
 > **Status (Dec 2026):** slice 1 released as `v0.1.0`: the off-chain payout path (ledger, payout
-> workflow, mock partner) is built and tested. The Solana program is still Anchor's template.
-> Devnet and test tokens only. The INR payout partner is a mock; nothing here moves real money.
+> workflow, mock partner) is built and tested. Slice 2 (webhooks, reversals, FX quote and hold,
+> reconciliation, property tests) is built and tested but not yet released. The Solana program is
+> still Anchor's template. Devnet and test tokens only. The INR payout partner is a mock; nothing
+> here moves real money.
 
 ## How it works
 A claim names one of two payout routes, under the same caps, periods and guardian:
@@ -87,24 +89,82 @@ sequenceDiagram
 - **The tests stop the worker, not the infrastructure:** losing the Temporal server, losing
   Postgres, or a network split between them is not tested. Waiting windows are shortened to
   seconds in tests.
-- Webhooks (slice 2), clock skew and load.
+- Webhooks (added in slice 2), clock skew and load.
 
 **Tested by** 12 integration tests on a real Temporal dev server and Postgres
 ([`exactly-once.test.ts`](packages/payout-workflow/test/integration/exactly-once.test.ts)),
 including one that force-kills the worker process (SIGKILL) right after the partner has taken the
 money.
 
+## Slice 2: rates, reversals and checking the books
+Paying once is not enough. The rupee rate can move before the partner pays. A paid payout can come
+back. Our books and the partner's can still disagree.
+
+```mermaid
+flowchart TD
+  Q[Quote bound to the claim] --> B{New rate within 1% of the confirmed rate?}
+  B -- yes --> P[Pay the partner with that quote]
+  B -- no --> H[Hold: nothing is sent]
+  H -- reconfirm --> Q
+  H -- decline or 24 h --> F[Release the reserve]
+  P --> W[Signed webhooks and polling]
+  W -- reversed --> R[ReversalWorkflow books the refund]
+  S[Partner statement] --> C[Reconciliation report]
+  L[Ledger] --> C
+  C -- "--apply" --> A[Settle verified matches, start missed reversals]
+```
+
+- **Webhooks.** The mock partner signs them (Standard Webhooks, HMAC). The receiver checks the
+  signature and that the claim, amount and currency match. A webhook is a hint: after `paid`, the
+  workflow still asks the partner, and checks that the payout used the bound quote.
+- **FX quote and hold** ([ADR 0014](docs/adr/0014-fx-quote-policy.md), L5). The family's confirmed
+  rate sets a band: a new rate may be at most 1% worse. An expired quote is replaced. Outside the
+  band the claim is held until the family reconfirms or declines, or 24 hours pass.
+- **Reversals** ([ADR 0012](docs/adr/0012-ledger-model.md)). One workflow per reversed payout. The
+  refund is booked once, in one database transaction. The month's cap is given back only if that
+  period is still open. If the payout is not booked yet, the workflow waits.
+- **Reconciliation.** `pnpm reconcile --from <time> --to <time>` compares the ledger with the
+  partner's statement and names each mismatch (markdown or JSON). It writes nothing. With
+  `--apply` it settles matches that have a verified receipt and starts reversals we missed. It
+  posts no money itself.
+- **Property tests** (fast-check) run random call sequences against the real ledger. After every
+  step: at most one settle per claim, the journal balances and only grows, money is conserved, and
+  replays and refused calls write nothing.
+
+Run the reconciliation demo (needs only Postgres). It works in a throwaway database: two paid
+claims, one with a wrong amount at the mock partner. The report names it, and `--apply` settles
+only the other one.
+```sh
+pnpm install
+docker compose up -d --wait
+cd packages/reconciliation && pnpm demo
+```
+
+**What is mock or not proven:**
+- **The partner is a mock,** and so are its rates. There is no UI for the family to confirm a rate.
+- **No worker or server entry point.** The workflows and the webhook receiver are libraries that
+  the tests wire up. `--apply` needs a running worker to book a reversal.
+- **`--apply` has not been run against a deployed Temporal server.** Its tests use a local
+  Temporal test server.
+- **A partner must report a spent quote as used,** never as expired. "Expired" is read as proof
+  that nothing was debited, and the workflow then pays again with a new quote.
+- **Extra USDC debits** can be recorded in the ledger (`fx_adjustment`), but no workflow does so
+  yet. The mock always debits the reserved amount.
+- **The statement has a lookback** (24 hours by default). A payout that stays pending longer than
+  that is seen on the statement by no run.
+
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
-2. **Failure catalogue, FX and reversals.**
+2. **Webhooks, FX, reversals and reconciliation** (off-chain). Built; not yet released.
 3. **Real chain:** Anchor program, wallet route, indexer.
 4. **Product and hosted demo** on devnet.
 
 ## Repo layout
 ```text
-packages/ledger/            double-entry Postgres ledger, claim status history
-packages/payout-workflow/   Temporal payout workflow (one per claim)
-packages/mock-partner/      mock licensed payout partner with fault knobs and signed webhooks
+packages/ledger/            double-entry Postgres ledger, claim status history, FX terms and quotes
+packages/payout-workflow/   Temporal payout and reversal workflows, webhook receiver
+packages/mock-partner/      mock licensed payout partner: quotes, statements, signed webhooks, faults
+packages/reconciliation/    ledger-vs-statement report, apply mode, demo
 packages/events/            ClaimReleased contract and a fake source (the indexer replaces it in slice 3)
 programs/allowance-vault/   Anchor program (template until slice 3)
 app/                        web app (slice 4)
