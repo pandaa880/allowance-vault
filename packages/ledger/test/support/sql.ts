@@ -65,6 +65,66 @@ export const inspect = {
   unlockAll: 'SELECT pg_advisory_unlock_all()',
 } as const;
 
+/**
+ * The world's transactions, found by claim, by account scope, or by idempotency key (`$3`, text[]:
+ * every key the run can have used, so the lookup stays on the primary key).
+ */
+const worldTxns = `WITH txns AS (
+    SELECT id FROM ledger.transactions WHERE claim_id = ANY($2::uuid[])
+    UNION
+    SELECT e.txn_id FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE a.scope = ANY($1::text[])
+    UNION
+    SELECT txn_id FROM ledger.idempotency_keys WHERE key = ANY($3::text[]))`;
+
+/**
+ * Reads for the command-sequence properties. A "world" is the scopes (`$1`, text[]) and claims
+ * (`$2`, uuid[]) one run owns; other test files write to the same database in parallel.
+ */
+export const world = {
+  /**
+   * Every ledger row the world owns, as `table row-as-json`, so "no row changed" is a set
+   * comparison. `$3` is the LIKE pattern of the run's own idempotency keys.
+   */
+  rows: `${worldTxns}
+    SELECT 'scopes ' || to_jsonb(r)::text AS row FROM ledger.scopes r WHERE r.scope = ANY($1::text[])
+    UNION ALL SELECT 'accounts ' || to_jsonb(r)::text FROM ledger.accounts r
+      WHERE r.scope = ANY($1::text[])
+    UNION ALL SELECT 'transactions ' || to_jsonb(r)::text FROM ledger.transactions r
+      WHERE r.id IN (SELECT id FROM txns)
+    UNION ALL SELECT 'journal_entries ' || to_jsonb(r)::text FROM ledger.journal_entries r
+      WHERE r.txn_id IN (SELECT id FROM txns)
+    UNION ALL SELECT 'idempotency_keys ' || to_jsonb(r)::text FROM ledger.idempotency_keys r
+      WHERE r.txn_id IN (SELECT id FROM txns) OR r.key = ANY($3::text[])
+    UNION ALL SELECT 'claims ' || to_jsonb(r)::text FROM ledger.claims r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_transitions ' || to_jsonb(r)::text FROM ledger.claim_transitions r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'post_settlement_adjustments ' || to_jsonb(r)::text
+      FROM ledger.post_settlement_adjustments r WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_fx_terms ' || to_jsonb(r)::text FROM ledger.claim_fx_terms r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_confirmed_rates ' || to_jsonb(r)::text
+      FROM ledger.claim_confirmed_rates r WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_quotes ' || to_jsonb(r)::text FROM ledger.claim_quotes r
+      WHERE r.claim_id = ANY($2::uuid[])`,
+  /**
+   * Every transaction of the world with its idempotency key and entries. Outer joins, so a
+   * transaction with no entry or no key still shows up.
+   */
+  entries: `${worldTxns}
+    SELECT t.id::text AS txn_id, t.kind AS txn_kind, t.claim_id::text AS claim_id, k.key,
+      a.scope, a.kind AS account, a.currency, e.direction, e.amount_base_units::text AS amount
+    FROM ledger.transactions t
+    LEFT JOIN ledger.idempotency_keys k ON k.txn_id = t.id
+    LEFT JOIN ledger.journal_entries e ON e.txn_id = t.id
+    LEFT JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.id IN (SELECT id FROM txns)`,
+  /** $1 claim ids. Each claim's status history, oldest first. */
+  transitions: `SELECT claim_id::text AS claim_id, seq, from_state, event, to_state
+    FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[]) ORDER BY claim_id, seq`,
+} as const;
+
 /** Statements the guards must reject or survive. Each is a test case of its own. */
 export const attacks = {
   /** Every way to change or erase history, on every ledger table. */
