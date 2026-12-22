@@ -72,7 +72,7 @@ export interface PayoutStore {
 
   /**
    * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep four
-   * steps atomic: the expiry check, the already-used check (in that order), consuming the quote and
+   * steps atomic: the already-used check, the expiry check (in that order), consuming the quote and
    * saving the payout. A refusal or a throw changes nothing: no payout, quote still unconsumed.
    * Throws for an unknown quote or a payout id that already exists.
    */
@@ -110,7 +110,13 @@ export interface PayoutEventSink {
   publish(payout: Payout): void;
 }
 
-/** Partner-neutral port consumed by payout workflows (events added in a later PR). */
+/**
+ * Partner-neutral port consumed by payout workflows (events added in a later PR).
+ *
+ * Rule for every partner (ADR 0014): a quote a payout has spent is reported as used, never as
+ * `quote_expired`, even after its expiry. Callers read `quote_expired` as proof that nothing was
+ * debited for that quote, and pay again with a new one.
+ */
 export interface PartnerPort {
   readonly capabilities: PartnerCapabilities;
   submit(intent: SubmitPayoutIntent): Promise<Result<SubmitPayoutResult, SubmitError>>;

@@ -95,6 +95,17 @@ stateDiagram-v2
   failed --> [*]
 ```
 
+**Note (2026-12-22, implementation):** `reconfirm` is a Temporal **Update**, not a signal. It
+carries the rate the family was shown; another rate is rejected with the current rate, and a claim
+that is not held is rejected as not held. The Update resolves only after the new rate is recorded
+and the hold is left, and fails if that fails. `decline` stays a signal. A `quote_expired` on a resubmit (claim
+`payout_unknown`) re-quotes inside the band and stops for a human outside it.
+
+**Partner rule (2026-12-22):** a partner must report a spent quote as used (`quote_already_used`),
+never as `quote_expired`, even after its expiry. `quote_expired` is read as proof that nothing was
+debited for that quote, and the workflow then pays again with a new one. A partner that cannot
+promise this cannot be integrated without changing the re-quote step.
+
 ## Consequences
 - **Easier:** the family sees a price before money leaves; the sender's risk is bounded by the quote
   band plus the time to pay; holds happen only when the price really moves, not because our pipeline

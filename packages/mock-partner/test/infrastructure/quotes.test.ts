@@ -61,9 +61,26 @@ describe('quotes on POST /payouts', () => {
     expect(after.ratePaisePerUsdc).toBe('8955');
 
     // The first quote is still honoured at its own rate.
-    const res = await postPayout(app, payoutBody('claim-q2', { quoteId: 'qt_mock_1' }), 'key-q2');
+    const res = await postPayout(app, payoutBody('claim-q2', { quoteId: before.id }), 'key-q2');
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ quoteId: 'qt_mock_1', targetAmount: '84690' });
+    expect(await res.json()).toMatchObject({ quoteId: before.id, targetAmount: '84690' });
+  });
+
+  it('default quote ids are not repeated by a restarted partner', async () => {
+    const first = await createQuoteId(makePartner().app);
+    const afterRestart = await createQuoteId(makePartner().app);
+    expect(afterRestart).not.toBe(first);
+  });
+
+  it('a spent quote is reported as used, not expired, so the caller never re-quotes it', async () => {
+    const { app, setClock } = makePartner();
+    const id = await createQuoteId(app);
+    const spent = await postPayout(app, payoutBody('claim-spent', { quoteId: id }), 'key-a');
+    expect(spent.status).toBe(201);
+
+    setClock(START + 60_000);
+    const again = await postPayout(app, payoutBody('claim-spent', { quoteId: id }), 'key-b');
+    expect(await again.json()).toMatchObject({ error: { code: 'quote_already_used' } });
   });
 
   it('Q3 a quote is good at expiresAt - 1 and refused at expiresAt, with nothing debited', async () => {
@@ -279,13 +296,13 @@ describe('quotes on POST /payouts', () => {
       'k-b',
     );
     expect(mismatch.status).toBe(400);
-    // Expired and already used: the expiry (422) is reported before the reuse (409).
+    // Expired and already used: the reuse (409) is reported before the expiry (422).
     const expiredAndUsed = await postPayout(
       app,
       payoutBody('claim-q11c', { quoteId: spent }),
       'k-c',
     );
-    expect(expiredAndUsed.status).toBe(422);
+    expect(expiredAndUsed.status).toBe(409);
     expect(
       (await postPayout(app, payoutBody('claim-q11d', { quoteId: 'qt_nope' }), 'k-d')).status,
     ).toBe(404);
@@ -376,10 +393,10 @@ describe('quotes on POST /payouts', () => {
     ]);
     expect(outcomes).toEqual(['saved', 'quote_already_used']);
     expect(await partner.store.findPayoutById('po_b')).toBeUndefined();
-    // Spent and expired: the store reports the expiry first.
+    // Spent and expired: the store reports the use first.
     const late = { id: quote.id, nowMs: START + 60_000 };
     expect(await partner.store.savePayout(makePayout({ id: 'po_c' }), { quote: late })).toBe(
-      'quote_expired',
+      'quote_already_used',
     );
   });
 
