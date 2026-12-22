@@ -14,7 +14,7 @@ import {
   OverRestored,
   UnbalancedTransaction,
 } from '../../src/domain/errors.js';
-import { err } from '../../src/domain/result.js';
+import { err, ok } from '../../src/domain/result.js';
 
 // No database: the repository fails the way the real one does, so these tests pin only how the
 // use case turns failures into results. The pg integration tests cover the same paths for real.
@@ -122,6 +122,53 @@ describe('claim inputs are validated before the repository is used', () => {
   it('openClaim refuses a zero amount', async () => {
     const claim = { claimId: randomUUID(), scope: 'p1', currency: 'USDC', amount: 0n };
     await expect(ledgerOver(unreachable).openClaim(claim)).rejects.toBeInstanceOf(InvalidRequest);
+  });
+});
+
+describe('claimRecord', () => {
+  const claim = {
+    claimId: '0b9d6c1e-4f3a-4a8e-9a51-1f2e3d4c5b6a',
+    scope: 'period-1',
+    currency: 'USDC',
+    amount: 1_234_567n,
+  } as const;
+
+  const repoReturning = (found: typeof claim | undefined): LedgerRepository => ({
+    withTransaction: (work) =>
+      work({
+        lockScopes: () => Promise.resolve(),
+        claimIdempotencyKey: () => Promise.resolve({ outcome: 'claimed' }),
+        findIdempotencyKey: () => Promise.resolve(undefined),
+        insertTransaction: () => Promise.resolve(),
+        scopeTotals: () => Promise.resolve({}),
+        lockClaim: () => Promise.resolve(),
+        insertClaim: () => Promise.resolve('inserted'),
+        findClaim: () => Promise.resolve(found),
+        latestClaimTransition: () => Promise.resolve(undefined),
+        insertClaimTransition: () => Promise.resolve(),
+        claimReservedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+        claimReleasedTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+        claimFxTotals: () => Promise.resolve({ debits: 0n, credits: 0n }),
+        insertPostSettlementAdjustment: () => Promise.resolve(),
+        findPostSettlementAdjustment: () => Promise.resolve(undefined),
+        listPostSettlementAdjustments: () => Promise.resolve([]),
+      }),
+  });
+
+  it('returns the stored claim record', async () => {
+    expect(await ledgerOver(repoReturning(claim)).claimRecord(claim.claimId)).toEqual(ok(claim));
+  });
+
+  it('returns UnknownClaim when the claim was never opened', async () => {
+    expect(await ledgerOver(repoReturning(undefined)).claimRecord(claim.claimId)).toEqual(
+      err({ kind: 'UnknownClaim', claimId: claim.claimId }),
+    );
+  });
+
+  it('throws InvalidRequest for a malformed claim id before the repository is used', async () => {
+    await expect(ledgerOver(unreachable).claimRecord('not-a-uuid')).rejects.toBeInstanceOf(
+      InvalidRequest,
+    );
   });
 });
 

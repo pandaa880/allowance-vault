@@ -6,7 +6,12 @@ import {
   type WorkflowClient,
 } from '@temporalio/client';
 import { Worker, type NativeConnection, type WorkflowBundleOption } from '@temporalio/worker';
-import { createPayoutActivities, type PayoutActivityDeps } from '../application/activities.js';
+import {
+  createPayoutActivities,
+  createReversalActivities,
+  type PayoutActivityDeps,
+  type ReversalActivityDeps,
+} from '../application/activities.js';
 import { parsePayoutClaim } from '../application/payout-claim.js';
 import { payoutWorkflow } from '../application/workflows.js';
 import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
@@ -16,12 +21,15 @@ export const PAYOUT_TASK_QUEUE = 'payouts';
 /** One workflow per claim: Temporal refuses a second start under the same id. */
 export const payoutWorkflowId = (claimId: string): string => `payout-${claimId}`;
 
+/** One reversal workflow per payout id: duplicate `payout.reversed` webhooks map to one workflow. */
+export const reversalWorkflowId = (payoutId: string): string => `reversal-${payoutId}`;
+
 /** The workflow source the worker bundles for the sandbox. */
 export const workflowsPath: string = fileURLToPath(
   new URL('../application/workflows.ts', import.meta.url),
 );
 
-export interface PayoutWorkerOptions extends PayoutActivityDeps {
+export interface PayoutWorkerOptions extends PayoutActivityDeps, ReversalActivityDeps {
   readonly connection: NativeConnection;
   readonly namespace?: string;
   readonly taskQueue?: string;
@@ -34,7 +42,7 @@ export function createPayoutWorker(options: PayoutWorkerOptions): Promise<Worker
   return Worker.create({
     connection,
     taskQueue,
-    activities: createPayoutActivities(options),
+    activities: { ...createPayoutActivities(options), ...createReversalActivities(options) },
     ...(namespace !== undefined ? { namespace } : {}),
     ...(workflowBundle ? { workflowBundle } : { workflowsPath }),
   });

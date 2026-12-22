@@ -7,7 +7,7 @@ import {
   type ClaimReleased,
   type FakeSourceKnobs,
 } from '@allowance-vault/events';
-import type { Ledger } from '@allowance-vault/ledger';
+import type { ClaimRecord, Ledger } from '@allowance-vault/ledger';
 import {
   createMockPartner,
   MockPartnerClient,
@@ -46,6 +46,7 @@ export const FAST: PayoutTiming = {
   submitTimeoutMs: 5_000,
   maxPollIntervalMs: 1_000,
   maxPayCalls: 3,
+  reversalRetryCapMs: 500,
 };
 
 /** A claim of an unequal, recognisable amount in a freshly funded period of its own. */
@@ -127,6 +128,8 @@ export interface ScenarioOptions {
   readonly partner: MockPartnerConfig;
   readonly timing?: Partial<PayoutTiming>;
   readonly knobs?: FakeSourceKnobs;
+  /** The period scope the reversal restores against; defaults to the claim's own scope. */
+  readonly currentScopeFor?: (claim: ClaimRecord) => string | Promise<string>;
   /** Runs after each pay call reached the partner (and before the caller sees the reply). */
   readonly afterPayCall?: (call: number) => Promise<void>;
   /** Pay calls (1-based) lost on the way: the partner never sees them, the caller gets an error. */
@@ -180,6 +183,7 @@ export function scenario(options: ScenarioOptions) {
         workflowBundle: bundle,
         ledger,
         partner: client,
+        currentScopeFor: options.currentScopeFor ?? ((claim) => claim.scope),
       }),
   };
 }

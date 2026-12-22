@@ -21,6 +21,8 @@ const worker = await createPayoutWorker({
   ledger: createPgLedger(createPgPool(setting('DATABASE_URL'))),
   // Longer than the test waits: the process is killed while this pay call is still open.
   partner: new MockPartnerClient({ baseUrl: setting('PARTNER_URL'), timeoutMs: 60_000 }),
+  // The child process always restores against the claim's own period.
+  currentScopeFor: (claim) => claim.scope,
 });
 process.stdout.write('ready\n');
 await worker.run();

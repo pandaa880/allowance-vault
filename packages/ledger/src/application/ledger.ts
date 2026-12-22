@@ -109,6 +109,8 @@ export interface Ledger {
     event: unknown,
   ): Promise<Result<TransitionOutcome, ClaimRejection | TransitionRejection>>;
   claimStatus(claimId: unknown): Promise<Result<ClaimView, ClaimRejection>>;
+  /** The claim's stored record (scope, currency, amount), or `UnknownClaim` when it was never opened. */
+  claimRecord(claimId: unknown): Promise<Result<ClaimRecord, ClaimRejection>>;
   /**
    * A partner reversed a payout. `paid → reversed` refunds the released amount and, when the
    * claim's period is still the caller's `currentScope`, restores it to the cap. After the claim
@@ -598,6 +600,15 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
       return repo.withTransaction(async (tx) => {
         if (!(await tx.findClaim(claimId))) return err({ kind: 'UnknownClaim', claimId });
         return ok(await currentView(tx, claimId));
+      });
+    },
+
+    claimRecord: async (claimIdInput) => {
+      const claimId = parseClaimId(claimIdInput);
+      return repo.withTransaction(async (tx) => {
+        const claim = await tx.findClaim(claimId);
+        if (!claim) return err({ kind: 'UnknownClaim', claimId });
+        return ok(claim);
       });
     },
 
