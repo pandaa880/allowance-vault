@@ -230,10 +230,8 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
         adjustmentReason: otherReason,
       }),
   );
-  // OPEN DECISION (no ADR yet): should a live reversal retried with another reason be refused?
-  // Its reason is not stored, so today it replays; only a post-settlement adjustment keeps one.
-  // The same decision covers a retry with another `currentScope`: it is not compared, so it replays
-  // whatever the first call restored.
+  // A live reversal retried with another reason or `currentScope` replays: see the L3 exception in
+  // docs/05-invariants.md. Only a post-settlement adjustment stores its reason and refuses another.
   const conflictDetectable = (rows: ReadonlySet<string>): boolean =>
     [...rows].some(
       (row) =>

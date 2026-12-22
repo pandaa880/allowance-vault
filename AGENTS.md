@@ -4,8 +4,9 @@
 
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status:** slice 1 (off-chain payout path) is released as `v0.1.0`; slice 2 (FX quotes,
-> reversals, reconciliation) is in progress on `develop`. The program still contains Anchor's
+> **Status:** slice 1 (off-chain payout path) is released as `v0.1.0`; slice 2 (webhooks,
+> reversals, FX quotes and hold, reconciliation, property tests) is built on `develop` and not yet
+> released. The program still contains Anchor's
 > template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
@@ -120,7 +121,8 @@ as decisions.
 programs/allowance-vault/   Anchor program (template sample until slice 3). tests/ = Rust LiteSVM tests.
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
-                            client (slice 3); ui (slice 4). See packages/README.md.
+                            reconciliation (slice 2, built); client (slice 3); ui (slice 4).
+                            See packages/README.md.
 docs/                       design docs, ADRs, threat model, invariants.
 .github/workflows/ci.yml    TypeScript gates with Postgres; Rust fmt + clippy (library only).
 ```
