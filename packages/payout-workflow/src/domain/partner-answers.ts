@@ -69,12 +69,14 @@ const otherClaim = (payoutId: string, reference: string, claim: PayoutClaim): Pa
 });
 
 /**
- * `reversed` belongs to slice 2 (FR-23); until then it, like any status added later, needs a
- * human, not a guess.
+ * A `reversed` payout reads as `paid`: the payout did go out, and the reversal is booked separately
+ * by the `ReversalWorkflow`. Settling on a reversed answer lets the claim reach `paid` so the
+ * reversal (which only books after `paid`) can then refund it (R9). Any other status added later
+ * needs a human, not a guess.
  */
 function answerForStatus(status: Payout['status'], payoutId: string): PartnerAnswer {
-  if (status === 'paid' || status === 'failed' || status === 'pending') {
-    return { kind: status, payoutId };
+  if (status === 'paid' || status === 'failed' || status === 'pending' || status === 'reversed') {
+    return { kind: status === 'reversed' ? 'paid' : status, payoutId };
   }
-  return { kind: 'needs_attention', reason: `payout ${payoutId} is ${status}` };
+  return { kind: 'needs_attention', reason: `payout ${payoutId} is ${String(status)}` };
 }

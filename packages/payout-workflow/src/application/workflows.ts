@@ -1,9 +1,12 @@
 // Runs inside the Temporal workflow sandbox: deterministic code only. Imports are this SDK, pure
 // domain rules and types; all I/O happens in activities.
+import type { AdjustmentReason } from '@allowance-vault/ledger';
 import {
   ActivityFailure,
   ApplicationFailure,
+  condition,
   defineQuery,
+  defineSignal,
   log,
   proxyActivities,
   setHandler,
@@ -18,13 +21,14 @@ import {
   payoutIdOf,
   pollDelayMs,
   resolveTiming,
+  reversalDelayMs,
   type PartnerAnswer,
   type PayoutClaim,
   type PayoutResult,
   type PayoutTiming,
   type PayoutView,
 } from '../domain/payout.js';
-import type { PayoutActivities } from './activities.js';
+import type { PayoutActivities, ReversalActivities, ReversalRefusal } from './activities.js';
 
 export interface PayoutWorkflowInput {
   readonly claim: PayoutClaim;
@@ -32,6 +36,22 @@ export interface PayoutWorkflowInput {
 }
 
 export const payoutStatusQuery = defineQuery<PayoutView>('status');
+
+/** A webhook the receiver verified. Only a definite answer can arrive here; it is trusted like a
+ * signed partner reply, so a paid event may set `receiptVerified` (S2). */
+export interface PartnerEvent {
+  readonly kind: 'paid' | 'failed';
+  readonly payoutId: string;
+}
+
+export const partnerEventSignal = defineSignal<[PartnerEvent]>('partnerEvent');
+
+export interface ReversalWorkflowInput {
+  readonly claimId: string;
+  readonly payoutId: string;
+  readonly reason: AdjustmentReason;
+  readonly timing?: Partial<PayoutTiming>;
+}
 
 /** Ledger calls retry on infrastructure errors (idempotency keys make that safe). */
 const LEDGER_RETRY = { initialInterval: '200ms', maximumInterval: '10s' } as const;
@@ -114,6 +134,10 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
     stuck: false,
   };
   setHandler(payoutStatusQuery, () => view);
+  let signalled: PartnerEvent | null = null;
+  setHandler(partnerEventSignal, (event: PartnerEvent) => {
+    signalled = event;
+  });
   const update = (patch: Partial<PayoutView>): void => {
     view = { ...view, ...patch };
   };
@@ -131,6 +155,14 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
     },
 
     enquire: (): Promise<PartnerAnswer> => answerOf(() => activities.enquirePayout(claim)),
+
+    hasSignal: (): boolean => signalled !== null,
+    peekSignal: (): PartnerEvent | null => signalled,
+    consumeSignal: (): PartnerEvent | null => {
+      const event = signalled;
+      signalled = null;
+      return event;
+    },
 
     /** Records `payout_unknown` once, then warns once if it lasts past the stuck limit (OQ-13). */
     async markUnknown(reason: string): Promise<void> {
@@ -152,7 +184,8 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
 
 /**
  * Asks or pays first, then loops until the partner gives a definite answer. Never pays again on an
- * unknown; pays again only on a `not_found` past the window, within the pay-call budget.
+ * unknown; pays again only on a `not_found` past the window, within the pay-call budget. A verified
+ * webhook signal replaces a non-definite poll or pay answer, and wakes the poll wait early.
  */
 async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<PayoutResult> {
   const { claim, timing } = run;
@@ -160,14 +193,26 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
   let submittedAtMs = Date.now();
   let polls = 0;
   let payoutSeen = false;
+  let receiptVerified = false;
 
   for (;;) {
+    // A signed answer replaces a non-definite one; a definite answer from the partner's own reply is
+    // kept (the receiver raises a contradiction instead), and so is `needs_attention`, which only a
+    // human may resolve. A paid answer that came from the signal is
+    // the only one allowed to mark the receipt verified.
+    const signalled = run.peekSignal();
+    if (signalled !== null && !isDefinite(answer) && answer.kind !== 'needs_attention') {
+      run.consumeSignal();
+      answer = { kind: signalled.kind, payoutId: signalled.payoutId };
+      receiptVerified = signalled.kind === 'paid';
+    }
+
     const payoutId = payoutIdOf(answer);
     if (payoutId !== null) {
       payoutSeen = true;
       run.update({ payoutId });
     }
-    if (answer.kind === 'paid') return settle(run, answer.payoutId);
+    if (answer.kind === 'paid') return settle(run, answer.payoutId, receiptVerified);
     if (answer.kind === 'failed') return release(run, answer.payoutId);
 
     const step = nextStep(answer, {
@@ -194,20 +239,32 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
       answer = await run.pay();
       submittedAtMs = Date.now();
       polls = 0;
+      receiptVerified = false;
       continue;
     }
-    await sleep(pollDelayMs(timing, polls));
+    // Sleep until the next poll or a partner signal, whichever comes first.
+    await condition(() => run.hasSignal(), pollDelayMs(timing, polls));
     polls += 1;
+    const event = run.consumeSignal();
+    if (event !== null) {
+      answer = { kind: event.kind, payoutId: event.payoutId };
+      receiptVerified = event.kind === 'paid';
+      continue;
+    }
     answer = await run.enquire();
+    receiptVerified = false;
   }
 }
 
-async function settle(run: Run, payoutId: string): Promise<PayoutResult> {
+const isDefinite = (answer: PartnerAnswer): boolean =>
+  answer.kind === 'paid' || answer.kind === 'failed';
+
+async function settle(run: Run, payoutId: string, receiptVerified: boolean): Promise<PayoutResult> {
   run.update({ phase: 'settling' });
   await run.ledger.applyClaimEvent(run.claim.claimId, {
     type: 'partner_paid',
     // A poll or a pay-call answer is not signed; only a verified webhook may set this (S2).
-    receiptVerified: false,
+    receiptVerified,
   });
   await run.ledger.settleClaim(run.claim, payoutId);
   run.update({ phase: 'done' });
@@ -220,4 +277,57 @@ async function release(run: Run, payoutId: string): Promise<PayoutResult> {
   await run.ledger.releaseClaim(run.claim);
   run.update({ phase: 'done' });
   return { outcome: 'failed', payoutId, payCalls: run.view().payCalls };
+}
+
+/** Reversal booking (ADR 0011): re-open the funds and book the refund, once, idempotently. */
+const REVERSAL_RETRY_STATES: ReadonlySet<string> = new Set([
+  'requested',
+  'reserved',
+  'payout_unknown',
+  'fx_hold',
+]);
+
+/**
+ * True when the payout is simply not booked yet. `paid` with nothing released is the gap between
+ * the payout workflow recording the answer and posting the settle. Any other state with nothing
+ * released (a second payout id on a reversed claim) can never succeed.
+ */
+function notBookedYet(refusal: ReversalRefusal): boolean {
+  if (refusal.kind === 'IllegalTransition') return REVERSAL_RETRY_STATES.has(refusal.from);
+  return refusal.kind === 'ClaimNotReleased' && refusal.from === 'paid';
+}
+
+export async function reversalWorkflow(input: ReversalWorkflowInput): Promise<void> {
+  const resolved = resolveTiming(input.timing);
+  if (!resolved.ok) throw needsAttention(resolved.reason, NEEDS_ATTENTION.input);
+  const { claimId, payoutId, reason } = input;
+
+  const activities = proxyActivities<ReversalActivities>({
+    startToCloseTimeout: '30s',
+    retry: LEDGER_RETRY,
+  });
+
+  // The receiver already answered 2xx, so the partner will not resend: giving up on time would lose
+  // the refund. Past the window it warns once and keeps waiting.
+  const alertAt = Date.now() + resolved.timing.notFoundWindowMs;
+  let alerted = false;
+  for (let attempt = 0; ; attempt += 1) {
+    const outcome = await activities.reverseClaim({
+      claimId,
+      partnerPayoutId: payoutId,
+      adjustmentReason: reason,
+    });
+    if (outcome.ok) return;
+
+    // Anything but "not booked yet" (a different payout id, a failed payout) can never succeed.
+    if (!notBookedYet(outcome.refusal)) {
+      log.warn('reversal refused', { claimId, payoutId });
+      throw needsAttention(`reversal refused for ${claimId}`, NEEDS_ATTENTION.reversal);
+    }
+    if (!alerted && Date.now() >= alertAt) {
+      alerted = true;
+      log.warn('reversal still waiting for the payout to be booked', { claimId, payoutId });
+    }
+    await sleep(reversalDelayMs(resolved.timing, attempt));
+  }
 }

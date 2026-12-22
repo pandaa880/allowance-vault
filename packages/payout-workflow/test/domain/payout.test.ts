@@ -10,6 +10,7 @@ import {
   payoutKeys,
   pollDelayMs,
   resolveTiming,
+  reversalDelayMs,
   type PartnerAnswer,
   type PayContext,
   type PayoutClaim,
@@ -76,10 +77,11 @@ describe('nextStep', () => {
 });
 
 describe('where a run starts', () => {
-  it('a claim already paid, settled or failed is never paid again', () => {
+  it('a claim already paid, settled, failed or reversed is never paid again', () => {
     expect(alreadyHandled({ state: 'paid', receiptVerified: false })).toBe(true);
     expect(alreadyHandled({ state: 'settled' })).toBe(true);
     expect(alreadyHandled({ state: 'failed', reason: 'partner_failed' })).toBe(true);
+    expect(alreadyHandled({ state: 'reversed' })).toBe(true);
     expect(alreadyHandled({ state: 'payout_unknown' })).toBe(false);
   });
 
@@ -99,7 +101,8 @@ describe('answerToSubmit', () => {
     expect(submitReply('paid')).toEqual({ kind: 'paid', payoutId: 'po_1' });
     expect(submitReply('failed')).toEqual({ kind: 'failed', payoutId: 'po_1' });
     expect(submitReply('pending')).toEqual({ kind: 'pending', payoutId: 'po_1' });
-    expect(submitReply('reversed').kind).toBe('needs_attention');
+    // A reversed payout was paid: the reversal is booked separately (R9).
+    expect(submitReply('reversed')).toEqual({ kind: 'paid', payoutId: 'po_1' });
   });
 
   it('attack: a reply for another reference needs attention', () => {
@@ -184,6 +187,12 @@ describe('timing', () => {
     expect([0, 1, 2, 3, 1000].map((n) => pollDelayMs(timing, n))).toEqual([
       100, 200, 350, 350, 350,
     ]);
+  });
+
+  it('reversal delay doubles up to its own cap, one hour by default', () => {
+    const timing = { ...DEFAULT_TIMING, pollIntervalMs: 100, reversalRetryCapMs: 350 };
+    expect([0, 1, 2, 1000].map((n) => reversalDelayMs(timing, n))).toEqual([100, 200, 350, 350]);
+    expect(reversalDelayMs(DEFAULT_TIMING, 1000)).toBe(60 * 60_000);
   });
 
   it('isStuck turns true exactly at the limit', () => {

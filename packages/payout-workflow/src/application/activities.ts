@@ -4,8 +4,15 @@ import {
   UnbalancedTransaction,
   InvalidRequest as LedgerInvalidRequest,
   type ClaimEvent,
+  type ClaimRejection,
+  type ClaimRecord,
+  type ClaimState,
   type ClaimStatus,
   type Ledger,
+  type PostRejection,
+  type ReverseClaimInput,
+  type ReverseClaimResult,
+  type TransitionRejection,
 } from '@allowance-vault/ledger';
 import {
   InvalidRequest as PartnerInvalidRequest,
@@ -134,3 +141,79 @@ export function createPayoutActivities({ ledger, partner }: PayoutActivityDeps) 
 }
 
 export type PayoutActivities = ReturnType<typeof createPayoutActivities>;
+
+export interface ReversalActivityDeps {
+  readonly ledger: Ledger;
+  /** The scope the reversal restores against: the claim's period is no longer trustworthy inside a
+   * workflow, so the caller names it (S8, R5). */
+  readonly currentScopeFor: (claim: ClaimRecord) => string | Promise<string>;
+}
+
+/**
+ * What a refused reversal reduces to for the workflow. The ledger's full refusals carry bigint
+ * amounts (`releasedAfter`, `unusedAfter`, …) that JSON cannot serialise across the activity
+ * boundary; the workflow only decides "wait or stop" from the kind, so keep that and nothing else.
+ */
+export type ReversalRefusal =
+  | { readonly kind: 'IllegalTransition' | 'ClaimNotReleased'; readonly from: ClaimState }
+  | {
+      readonly kind: Exclude<
+        PostRejection['kind'] | ClaimRejection['kind'] | TransitionRejection['kind'],
+        'IllegalTransition' | 'ClaimNotReleased'
+      >;
+    };
+
+export type ReversalOutcome =
+  | { readonly ok: true; readonly value: ReverseClaimResult }
+  | { readonly ok: false; readonly refusal: ReversalRefusal };
+
+/** Adds the claim's state where the workflow needs it to tell "not yet" from "never". */
+async function reversalRefusalOf(
+  ledger: Ledger,
+  claimId: string,
+  refusal: PostRejection | ClaimRejection | TransitionRejection,
+): Promise<ReversalRefusal> {
+  if (refusal.kind === 'IllegalTransition') return { kind: refusal.kind, from: refusal.from };
+  if (refusal.kind !== 'ClaimNotReleased') return { kind: refusal.kind };
+  const view = await ledger.claimStatus(claimId);
+  return view.ok
+    ? { kind: refusal.kind, from: view.value.status.state }
+    : { kind: view.error.kind };
+}
+
+/**
+ * Books the reversal once, or says why not. `ClaimNotReleased` on a claim that reads `settled` may
+ * mean the settle and reconcile committed between the refusal and the status read, so it books once
+ * more. A second payout id on a reversed, settled claim is refused again and stays refused.
+ */
+async function bookReversal(ledger: Ledger, input: ReverseClaimInput): Promise<ReversalOutcome> {
+  const first = await ledger.reverseClaim(input);
+  if (first.ok) return { ok: true, value: first.value };
+  const refusal = await reversalRefusalOf(ledger, input.claimId, first.error);
+  if (refusal.kind !== 'ClaimNotReleased' || refusal.from !== 'settled') {
+    return { ok: false, refusal };
+  }
+  const second = await ledger.reverseClaim(input);
+  if (second.ok) return { ok: true, value: second.value };
+  return { ok: false, refusal: await reversalRefusalOf(ledger, input.claimId, second.error) };
+}
+
+export function createReversalActivities({ ledger, currentScopeFor }: ReversalActivityDeps) {
+  return {
+    /**
+     * Books the reversal. The current scope is resolved on every attempt, because the period can
+     * close while the workflow waits. Refusals are answers, not errors, stripped to their kind so
+     * the workflow decides whether to wait (payout not booked yet) or stop (a different payout id,
+     * a failed payout) without carrying bigint amounts over the boundary.
+     */
+    reverseClaim: (cmd: Omit<ReverseClaimInput, 'currentScope'>): Promise<ReversalOutcome> =>
+      finalOnBug(async () => {
+        const record = await ledger.claimRecord(cmd.claimId);
+        if (!record.ok) return { ok: false, refusal: { kind: 'UnknownClaim' } };
+        const currentScope = await currentScopeFor(record.value);
+        return bookReversal(ledger, { ...cmd, currentScope });
+      }),
+  };
+}
+
+export type ReversalActivities = ReturnType<typeof createReversalActivities>;

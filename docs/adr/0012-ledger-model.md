@@ -222,7 +222,7 @@ de-duplicates while the id is in its retention window, so the ledger keys below 
 |---|---|
 | `paid` | Transition the claim to `reversed`, post `released → refunded`, then post the restore entry. |
 | `settled` | Write a linked `post_settlement_adjustment` (existing reason codes, e.g. `bank_return` or `partner_recall`), then the same refund and restore postings. The claim stays `settled`. |
-| `reserved`, `payout_unknown` (not yet booked as `paid`) | The transition is refused. The workflow retries with backoff for a bounded time (default: the not-found window), then raises a reconciliation alert and stops. |
+| `reserved`, `payout_unknown` (not yet booked as `paid`) | The transition is refused. The workflow keeps retrying with exponential backoff (capped at 1 hour by default) and, once the window (default: the not-found window) has passed, raises one reconciliation alert and carries on. The partner got a 2xx and will not resend, so giving up loses the refund (decided 2026-12-22). |
 | `failed`, `reversed` (terminal, no payout booked or already reversed) | No retry. `reversed` is a no-op; `failed` raises a reconciliation mismatch alert (the partner reversed a payout we never booked) and stops. |
 
 ```mermaid

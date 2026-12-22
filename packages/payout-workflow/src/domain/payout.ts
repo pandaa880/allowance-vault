@@ -73,11 +73,16 @@ export function payoutIdOf(answer: PartnerAnswer): string | null {
 }
 
 /**
- * A claim already paid, settled or failed was handled by an earlier run (for example one whose
- * workflow history has since been deleted, so its id no longer blocks a new start): never pay again.
+ * A claim already paid, settled, failed or reversed was handled by an earlier run (for example one
+ * whose workflow history has since been deleted, so its id no longer blocks a new start): never pay
+ * again. `reversed` is terminal too: the payout happened and was later refunded by the
+ * `ReversalWorkflow`, so a new payout run must not reserve or pay it again (R11).
  */
 export const alreadyHandled = (status: ClaimStatus): boolean =>
-  status.state === 'paid' || status.state === 'settled' || status.state === 'failed';
+  status.state === 'paid' ||
+  status.state === 'settled' ||
+  status.state === 'failed' ||
+  status.state === 'reversed';
 
 /** What the ledger said about this run's reserve posting. */
 export type ReserveOutcome = 'created' | 'replayed' | 'refused';
@@ -105,6 +110,8 @@ export interface PayoutTiming {
   readonly submitTimeoutMs: number;
   /** Pay calls per claim, the first included; past it a `not_found` needs a human. */
   readonly maxPayCalls: number;
+  /** Longest wait between attempts of a reversal whose payout is not booked yet. */
+  readonly reversalRetryCapMs: number;
 }
 
 export const DEFAULT_TIMING: PayoutTiming = {
@@ -114,6 +121,7 @@ export const DEFAULT_TIMING: PayoutTiming = {
   stuckAfterMs: 30 * 60_000,
   submitTimeoutMs: 30_000,
   maxPayCalls: 3,
+  reversalRetryCapMs: 60 * 60_000,
 };
 
 /** Fills defaults; returns a reason when a value is not a positive finite number. */
@@ -124,6 +132,7 @@ const TIMING_KEYS = [
   'stuckAfterMs',
   'submitTimeoutMs',
   'maxPayCalls',
+  'reversalRetryCapMs',
 ] as const satisfies readonly (keyof PayoutTiming)[];
 
 export function resolveTiming(
@@ -149,6 +158,10 @@ export function resolveTiming(
 /** Wait before enquiry number `polls` (0-based): doubles from the first interval, capped. */
 export const pollDelayMs = (timing: PayoutTiming, polls: number): number =>
   Math.min(timing.pollIntervalMs * 2 ** Math.min(polls, 30), timing.maxPollIntervalMs);
+
+/** Wait after reversal attempt number `attempt` (0-based): same doubling, its own higher cap. */
+export const reversalDelayMs = (timing: PayoutTiming, attempt: number): number =>
+  pollDelayMs({ ...timing, maxPollIntervalMs: timing.reversalRetryCapMs }, attempt);
 
 /** True once a claim has waited on an unknown outcome for at least the stuck limit. */
 export const isStuck = (unknownSinceMs: number, nowMs: number, stuckAfterMs: number): boolean =>
@@ -195,4 +208,5 @@ export const NEEDS_ATTENTION = {
   posting: 'PostingRefused',
   partner: 'PartnerNeedsAttention',
   input: 'InvalidPayoutInput',
+  reversal: 'ReversalNeedsAttention',
 } as const;
