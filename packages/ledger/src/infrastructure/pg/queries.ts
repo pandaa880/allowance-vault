@@ -147,8 +147,9 @@ export const ledgerQueries = {
     FROM ledger.post_settlement_adjustments
     WHERE claim_id = $1 ORDER BY created_at, id`,
 
-  /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Integer interval
-   * arithmetic, so the edges are exact. */
+  /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Postgres multiplies
+   * an interval as a double, which holds whole microseconds exactly until about the year 2255, so
+   * the edges are exact. */
   claimIdsPostedBetween: `SELECT DISTINCT claim_id::text AS claim_id
     FROM ledger.transactions
     WHERE kind IN ('settle', 'refund') AND claim_id IS NOT NULL

@@ -63,7 +63,8 @@ async function readCapped(
   signal: AbortSignal,
 ): Promise<string> {
   if (response.body === null) return '';
-  const decoder = new TextDecoder();
+  // Fatal: a replaced byte could turn one reference or id into another without a trace.
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0;
   let text = '';
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal });
@@ -84,7 +85,8 @@ export function createHttpStatementSource({
   async function fetchBody(url: string): Promise<string> {
     const signal = AbortSignal.timeout(timeoutMs);
     const response = await fetch(url, { signal });
-    if (!response.ok) {
+    if (response.status !== 200) {
+      await response.body?.cancel();
       throw new StatementError(`statement request failed with status ${response.status}`);
     }
     return readCapped(response, maxBytes, signal);

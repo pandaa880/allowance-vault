@@ -122,13 +122,12 @@ function missingAtPartner(
 function statusMismatches(claim: ClaimFacts, lines: readonly StatementEntry[]): Finding[] {
   const report = about(claim, lines);
   const { state } = claim.status;
-  if (state === 'paid') {
-    return claim.refunds.map((refund) => report('status_mismatch', refund.payoutId));
-  }
   if (state === 'reversed' && claim.refunds.length === 0) {
     return allIds(claim, lines).map((id) => report('status_mismatch', id));
   }
-  return [];
+  // Money comes back only to a claim that is reversed, or settled (post-settlement adjustment).
+  if (state === 'reversed' || state === 'settled') return [];
+  return claim.refunds.map((refund) => report('status_mismatch', refund.payoutId));
 }
 
 /**
@@ -192,6 +191,8 @@ const ALWAYS_REPORTED: ReadonlySet<FindingKind> = new Set([
   'paid_but_failed',
   'duplicate_line',
   'status_mismatch',
+  'extra_payout',
+  'reversal_not_booked',
 ]);
 
 function countMatched(claims: readonly ClaimFacts[]): MatchedCounts {
@@ -244,6 +245,8 @@ const lineKey = (line: StatementEntry): string =>
 /**
  * Compares the partner's statement with the ledger. Pure. `lines` may start before `window.from`
  * (the lookback): those match bookings, and are reported only when nothing has resolved them.
+ * Known limit: a payout line's `at` is when the partner created the payout, not when it was paid,
+ * so a payout pending longer than the lookback is seen on the statement by no run.
  */
 export function reconcile(
   lines: readonly StatementEntry[],

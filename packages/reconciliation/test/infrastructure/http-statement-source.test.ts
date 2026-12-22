@@ -70,6 +70,25 @@ describe('statement source', () => {
     await expect(capped(body.length - 1)).rejects.toThrow('larger than');
   });
 
+  it.each([201, 206])('R9 refuses status %i and cancels its body', async (status) => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    await expect(source(new Response(body, { status })).statement(0, 1)).rejects.toThrow(
+      `status ${status}`,
+    );
+    expect(cancelled).toBe(true);
+  });
+
+  it('R9 refuses bytes that are not UTF-8 instead of replacing them', async () => {
+    const bytes = new TextEncoder().encode(`${good}\n`);
+    bytes[bytes.indexOf('-'.charCodeAt(0))] = 0xff;
+    await expect(source(new Response(bytes)).statement(0, 1)).rejects.toThrow(StatementError);
+  });
+
   it('M7 a failed request is an error, not an empty statement', async () => {
     await expect(source(new Response('', { status: 503 })).statement(0, 1)).rejects.toThrow(
       'status 503',

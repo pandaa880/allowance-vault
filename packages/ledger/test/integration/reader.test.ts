@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPgLedger, createPgLedgerReader, createPgPool, migrate } from '../../src/index.js';
@@ -75,9 +76,12 @@ describe('LedgerReader.claimFacts', () => {
 
   it('adds claims refunded in the window, though settled before it', async () => {
     const { claim, fixtures } = await settled('po_refunded');
+    // The refund must be booked in a later millisecond, or the settle alone would find the claim.
+    await delay(5);
     valueOf(await fixtures.reverse(claim, { partnerPayoutId: 'po_refunded' }));
     const [facts] = await read([claim.claimId]);
     const refundedAt = facts?.refunds[0]?.bookedAt ?? 0;
+    expect(refundedAt).toBeGreaterThan(facts?.payouts[0]?.bookedAt ?? refundedAt);
     const found = await read([], refundedAt, refundedAt + 1);
     expect(found.map((f) => f.record.claimId)).toContain(claim.claimId);
   });

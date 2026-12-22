@@ -222,6 +222,35 @@ describe('reconcile', () => {
     );
   });
 
+  it('R1 a late second payout seen only in the lookback is still extra_payout', () => {
+    const old = claim(1, { payouts: [booked(5)] });
+    const report = run([line(1, { payoutId: 'po_late', at: 1 })], [old]);
+    expect(report.findings.map((f) => [f.kind, f.payoutId])).toEqual([['extra_payout', 'po_late']]);
+  });
+
+  it('R4 an unbooked reversal seen only in the lookback is still reported', () => {
+    const old = claim(1, { payouts: [booked(5)] });
+    expect(kinds([line(1, { type: 'reversal', at: 1 })], [old])).toEqual(['reversal_not_booked']);
+  });
+
+  it.each<ClaimStatus>([
+    { state: 'requested' },
+    { state: 'reserved' },
+    { state: 'payout_unknown' },
+    { state: 'fx_hold' },
+    FAILED,
+  ])('R2 a refund posting on a $state claim is a status_mismatch', (status) => {
+    expect(kinds([], [claim(1, { status, payouts: [], refunds: [refund(1, 5)] })])).toEqual([
+      'status_mismatch',
+    ]);
+  });
+
+  it('M4 a line at from puts its claim in the window', () => {
+    const old = claim(1, { payouts: [booked(5)] });
+    expect(kinds([line(1, { at: 1_000, amount: 7n })], [old])).toEqual(['amount_mismatch']);
+    expect(kinds([line(1, { at: 999, amount: 7n })], [old])).toEqual([]);
+  });
+
   it('R2 reversed with no refund posting is a status_mismatch', () => {
     const reversed = claim(1, { status: { state: 'reversed' } });
     expect(kinds([line(1)], [reversed])).toEqual(['status_mismatch']);
