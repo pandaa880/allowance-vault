@@ -67,9 +67,11 @@ export {
   createTemporalClaimStarter,
   payoutWorkflowId,
   reversalWorkflowId,
+  startReversalWorkflow,
   workflowsPath,
   type ClaimStarterOptions,
   type PayoutWorkerOptions,
+  type ReversalStartInput,
 } from './infrastructure/temporal.js';
 export {
   WEBHOOK_BODY_LIMIT_BYTES,

@@ -284,3 +284,17 @@ for slice 2 (the mock reverses in full).
 - **Harder:** one more account kind, one more migration (CHECK lists and the TypeScript list are tied
   by test), and a second workflow type to run and monitor.
 - **Backlog, not slice 2:** `continueAsNew` for `PayoutWorkflow` and the Temporal server-restart test.
+
+## Addendum 2026-12-22: acting on the reconciliation report
+`pnpm reconcile` in `packages/reconciliation` changes nothing unless run with `--apply`. With it,
+a run records `reconciled` for a claim whose only finding is `ready_to_settle`, and starts
+`reversal-<payoutId>` for a claim whose only findings are `reversal_not_booked` and `not_booked`.
+It posts no money itself: the reversal workflow books the refund, so a worker must be running.
+An unverified receipt and a payout we never booked are only reported.
+
+- **Lookback findings are reported** when nothing has resolved them (`not_booked`,
+  `paid_but_failed`, `duplicate_line`, `status_mismatch`, `extra_payout`, `reversal_not_booked`),
+  even if no line or booking of that claim falls in the window. This differs from the 05g-1 brief.
+  Such a claim is reported with all its problems, so a mismatch still blocks an action on it.
+- A reversal line alone counts as proof of payment for `paid_but_failed`.
+

@@ -51,7 +51,8 @@ export async function runReconciliation(
     throw new Error(`window is not closed: it must end ${safetyMarginMs} ms or more before now`);
   }
   // Statement first: a payout booked while we fetch is then already in the ledger read.
-  const lines = await source.statement(Math.max(0, from - lookbackMs), to);
+  const statement = await source.statement(Math.max(0, from - lookbackMs), to);
+  const lines = statement.filter((line) => line.at < to);
   const references = lines.map((line) => line.reference.toLowerCase());
   const claims = await ledger.claimFacts({
     claimIds: [...new Set(references.filter((ref) => claimId.safeParse(ref).success))],

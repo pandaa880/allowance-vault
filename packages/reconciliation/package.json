@@ -6,15 +6,20 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "demo": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs src/demo.ts",
+    "reconcile": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs src/main.ts",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@allowance-vault/ledger": "workspace:*",
     "@allowance-vault/mock-partner": "workspace:*",
+    "@allowance-vault/payout-workflow": "workspace:*",
+    "@temporalio/client": "1.26.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@temporalio/testing": "1.26.0",
     "@types/node": "24.19.3",
     "typescript": "7.0.2",
     "vitest": "5.1.1"

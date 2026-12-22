@@ -1,4 +1,5 @@
 import type { Currency } from '@allowance-vault/ledger';
+import type { ReversalReason } from '@allowance-vault/mock-partner';
 
 /** One statement line, parsed. `at` is the payout's creation (or reversal) time, unix ms. */
 export interface StatementEntry {
@@ -9,6 +10,8 @@ export interface StatementEntry {
   readonly amount: bigint;
   readonly currency: string;
   readonly at: number;
+  /** The partner's reason, on a reversal line. */
+  readonly reason?: ReversalReason;
 }
 
 /** `[from, to)`, unix ms. */
@@ -41,6 +44,8 @@ export interface Finding {
   readonly ledgerCurrency?: Currency;
   readonly statementAmount?: bigint;
   readonly statementCurrency?: string;
+  /** On `reversal_not_booked`: what the reversal is started with. */
+  readonly reason?: ReversalReason;
 }
 
 /** Claims in the window with nothing to report, by the state they are in. */

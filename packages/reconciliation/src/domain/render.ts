@@ -1,9 +1,15 @@
+import type { Action, ActionResult } from './plan-actions.js';
 import type { Finding, Report } from './report.js';
 
+type Actions = readonly (Action | ActionResult)[];
+
+/** An action with no outcome yet was only planned. */
+const listed = (action: Action | ActionResult) => ({ outcome: 'planned', ...action });
+
 /** Amounts leave as strings of base units: a JSON number would lose precision. */
-export const toJson = (report: Report): string =>
+export const toJson = (report: Report, actions?: Actions): string =>
   JSON.stringify(
-    report,
+    actions ? { ...report, actions: actions.map(listed) } : report,
     (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value),
     2,
   );
@@ -42,7 +48,22 @@ const HEADER = [
   'Statement currency',
 ];
 
-export function toMarkdown({ window, clean, findings, matched }: Report): string {
+const ACTION_HEADER = ['Action', 'Claim', 'Payout', 'Outcome', 'Reason', 'Failure'];
+
+function actionTable(actions: Actions): string[] {
+  const rows = actions.map(listed).map((a) => {
+    const reason = a.type === 'start_reversal' ? a.reason : undefined;
+    const failure = 'failure' in a ? a.failure : undefined;
+    return row([a.type, a.claimId, a.payoutId, a.outcome, reason, failure].map(cell));
+  });
+  if (rows.length === 0) return ['No actions.', ''];
+  return [row(ACTION_HEADER), row(ACTION_HEADER.map(() => '---')), ...rows, ''];
+}
+
+export function toMarkdown(
+  { window, clean, findings, matched }: Report,
+  actions?: Actions,
+): string {
   const table = [row(HEADER), row(HEADER.map(() => '---')), ...findings.map(findingRow)];
   return [
     '# Reconciliation report',
@@ -54,5 +75,6 @@ export function toMarkdown({ window, clean, findings, matched }: Report): string
     '',
     ...(findings.length > 0 ? table : ['No findings.']),
     '',
+    ...(actions ? actionTable(actions) : []),
   ].join('\n');
 }
