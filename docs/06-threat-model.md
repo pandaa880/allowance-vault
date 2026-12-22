@@ -19,7 +19,7 @@
 | Guardian is the abuser (B) | owner's savings / autonomy | theft or permanent veto | guardian can't move funds or edit payees; veto expires after a longer delay | I11, ADR (B) |
 | Payout mock trusted too much | INR leg | fake "paid" status | payout status is off-chain and labelled as such | I7 |
 | Instructions hidden in a message or memo | sender's funds | payout the parent did not mean | closed answer set, amount never from the model, gate in code | L7, L8, ADR 0015 |
-| Model picks the wrong family member | sender's funds | money to the wrong relative | recipient from a fixed list, first-payout and limit approvals; not removed entirely | ADR 0015 |
+| Model picks the wrong family member | sender's funds | money to the wrong relative | recipient from a fixed list, name check (L12), first-payout and limit approvals; not removed if the message names the wrong person | ADR 0015 |
 | Double submit, double approve or two requests at once | sender's funds | paid twice | unique request id, claim id fixed per proposal, lock per sender | L9, ADR 0015 |
 | Old approval used after facts changed | sender's funds | payout past the cap or under an old policy | gate re-run, approval bound to policy hash, 24 h expiry | L11 |
 | Request and names sent to the model provider | family privacy | personal data leaves our system | only ids and first names are added to the message; invented family in the demo; free text stays a known risk | ADR 0015 |

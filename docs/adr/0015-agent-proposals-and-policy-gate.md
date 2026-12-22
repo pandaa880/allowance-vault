@@ -25,9 +25,10 @@ The model returns a typed answer and never an amount, an address or a transactio
 **The model may say:**
 - intent: `payout_request | change_limit | question | other`
 - recipient: an id from the family list, or `none`
-- route: `WALLET | PARTNER`
 - risk: `none | duplicate | unusual_amount | unusual_recipient | other`
 - confidence: `low | medium | high`
+
+**The route** (`WALLET | PARTNER`) is picked by the parent in the request, not by the model.
 
 The answer is validated against a strict schema that rejects extra fields. A refusal, a cut-off
 answer or a timeout is a failure and is not retried. A complete but invalid answer is asked for once
@@ -46,12 +47,28 @@ becomes a `deny`.
 current time and a versioned policy. It collects every reason; `deny` wins over `needs_approval`.
 - `deny`: not a payout request, unknown recipient or `none`, route not available, over the period's
   unused cap, or a model failure.
-- `needs_approval`: over the automatic limit for one payout or for one recipient in one period, any
+- `needs_approval`: the name check below fails, over the automatic limit for one payout or for one recipient in one period, any
   risk other than `none`, confidence below `high`, no earlier paid payout to this recipient, or the
   same recipient and amount within the duplicate window.
 - `auto`: everything else.
 
 The model's risk and confidence can only make a verdict stricter. They never grant anything.
+
+**Name check.** Code matches the message against each family member's stored names and aliases, as
+whole words, ignoring case, after Unicode normalisation. `auto` needs exactly one member matched and
+that member to be the one the model picked. No name ("my son"), two names or another name means
+`needs_approval`. It reads names only, never amounts.
+
+**Repeat a past payment.** The parent may pick an earlier paid payment instead of writing a message.
+Recipient and route are copied from our record, the amount is filled in and confirmed again, and no
+model is called, so the name check and the model's risk and confidence do not apply. Every other
+rule does: a repeat inside the duplicate window needs approval, and a member who was removed is
+denied. A repeat is a new request with a new id and records which payment it copied.
+
+**The exchange rate (L5).** The parent sets one confirmed rate in settings. It is part of the
+policy, stored on the proposal when it becomes `permitted` and given to the payout workflow. A quote
+more than 1% worse holds the claim, and the existing reconfirm step (ADR 0014) handles it;
+reconfirming changes that claim, not the setting. With no rate set, a `PARTNER` request is denied.
 
 **What the facts count.** The cap, the automatic totals and the duplicate window count paid claims,
 claims still in progress and stored `auto` or approved proposals that have not started. Denied,
@@ -91,8 +108,10 @@ stateDiagram-v2
 **The cap** in the gate is an early answer only. The ledger reserve stays the authority.
 
 ## Consequences
-- A manipulated or wrong answer can name the wrong listed family member. Within the automatic
-  limits, `auto` pays that person with no further step.
+- A message that names only the wrong family member still pays that person within the automatic
+  limits. The name check catches a model that drifts from the message, and pasted text that adds a
+  second name.
+- A rate the parent set long ago stays in force until they change it; only a worse quote stops it.
 - Every proposal leaves a receipt: request id, message, amount, every model attempt, facts, verdict,
   reasons, policy hash, model id, and for an approval its time and the re-run facts.
 - The whole message and the first names go to the model provider, so a parent can send personal
@@ -101,10 +120,6 @@ stateDiagram-v2
 - Slice 2b has no login, so a receipt cannot prove who approved. The API listens on the local
   machine only, accepts only JSON and checks the Host and Origin headers, so that a web page cannot
   drive it.
-
-## Open, for you to decide
-1. **Who confirms the exchange rate (L5).** A request confirms only a USDC amount.
-2. **How `auto` is protected against the wrong recipient or route.**
 
 ## What would change this
 - The evals show wrong recipients reaching `auto`: remove `auto` or tighten it.
