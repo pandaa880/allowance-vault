@@ -89,7 +89,7 @@ sequenceDiagram
 - **The tests stop the worker, not the infrastructure:** losing the Temporal server, losing
   Postgres, or a network split between them is not tested. Waiting windows are shortened to
   seconds in tests.
-- Webhooks (added in slice 2), clock skew and load.
+- Clock skew and load.
 
 **Tested by** 12 integration tests on a real Temporal dev server and Postgres
 ([`exactly-once.test.ts`](packages/payout-workflow/test/integration/exactly-once.test.ts)),
@@ -108,10 +108,11 @@ flowchart TD
   H -- reconfirm --> Q
   H -- decline or 24 h --> F[Release the reserve]
   P --> W[Signed webhooks and polling]
-  W -- reversed --> R[ReversalWorkflow books the refund]
+  P -- signed reversed webhook --> R[ReversalWorkflow books the refund]
   S[Partner statement] --> C[Reconciliation report]
   L[Ledger] --> C
-  C -- "--apply" --> A[Settle verified matches, start missed reversals]
+  C -- "--apply: verified match" --> A[Mark the claim settled]
+  C -- "--apply: missed reversal" --> R
 ```
 
 - **Webhooks.** The mock partner signs them (Standard Webhooks, HMAC). The receiver checks the
@@ -123,17 +124,18 @@ flowchart TD
 - **Reversals** ([ADR 0012](docs/adr/0012-ledger-model.md)). One workflow per reversed payout. The
   refund is booked once, in one database transaction. The month's cap is given back only if that
   period is still open. If the payout is not booked yet, the workflow waits.
-- **Reconciliation.** `pnpm reconcile --from <time> --to <time>` compares the ledger with the
-  partner's statement and names each mismatch (markdown or JSON). It writes nothing. With
-  `--apply` it settles matches that have a verified receipt and starts reversals we missed. It
-  posts no money itself.
+- **Reconciliation.** `pnpm reconcile --from <time> --to <time>`, run in
+  `packages/reconciliation`, compares the ledger with the partner's statement and names each
+  mismatch (markdown or JSON). It writes nothing. With `--apply` it marks matches that have a
+  verified receipt as settled, with no ledger posting. It also starts reversals we missed; the
+  reversal workflow books the refund.
 - **Property tests** (fast-check) run random call sequences against the real ledger. After every
   step: at most one settle per claim, the journal balances and only grows, money is conserved, and
   replays and refused calls write nothing.
 
 Run the reconciliation demo (needs only Postgres). It works in a throwaway database: two paid
-claims, one with a wrong amount at the mock partner. The report names it, and `--apply` settles
-only the other one.
+claims, one with a wrong amount at the mock partner. The report names it, and `--apply` marks only
+the other one as settled.
 ```sh
 pnpm install
 docker compose up -d --wait
@@ -151,7 +153,7 @@ cd packages/reconciliation && pnpm demo
 - **Extra USDC debits** can be recorded in the ledger (`fx_adjustment`), but no workflow does so
   yet. The mock always debits the reserved amount.
 - **The statement has a lookback** (24 hours by default). A payout that stays pending longer than
-  that is seen on the statement by no run.
+  that is seen on the statement by no run with the default lookback.
 
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
