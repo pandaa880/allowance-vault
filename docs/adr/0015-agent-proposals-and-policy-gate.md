@@ -46,10 +46,12 @@ id with the same content returns the stored proposal; with other content it is a
 
 ### The gate
 A pure function of the answer, the request, facts from our own records, the current time and a
-versioned policy. It collects every reason; `deny` wins over `needs_approval`.
+versioned policy. It collects every reason; `deny` wins over `needs_approval`. Reading the facts,
+running the gate and writing the result happen in one database transaction under the sender's lock.
 
-- `deny`: not a payout request, recipient unknown, removed or `none`, over the period's unused cap,
-  or a model failure.
+- `deny`: not a payout request, recipient unknown, removed or `none`, route not available, no
+  confirmed exchange rate for a `PARTNER` payout, over the period's unused cap, or a model failure.
+  The early checks above apply these same rules.
 - `needs_approval`: the name check fails, more than the automatic limit for one payout or for one
   recipient in one period, any risk other than `none`, confidence below `high`, no earlier paid and
   unreversed payout to this recipient, or the same recipient and amount within the last 24 hours.
@@ -60,8 +62,9 @@ The model's risk and confidence can only make a verdict stricter. They never gra
 **Name check.** Code matches the message against the names and aliases of every member, removed ones
 included, as whole words, ignoring case, after NFKC normalisation, with word boundaries that
 understand every script. `auto` needs exactly one member matched and that member to be the one the
-model picked. No name, two names, another name, or hidden control characters in the message mean
-`needs_approval`. It reads names only, never amounts.
+model picked. No name, two names, another name, a word that mixes scripts, or any control or format
+character (bidirectional overrides and zero-width characters included) means `needs_approval`.
+Combining marks count as part of a word. It reads names only, never amounts.
 
 **What the facts count.** Each claim once, by claim id: claims paid or in progress in the ledger,
 plus `permitted` and `started` proposals the ledger does not know yet. Denied, closed, failed and
@@ -72,8 +75,9 @@ paid payout.
 ### Repeat a past payment
 The parent may pick an earlier paid, unreversed payment of their own instead of writing a message.
 The request carries only that payment's id and the amount, confirmed again; recipient and route are
-copied from our record, and anything else sent with it is an error. No model is called, so the name
-check and the model's risk and confidence do not apply. Every other rule does.
+copied from our record, and any recipient, route or message sent with it is an error. No model is called, so the name
+check and the model's risk and confidence do not apply. Every other rule does. The copied payment is
+checked again, as still paid and unreversed, at approval.
 
 ### The exchange rate (L5)
 The parent sets one confirmed rate in settings. It is part of the policy, stored on the proposal when
@@ -90,9 +94,11 @@ stateDiagram-v2
   received --> awaiting_approval
   received --> permitted : auto
   awaiting_approval --> permitted : approved
+  awaiting_approval --> denied : gate denies at approval
   awaiting_approval --> closed : rejected or 24 h
   permitted --> started : workflow takes it
   permitted --> closed : older than 15 min when taken
+  started --> closed : ended without a reserve
 ```
 
 - **Every change is conditional** on the state it expects, and is made under one lock per sender held
@@ -102,12 +108,15 @@ stateDiagram-v2
 - **The decision is stored before the payout starts.** The workflow id comes from the claim id and
   rejects a second start (ADR 0011).
 - **The workflow takes the proposal before it reserves anything:** in one step it moves it from
-  `permitted` to `started`, or to `closed` if the decision is older than 15 minutes, and then stops
-  without reserving. A resume step only starts the workflow again for `permitted` proposals; it never
-  closes one. So one place decides, however late a worker or a resume runs.
+  `permitted` to `started`, or to `closed` if it became `permitted` more than 15 minutes ago, and
+  then stops without reserving. It records its run id, so a retry of that same run succeeds and any
+  other run is refused. If that run ends without a reserve, it moves the proposal to `closed`, so it
+  stops counting against the limits. A resume step runs on a timer, only starts the workflow again
+  for `permitted` proposals and never closes one.
 - **Approval** is used once. It names the proposal and binds recipient, amount, route and policy
-  hash. It is refused after 24 hours, if the proposal is not `awaiting_approval`, if the policy
-  changed, or if the re-run gate gives a `deny` or a reason the parent has not seen.
+  hash and period. It is refused after 24 hours by the database clock, if the proposal is not
+  `awaiting_approval`, or if the policy changed. A `deny` on the re-run moves the proposal to
+  `denied`. A new reason or a new period is stored and shown, and the parent approves again.
 - **The period** (UTC, ADR 0005) is fixed when the proposal becomes `permitted`; the claim carries its
   scope, so the ledger reserves against that period.
 - This approval is not the guardian co-signature of I4.
@@ -119,12 +128,13 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
   within the automatic limits if the model reads it wrongly. The name check catches a model that
   drifts from the names, and pasted text that adds a second one.
 - A rate set long ago stays in force until the parent changes it; only a worse quote stops it.
-- `PayoutWorkflow` gains one step before the reserve.
+- `PayoutWorkflow` gains one step before the reserve, added so that running histories still replay.
 - Members have no payout destination yet. When they do, changing one must count as a first payout.
 - Every proposal leaves a receipt: the request, every model attempt, the facts, verdict, reasons,
   policy hash, rate, model id, period, claim id, approval or repeat details and times.
-- The message and first names go to the model provider, so a parent can send personal data by typing
-  it. Keys, messages, names and model output are kept out of logs. The demo family is invented.
+- The message, the members' first names and their aliases go to the model provider, so a parent can
+  send personal data by typing it. Keys, messages, names and model output are kept out of logs and
+  out of workflow inputs. The demo family is invented.
 - Slice 2b has no login, so a receipt cannot prove who approved. The API listens on the loopback
   address only, checks Host and Origin on reads and writes, rejects a `null` origin, allows no
   cross-origin access, accepts only JSON and escapes stored text when shown. Other programs on the
