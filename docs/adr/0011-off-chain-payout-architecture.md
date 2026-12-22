@@ -182,3 +182,12 @@ exposure. Both defaults above are placeholders, not industry standards.
   minimal ledger-vs-statement reconciliation report (FR-27), signed receipts (FR-26).
 - FR-23 is trimmed to match. "5xx then success" needs no own test: a 5xx is read as an unknown
   outcome (unit-tested mapping), the path the integration tests cover with dropped replies.
+
+## Addendum 2026-12-22: quote order and expiry, as built in slice 2
+This replaces "Order" and the expired-quote part of "FX risk" above.
+- **Order:** reserve, quote, check the band, bind the quote, pay. The ledger binds a quote only to a
+  reserved claim.
+- **Expired quote:** it is replaced with a new one; it does not hold the claim.
+- **Hold:** only a rate more than 1% worse than the confirmed rate holds the claim. The family
+  re-confirms or declines, or the hold time ends and the reserve is released.
+- The full policy is [ADR 0014](0014-fx-quote-policy.md).

@@ -113,11 +113,11 @@ merchant-category enforcement, Kora, SF Subscriptions, Seeker (backlog).
 
 ## 4. Invariants (must hold at all times)
 On-chain invariants I1–I13 are in [AGENTS.md](../AGENTS.md) and [05-invariants](05-invariants.md).
-Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
+Off-chain invariants L1–L6 are in `05-invariants.md`. Summary:
 
 - **L1 booked at most once** · **L2 ledger balanced and append-only** · **L3 idempotency key replay
-  with a different hash rejected** · **L4 money conserved as flows, per claim and per period** (wording decided `OQ-04`, ADR 0012 proposed) ·
-  **L5 before release, a rate move past 1% or an expired quote never starts a payout without re-confirmation** · **L6 chain, ledger and
+  with a different hash rejected** · **L4 money conserved as flows, per claim and per period** (wording decided `OQ-04`, ADR 0012 accepted) ·
+  **L5 a payout starts only on an unexpired quote at most 1% worse than the confirmed rate; an expired quote is re-quoted, and a rate outside that band holds the claim until re-confirmed (ADR 0014)** · **L6 chain, ledger and
   partner agree, or the report names the mismatch.**
 
 ## 5. Non-functional requirements
@@ -135,7 +135,7 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 | NFR-10 | **Legal framing.** Stablecoin leg offshore; INR only through a licensed partner (the partner here is a mock); not legal advice. | CLAUDE.md |
 | NFR-11 | **Disclosure.** The README states that AI tools help build the project. | CLAUDE.md |
 | NFR-12 | **AI in the product (allowed since 2026-12-09).** Where a model touches money, it only proposes: it never produces amounts, addresses, signatures or transactions; code produces them behind the same policy checks as any other payout. Every number the model shows is traced to its source. Evals check its behaviour before it ships. | CLAUDE.md |
-| NFR-12 | **Code quality.** Small functions, KISS/DRY/YAGNI; TypeScript with oxlint + oxfmt; failing test first; one PR per module. | CLAUDE.md |
+| NFR-13 | **Code quality.** Small functions, KISS/DRY/YAGNI; TypeScript with oxlint + oxfmt; failing test first; one PR per module. | CLAUDE.md |
 
 ## 6. Constraints and assumptions
 - Devnet only; the INR leg is simulated and every receipt says SIMULATED.
