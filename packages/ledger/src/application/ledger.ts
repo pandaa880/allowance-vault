@@ -4,9 +4,7 @@ import {
   type TransitionRejection,
 } from '../domain/claim-lifecycle.js';
 import {
-  INITIAL_CLAIM_VIEW,
   sameClaim,
-  statusOf,
   transitionRow,
   type ClaimRecord,
   type ClaimView,
@@ -38,6 +36,8 @@ import {
   type PostingRequest,
 } from '../domain/journal.js';
 import { err, ok, type Result } from '../domain/result.js';
+import { currentView } from './claim-view.js';
+import { createFxLedger, type FxLedger } from './fx.js';
 import type { LedgerRepository, LedgerTx } from './ports.js';
 import {
   parseClaimEvent,
@@ -82,7 +82,7 @@ export interface LedgerDeps {
  * Posting methods resolve to a `PostOutcome`: refusals come back as values (see `PostRejection`).
  * They still throw for a malformed request (a caller bug) and for infrastructure failures (retry).
  */
-export interface Ledger {
+export interface Ledger extends FxLedger {
   /** Posts any balanced set of entries once per idempotency key. `request` is validated first. */
   postTransaction(request: unknown): Promise<PostOutcome>;
   /** `AllowanceFunded`: credit `authorized` against the system `source`. */
@@ -333,11 +333,6 @@ async function replayedReversal(
   };
 }
 
-async function currentView(tx: LedgerTx, claimId: string): Promise<ClaimView> {
-  const latest = await tx.latestClaimTransition(claimId);
-  return latest ? { status: statusOf(latest), seq: latest.seq } : INITIAL_CLAIM_VIEW;
-}
-
 export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   /**
    * Internal-only posting knobs. `allowNegativeUnused` lets the fx-adjustment posting drive a
@@ -533,6 +528,7 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
   };
 
   return {
+    ...createFxLedger(repo),
     postTransaction,
 
     fundAllowance: (cmd) =>

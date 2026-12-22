@@ -298,3 +298,12 @@ An unverified receipt and a payout we never booked are only reported.
   Such a claim is reported with all its problems, so a mismatch still blocks an action on it.
 - A reversal line alone counts as proof of payment for `paid_but_failed`.
 
+
+## Addendum 2026-12-22: FX terms and quotes per claim
+`0004_fx_terms.sql` adds three append-only tables for ADR 0014: `claim_fx_terms` (policy snapshot,
+once per claim), `claim_confirmed_rates` (the first with the terms, one per re-confirm; the highest
+`seq` is the band anchor) and `claim_quotes` (a quote id is unique across claims). Writes take the
+claim lock of `applyClaimEvent`. An exact repeat is `replayed`; another value under the same
+identity is refused. A re-confirm needs `fx_hold`, a quote needs `reserved` or `payout_unknown`
+plus recorded terms. The two status rules live in the use case only: the status is the latest
+transition row, which a CHECK cannot read. No money moves and no journal entry is written.

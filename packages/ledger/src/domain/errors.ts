@@ -1,3 +1,4 @@
+import type { ClaimState } from './claim-lifecycle.js';
 import type { Currency } from './journal.js';
 
 /**
@@ -49,6 +50,19 @@ export type ClaimRejection =
   | { readonly kind: 'UnknownClaim'; readonly claimId: string }
   /** The claim id was opened before with a different scope, currency or amount. */
   | { readonly kind: 'ClaimConflict'; readonly claimId: string };
+
+/** Refusals of a claim's FX records (ADR 0014). Nothing was written. */
+export type FxRejection =
+  | { readonly kind: 'UnknownClaim'; readonly claimId: string }
+  /** The same identity (the claim's terms, a re-confirm key, a quote id) holds another value. */
+  | {
+      readonly kind: 'FxConflict';
+      readonly claimId: string;
+      readonly record: 'terms' | 'confirmed_rate' | 'quote';
+    }
+  /** A re-confirm outside `fx_hold`, or a quote outside `reserved` and `payout_unknown`. */
+  | { readonly kind: 'FxStateRefused'; readonly claimId: string; readonly state: ClaimState }
+  | { readonly kind: 'FxTermsMissing'; readonly claimId: string };
 
 export class UnbalancedTransaction extends Error {
   override readonly name = 'UnbalancedTransaction';

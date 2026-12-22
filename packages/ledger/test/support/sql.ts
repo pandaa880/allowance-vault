@@ -93,6 +93,15 @@ export const attacks = {
     "UPDATE ledger.post_settlement_adjustments SET reason = 'other'",
     'DELETE FROM ledger.post_settlement_adjustments',
     'TRUNCATE ledger.post_settlement_adjustments',
+    'UPDATE ledger.claim_fx_terms SET band_bps = 0',
+    'DELETE FROM ledger.claim_fx_terms',
+    'TRUNCATE ledger.claim_fx_terms CASCADE',
+    'UPDATE ledger.claim_confirmed_rates SET rate_paise_per_usdc = 1',
+    'DELETE FROM ledger.claim_confirmed_rates',
+    'TRUNCATE ledger.claim_confirmed_rates',
+    'UPDATE ledger.claim_quotes SET target_paise = 1',
+    'DELETE FROM ledger.claim_quotes',
+    'TRUNCATE ledger.claim_quotes',
   ],
   /**
    * Every ledger table in one statement, all or nothing, never waiting. Taken before a mutation
@@ -101,7 +110,8 @@ export const attacks = {
    */
   lockLedgerTablesNowait: `LOCK TABLE ledger.scopes, ledger.accounts, ledger.transactions,
     ledger.journal_entries, ledger.idempotency_keys, ledger.claims, ledger.claim_transitions,
-    ledger.post_settlement_adjustments
+    ledger.post_settlement_adjustments, ledger.claim_fx_terms, ledger.claim_confirmed_rates,
+    ledger.claim_quotes
     IN ACCESS EXCLUSIVE MODE NOWAIT`,
   /** Switches ordinary triggers off for this session (superuser only). */
   replicaModeOn: 'SET session_replication_role = replica',

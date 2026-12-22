@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   parsePostingRequest,
   PARTNER_PAYOUT_ID_PATTERN,
+  POLICY_ID_PATTERN,
+  QUOTE_ID_PATTERN,
   SCOPE_PATTERN,
   TXN_KIND_PATTERN,
 } from '../../src/application/schemas.js';
@@ -78,6 +80,13 @@ describe('format rules agree with the SQL CHECK constraints', () => {
     expect(await constraintWords('post_settlement_adjustments_partner_payout_ck')).toEqual([
       PARTNER_PAYOUT_ID_PATTERN.source,
     ]);
+  });
+
+  it.each([
+    ['claim_fx_terms_policy_id_ck', POLICY_ID_PATTERN],
+    ['claim_quotes_quote_id_ck', QUOTE_ID_PATTERN],
+  ])('%s is the TypeScript pattern', async (name, pattern) => {
+    expect(await constraintWords(name)).toEqual([pattern.source]);
   });
 
   it('scope: TypeScript accepts a string exactly when the database does', async () => {

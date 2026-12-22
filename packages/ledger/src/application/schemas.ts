@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ClaimEvent } from '../domain/claim-lifecycle.js';
 import { ADJUSTMENT_REASONS, type AdjustmentReason, type ClaimRecord } from '../domain/claims.js';
 import { InvalidRequest } from '../domain/errors.js';
+import type { BoundQuote, FxTerms } from '../domain/fx.js';
 import {
   ACCOUNT_KINDS,
   CURRENCIES,
@@ -22,6 +23,8 @@ import {
 export const SCOPE_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 /** A partner payout id, the second half of `refund:<claimId>:<partnerPayoutId>` and its kin. */
 export const PARTNER_PAYOUT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
+export const POLICY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+export const QUOTE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,255}$/;
 export const TXN_KIND_PATTERN = /^[a-z][a-z_-]{0,39}$/;
 /** Hyphenated form only: stricter than Postgres' uuid input, which is safe. */
 const UUID_PATTERN =
@@ -92,6 +95,45 @@ const recordFxAdjustment = z.object({
   amount: z.bigint(),
 });
 
+/** A rate or a paise amount: positive and within a Postgres bigint. */
+const positiveBigint = z.bigint().min(1n).max(MAX_AMOUNT);
+const unixMs = z.int().min(1);
+const MAX_INT4 = 2_147_483_647;
+
+const fxTerms = z.object({
+  policyId: z.string().regex(POLICY_ID_PATTERN),
+  policyVersion: z.int().min(1).max(MAX_INT4),
+  bandBps: z.int().min(0).max(10_000),
+  holdTtlMs: z.int().min(1),
+});
+
+const recordFxTerms = z.object({
+  claimId,
+  terms: fxTerms,
+  ratePaisePerUsdc: positiveBigint,
+});
+
+const recordConfirmedRate = z.object({
+  claimId,
+  idempotencyKey,
+  ratePaisePerUsdc: positiveBigint,
+});
+
+const boundQuote = z
+  .object({
+    quoteId: z.string().regex(QUOTE_ID_PATTERN),
+    ratePaisePerUsdc: positiveBigint,
+    targetPaise: positiveBigint,
+    createdAt: unixMs,
+    expiresAt: unixMs,
+  })
+  .refine((quote) => quote.expiresAt > quote.createdAt, {
+    message: 'expiresAt must be after createdAt',
+    path: ['expiresAt'],
+  });
+
+const bindQuote = z.object({ claimId, quote: boundQuote });
+
 /** Parses with `schema`, or throws `InvalidRequest` naming `what`, with the zod error as `cause`. */
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
   const parsed = schema.safeParse(input);
@@ -134,3 +176,31 @@ export const parseReverseClaim = (input: unknown): ReverseClaimInput =>
 
 export const parseRecordFxAdjustment = (input: unknown): RecordFxAdjustmentInput =>
   parseOrThrow(recordFxAdjustment, input, 'fx adjustment');
+
+export interface RecordFxTermsInput {
+  readonly claimId: string;
+  readonly terms: FxTerms;
+  /** The rate the family confirmed, the first band anchor. */
+  readonly ratePaisePerUsdc: bigint;
+}
+
+export interface RecordConfirmedRateInput {
+  readonly claimId: string;
+  /** One key per confirmation (e.g. the signal's id), so a redelivery adds no second rate. */
+  readonly idempotencyKey: string;
+  readonly ratePaisePerUsdc: bigint;
+}
+
+export interface BindQuoteInput {
+  readonly claimId: string;
+  readonly quote: BoundQuote;
+}
+
+export const parseRecordFxTerms = (input: unknown): RecordFxTermsInput =>
+  parseOrThrow(recordFxTerms, input, 'fx terms');
+
+export const parseRecordConfirmedRate = (input: unknown): RecordConfirmedRateInput =>
+  parseOrThrow(recordConfirmedRate, input, 'confirmed rate');
+
+export const parseBindQuote = (input: unknown): BindQuoteInput =>
+  parseOrThrow(bindQuote, input, 'quote');

@@ -147,6 +147,44 @@ export const ledgerQueries = {
     FROM ledger.post_settlement_adjustments
     WHERE claim_id = $1 ORDER BY created_at, id`,
 
+  /** $1 claim id. */
+  findFxTerms: `SELECT policy_id, policy_version, band_bps, hold_ttl_ms::text AS hold_ttl_ms
+    FROM ledger.claim_fx_terms WHERE claim_id = $1`,
+
+  /** $1 claim id, $2 policy id, $3 policy version, $4 band bps, $5 hold TTL ms. */
+  insertFxTerms: `INSERT INTO ledger.claim_fx_terms
+      (claim_id, policy_id, policy_version, band_bps, hold_ttl_ms)
+    VALUES ($1, $2, $3, $4, $5::bigint)`,
+
+  /** $1 claim id, $2 seq, $3 rate (string), $4 idempotency key (null for seq 1). */
+  insertConfirmedRate: `INSERT INTO ledger.claim_confirmed_rates
+      (claim_id, seq, rate_paise_per_usdc, idempotency_key)
+    VALUES ($1, $2, $3::bigint, $4)`,
+
+  /** $1 claim id. */
+  listConfirmedRates: `SELECT seq, rate_paise_per_usdc::text AS rate, idempotency_key
+    FROM ledger.claim_confirmed_rates WHERE claim_id = $1 ORDER BY seq`,
+
+  /** $1 quote id. */
+  findQuote: `SELECT claim_id::text AS claim_id, quote_id, rate_paise_per_usdc::text AS rate,
+      target_paise::text AS target_paise, quote_created_at_ms::text AS created_at_ms,
+      quote_expires_at_ms::text AS expires_at_ms
+    FROM ledger.claim_quotes WHERE quote_id = $1`,
+
+  /** $1 claim id, $2 quote id, $3 rate, $4 target paise, $5 created ms, $6 expires ms.
+   * rowCount 0 = the quote id is taken; a concurrent insert of it blocks until that one ends. */
+  insertQuote: `INSERT INTO ledger.claim_quotes
+      (claim_id, quote_id, rate_paise_per_usdc, target_paise, quote_created_at_ms,
+       quote_expires_at_ms)
+    VALUES ($1, $2, $3::bigint, $4::bigint, $5::bigint, $6::bigint)
+    ON CONFLICT (quote_id) DO NOTHING`,
+
+  /** $1 claim id. */
+  listQuotes: `SELECT claim_id::text AS claim_id, quote_id, rate_paise_per_usdc::text AS rate,
+      target_paise::text AS target_paise, quote_created_at_ms::text AS created_at_ms,
+      quote_expires_at_ms::text AS expires_at_ms
+    FROM ledger.claim_quotes WHERE claim_id = $1 ORDER BY bind_seq`,
+
   /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Postgres multiplies
    * an interval as a double, which holds whole microseconds exactly until about the year 2255, so
    * the edges are exact. */

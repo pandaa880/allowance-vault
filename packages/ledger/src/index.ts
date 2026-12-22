@@ -23,6 +23,7 @@ export {
   type ReserveClaim,
   type ReverseClaimResult,
 } from './application/ledger.js';
+export type { ConfirmedRateResult, FxLedger, FxWriteResult } from './application/fx.js';
 export type {
   ClaimFactsQuery,
   LedgerReader,
@@ -32,7 +33,12 @@ export type {
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
 export {
   PARTNER_PAYOUT_ID_PATTERN,
+  POLICY_ID_PATTERN,
+  QUOTE_ID_PATTERN,
   SCOPE_PATTERN,
+  type BindQuoteInput,
+  type RecordConfirmedRateInput,
+  type RecordFxTermsInput,
   type RecordFxAdjustmentInput,
   type ReverseClaimInput,
 } from './application/schemas.js';
@@ -47,6 +53,7 @@ export type {
   PostSettlementAdjustment,
 } from './domain/claims.js';
 export * from './domain/errors.js';
+export type { BoundQuote, ClaimFx, ConfirmedRate, FxTerms } from './domain/fx.js';
 export * from './domain/journal.js';
 export * from './domain/result.js';
 export type { PgLedgerReaderOptions } from './infrastructure/pg/pg-ledger-reader.js';

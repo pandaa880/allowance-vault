@@ -12,6 +12,7 @@ import type {
   ClaimTransitionRow,
   PostSettlementAdjustment,
 } from '../../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import { CurrencyMismatch, LockTimeout } from '../../domain/errors.js';
 import { touchedScopes, type AccountKind, type Totals } from '../../domain/journal.js';
 import { asError, isRetryable, LOCK_NOT_AVAILABLE, pgErrorCode } from './pg-errors.js';
@@ -21,6 +22,9 @@ import {
   parseTotalsPairRows,
   parseClaimRows,
   parseClaimTransitionRows,
+  parseConfirmedRateRows,
+  parseFxTermsRows,
+  parseQuoteRows,
   parseIdempotencyRows,
   parseLockKeyRows,
   parsePostSettlementAdjustmentRows,
@@ -207,6 +211,57 @@ class PgLedgerTx implements LedgerTx {
       claimId,
     ]);
     return parsePostSettlementAdjustmentRows(rows);
+  }
+
+  async findFxTerms(claimId: string): Promise<FxTerms | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findFxTerms, [claimId]);
+    return parseFxTermsRows(rows)[0];
+  }
+
+  async insertFxTerms(claimId: string, terms: FxTerms): Promise<void> {
+    await this.client.query(ledgerQueries.insertFxTerms, [
+      claimId,
+      terms.policyId,
+      terms.policyVersion,
+      terms.bandBps,
+      terms.holdTtlMs.toString(),
+    ]);
+  }
+
+  async insertConfirmedRate(claimId: string, row: ConfirmedRateRow): Promise<void> {
+    await this.client.query(ledgerQueries.insertConfirmedRate, [
+      claimId,
+      row.seq,
+      row.ratePaisePerUsdc.toString(),
+      row.idempotencyKey,
+    ]);
+  }
+
+  async listConfirmedRates(claimId: string): Promise<ConfirmedRateRow[]> {
+    const { rows } = await this.client.query(ledgerQueries.listConfirmedRates, [claimId]);
+    return parseConfirmedRateRows(rows);
+  }
+
+  async findQuote(quoteId: string): Promise<{ claimId: string; quote: BoundQuote } | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findQuote, [quoteId]);
+    return parseQuoteRows(rows)[0];
+  }
+
+  async insertQuote(claimId: string, quote: BoundQuote): Promise<'inserted' | 'exists'> {
+    const { rowCount } = await this.client.query(ledgerQueries.insertQuote, [
+      claimId,
+      quote.quoteId,
+      quote.ratePaisePerUsdc.toString(),
+      quote.targetPaise.toString(),
+      quote.createdAt.toString(),
+      quote.expiresAt.toString(),
+    ]);
+    return rowCount === 1 ? 'inserted' : 'exists';
+  }
+
+  async listQuotes(claimId: string): Promise<BoundQuote[]> {
+    const { rows } = await this.client.query(ledgerQueries.listQuotes, [claimId]);
+    return parseQuoteRows(rows).map((row) => row.quote);
   }
 }
 
