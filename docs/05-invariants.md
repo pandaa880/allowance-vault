@@ -47,9 +47,9 @@ faults (L1's workflow rules are covered by Temporal integration tests instead). 
 |---|---|---|
 | L7 | A payout amount comes only from the parent's confirmed input, never from a model answer | 2b |
 | L8 | A `deny`, including every model failure, never creates a claim | 2b |
-| L9 | One request id creates at most one proposal and at most one claim, whatever the double submits, double approvals or restarts | 2b |
-| L10 | Every proposal has a stored decision before any payout starts, refusals included | 2b |
-| L11 | Approval re-runs the gate on fresh facts, binds to recipient, amount, route and policy hash, and never turns a `deny` into a payout | 2b |
+| L9 | One request id creates at most one proposal and at most one claim, whatever the double submits, double approvals or restarts; the same id with other content is an error | 2b |
+| L10 | Every proposal, refusals included, stores a decision; no payout starts until the `auto` or approved decision that permits it is stored | 2b |
+| L11 | Approval is used once, names one waiting proposal, binds recipient, amount, route and policy hash, re-runs the gate, and is refused on a `deny` or a new reason | 2b |
 
 **L3 exception (decided 2026-12-22).** A reversal is identified by claim and partner payout id. A
 retry with another reason or another current period is answered as a replay and books nothing.

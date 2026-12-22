@@ -29,47 +29,85 @@ The model returns a typed answer and never an amount, an address or a transactio
 - risk: `none | duplicate | unusual_amount | unusual_recipient | other`
 - confidence: `low | medium | high`
 
-The answer is validated against a strict schema. A refusal, a cut-off answer, a timeout or an
-invalid answer is a failure, and a failure is a `deny`. An invalid answer is asked for once more.
+The answer is validated against a strict schema that rejects extra fields. A refusal, a cut-off
+answer or a timeout is a failure and is not retried. A complete but invalid answer is asked for once
+more, and the second answer replaces the first. A failure is a `deny`.
 
-**The amount** is typed by the parent in its own field, in USDC base units, and confirmed by them.
-The model may see it, to flag a conflict with the message; nothing it returns can change it.
+**The amount** is typed by the parent in its own field and confirmed by them: a positive whole number
+of USDC base units. Anything else is rejected before the model is called. The model may see it, to
+flag a conflict with the message (`other`); nothing it returns can change it.
 
-**The gate** is a pure function of the answer, the request, facts read from our own records and a
-versioned policy:
-- `deny`: not a payout request, unknown recipient, route not available, over the period's unused
-  cap, or a model failure.
-- `needs_approval`: over the automatic limit, any risk other than `none`, confidence below `high`,
-  first payout to this recipient, or the same recipient and amount within the duplicate window.
-  The last one is checked by code, whatever the model says.
+**The request** carries an id chosen by the client. It is stored with a hash of its content before
+the model is called, under a unique constraint. The same id with the same content returns the stored
+proposal; the same id with other content is an error. A request left without a decision by a crash
+becomes a `deny`.
+
+**The gate** is a pure function of the answer, the request, facts read from our own records, the
+current time and a versioned policy. It collects every reason; `deny` wins over `needs_approval`.
+- `deny`: not a payout request, unknown recipient or `none`, route not available, over the period's
+  unused cap, or a model failure.
+- `needs_approval`: over the automatic limit for one payout or for one recipient in one period, any
+  risk other than `none`, confidence below `high`, no earlier paid payout to this recipient, or the
+  same recipient and amount within the duplicate window.
 - `auto`: everything else.
 
-`WALLET` is denied until slice 3, because nothing can pay it yet. It is never turned into a
-partner payout.
+The model's risk and confidence can only make a verdict stricter. They never grant anything.
 
-**Order of writes.** Facts are read and the decision is stored under one lock per recipient, so two
-requests cannot both look like the first. The decision is stored before the payout starts. The
-claim id is fixed when the proposal is created. If the process dies in between, a resume step
-starts the stored claim again; a second start changes nothing.
+**What the facts count.** The cap, the automatic totals and the duplicate window count paid claims,
+claims still in progress and stored `auto` or approved proposals that have not started. Denied,
+rejected, expired, failed and declined ones are not counted. "First payout" means no earlier **paid**
+one.
 
-**Approval** binds to the recipient, amount, route and policy hash. It runs the gate again on fresh
-facts. It can turn `needs_approval` into a payout, never a `deny`. It expires after 24 hours.
+`WALLET` is denied until slice 3, because nothing can pay it yet. It is never turned into a partner
+payout.
+
+## States
+
+```mermaid
+stateDiagram-v2
+  [*] --> received
+  received --> denied
+  received --> awaiting_approval
+  received --> permitted : auto
+  awaiting_approval --> permitted : approved
+  awaiting_approval --> closed : rejected or 24 h
+  permitted --> started
+  permitted --> closed : not started within 15 min
+```
+
+- **One lock per sender**, held in the database, around reading facts, deciding and storing. It
+  covers the first decision and the approval, across processes.
+- **A claim id exists only from `permitted`.** A denied proposal never has one.
+- **The decision is stored before the payout starts.** If the process dies in between, a resume step
+  takes `permitted` proposals only. If the ledger already knows the claim, it marks it `started` and
+  starts nothing. Otherwise it starts it, or closes it when the decision is older than 15 minutes.
+  The workflow id also rejects a second start (ADR 0011).
+- **Approval** is used once. It names the proposal and binds recipient, amount, route and policy
+  hash. It is refused unless the proposal is `awaiting_approval`, if the policy changed, or if the
+  re-run gate gives a `deny` or a reason the parent has not seen. `deny` is final.
+- **The period** is fixed when the proposal becomes `permitted`.
+- This approval is not the guardian co-signature of I4.
 
 **The cap** in the gate is an early answer only. The ledger reserve stays the authority.
 
 ## Consequences
-- A manipulated message can at most produce a proposal for a listed family member, for the amount
-  the parent typed.
-- Every proposal leaves a receipt: the answer, the facts, the verdict, the reasons, the policy hash
-  and the model id.
-- The model can still pick the wrong family member. Approval limits and the first-payout rule
-  reduce this; they do not remove it.
-- The message and the first names go to the model provider. The demo family is invented.
-- Slice 2b has no login: the API and command line are for local use only.
-- The gate uses the model's own confidence at first. The evals compare it with agreement over
-  repeated samples before that is relied on.
+- A manipulated or wrong answer can name the wrong listed family member. Within the automatic
+  limits, `auto` pays that person with no further step.
+- Every proposal leaves a receipt: request id, message, amount, every model attempt, facts, verdict,
+  reasons, policy hash, model id, and for an approval its time and the re-run facts.
+- The whole message and the first names go to the model provider, so a parent can send personal
+  data by typing it. Keys, messages and model output are kept out of logs. The demo family is
+  invented.
+- Slice 2b has no login, so a receipt cannot prove who approved. The API listens on the local
+  machine only, accepts only JSON and checks the Host and Origin headers, so that a web page cannot
+  drive it.
+
+## Open, for you to decide
+1. **Who confirms the exchange rate (L5).** A request confirms only a USDC amount.
+2. **How `auto` is protected against the wrong recipient or route.**
 
 ## What would change this
 - The evals show wrong recipients reaching `auto`: remove `auto` or tighten it.
-- Self-reported confidence does not track accuracy: replace or drop that rule.
+- Self-reported confidence does not track accuracy (compared with agreement over repeated samples
+  in the evals): replace or drop that rule.
 - A hosted version: needs login, rate limits and a spend limit first.
