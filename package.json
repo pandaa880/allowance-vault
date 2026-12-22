@@ -6,6 +6,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "gates": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "oxlint --type-aware packages",
