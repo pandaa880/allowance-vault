@@ -18,5 +18,11 @@
 | Owner coerced to remove the guardian (B) | owner's savings | protections switched off | rule-change timelock + guardian alert | I5, ADR (B) |
 | Guardian is the abuser (B) | owner's savings / autonomy | theft or permanent veto | guardian can't move funds or edit payees; veto expires after a longer delay | I11, ADR (B) |
 | Payout mock trusted too much | INR leg | fake "paid" status | payout status is off-chain and labelled as such | I7 |
+| Instructions hidden in a message or memo | sender's funds | payout the parent did not mean | closed answer set, amount never from the model, gate in code | L7, L8, ADR 0015 |
+| Model picks the wrong family member | sender's funds | money to the wrong relative | recipient from a fixed list, first-payout and limit approvals; not removed entirely | ADR 0015 |
+| Double submit, double approve or two requests at once | sender's funds | paid twice | unique request id, claim id fixed per proposal, lock per recipient | L9, ADR 0015 |
+| Old approval used after facts changed | sender's funds | payout past the cap or under an old policy | gate re-run, approval bound to policy hash, 24 h expiry | L11 |
+| Request and names sent to the model provider | family privacy | personal data leaves our system | first names and ids only; invented family in the demo | ADR 0015 |
+| Unprotected request endpoint (slice 2b) | funds, API spend | strangers create payouts or burn the key | local use only, no public hosting; login before any hosted version | ADR 0015 |
 
 `[YOU: add threats you see; mark which ones v1 accepts as known risks]`

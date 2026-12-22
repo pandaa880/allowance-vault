@@ -41,6 +41,16 @@ faults (L1's workflow rules are covered by Temporal integration tests instead). 
 | L5 | A payout starts only on an unexpired quote no more than 1% worse for the family than the rate the family confirmed; an expired quote is re-quoted; a quote more than 1% worse holds the claim until re-confirmed, declined or the hold TTL ends (on decline or TTL the reserve returns to the unused cap). After the payout starts the partner honours the quote; any USDC difference is an `fx_adjustment` charged to the sender (ADR 0014, accepted 2026-12-09) | 2 |
 | L6 | Chain, ledger and partner statement agree, or the reconciliation report names the mismatch | 3 |
 
+### Agent invariants (slice 2b, proposed: ADR 0015)
+
+| # | Invariant | Slice |
+|---|---|---|
+| L7 | A payout amount comes only from the parent's confirmed input, never from a model answer | 2b |
+| L8 | A `deny`, including every model failure, never creates a claim | 2b |
+| L9 | One request id creates at most one proposal and at most one claim, whatever the double submits, double approvals or restarts | 2b |
+| L10 | Every proposal has a stored decision before any payout starts, refusals included | 2b |
+| L11 | Approval re-runs the gate on fresh facts, binds to recipient, amount, route and policy hash, and never turns a `deny` into a payout | 2b |
+
 **L3 exception (decided 2026-12-22).** A reversal is identified by claim and partner payout id. A
 retry with another reason or another current period is answered as a replay and books nothing.
 - Reason: a live reversal's reason is not stored. A post-settlement adjustment does store it, so
