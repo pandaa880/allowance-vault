@@ -4,6 +4,7 @@ import type {
   ClaimTransitionRow,
   PostSettlementAdjustment,
 } from '../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../domain/fx.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
 export interface NewTransaction {
@@ -79,6 +80,18 @@ export interface LedgerTx {
   ): Promise<PostSettlementAdjustment | undefined>;
   /** Every recorded reversal for the claim, oldest first. */
   listPostSettlementAdjustments(claimId: string): Promise<PostSettlementAdjustment[]>;
+
+  findFxTerms(claimId: string): Promise<FxTerms | undefined>;
+  insertFxTerms(claimId: string, terms: FxTerms): Promise<void>;
+  insertConfirmedRate(claimId: string, row: ConfirmedRateRow): Promise<void>;
+  /** The claim's confirmed rates, by `seq`. */
+  listConfirmedRates(claimId: string): Promise<ConfirmedRateRow[]>;
+  /** The quote under this id, whichever claim holds it. */
+  findQuote(quoteId: string): Promise<{ claimId: string; quote: BoundQuote } | undefined>;
+  /** `exists` when the quote id is already taken (by any claim). */
+  insertQuote(claimId: string, quote: BoundQuote): Promise<'inserted' | 'exists'>;
+  /** The claim's quotes, in the order they were bound. */
+  listQuotes(claimId: string): Promise<BoundQuote[]>;
 }
 
 /** Port: the use cases know this interface, never a database driver. */

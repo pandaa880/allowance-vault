@@ -5,6 +5,7 @@ import type {
   NewTransaction,
 } from '../../src/application/ports.js';
 import type { ClaimRecord, ClaimTransitionRow } from '../../src/domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../src/domain/fx.js';
 
 /** A transaction that behaves like `inner`; subclass it to change one method. */
 export class DelegatingTx implements LedgerTx {
@@ -33,6 +34,16 @@ export class DelegatingTx implements LedgerTx {
     this.inner.findPostSettlementAdjustment(claimId, partnerPayoutId);
   listPostSettlementAdjustments = (claimId: string) =>
     this.inner.listPostSettlementAdjustments(claimId);
+  findFxTerms = (claimId: string) => this.inner.findFxTerms(claimId);
+  insertFxTerms = (claimId: string, terms: FxTerms) => this.inner.insertFxTerms(claimId, terms);
+  insertConfirmedRate = (claimId: string, row: ConfirmedRateRow) =>
+    this.inner.insertConfirmedRate(claimId, row);
+  listConfirmedRates = (claimId: string) => this.inner.listConfirmedRates(claimId);
+  findQuote = (quoteId: string) => this.inner.findQuote(quoteId);
+  insertQuote(claimId: string, quote: BoundQuote): ReturnType<LedgerTx['insertQuote']> {
+    return this.inner.insertQuote(claimId, quote);
+  }
+  listQuotes = (claimId: string) => this.inner.listQuotes(claimId);
 }
 
 /** `inner`, with every unit of work running on `wrap(tx)`. */

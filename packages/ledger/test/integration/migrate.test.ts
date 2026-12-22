@@ -56,11 +56,12 @@ async function adjustmentRow() {
 }
 
 describe('migrate() on an empty database', () => {
-  it('M1 applies the three migrations in order, and a second run applies none', async () => {
+  it('M1 applies the four migrations in order, and a second run applies none', async () => {
     expect(await migrate(fresh)).toEqual([
       '0001_init.sql',
       '0002_claims.sql',
       '0003_reversals.sql',
+      '0004_fx_terms.sql',
     ]);
     expect(await migrate(fresh)).toEqual([]);
   });
@@ -69,6 +70,9 @@ describe('migrate() on an empty database', () => {
     const { rows } = await fresh.query<{ table_name: string }>(inspect.ledgerTables);
     expect(rows.map((r) => r.table_name)).toEqual([
       'accounts',
+      'claim_confirmed_rates',
+      'claim_fx_terms',
+      'claim_quotes',
       'claim_transitions',
       'claims',
       'idempotency_keys',
@@ -85,6 +89,7 @@ describe('migrate() on an empty database', () => {
       '0001_init.sql',
       '0002_claims.sql',
       '0003_reversals.sql',
+      '0004_fx_terms.sql',
     ]);
   });
 

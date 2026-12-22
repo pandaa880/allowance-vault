@@ -6,6 +6,7 @@ import type {
   PostSettlementAdjustment,
 } from '../../domain/claims.js';
 import { ADJUSTMENT_REASONS } from '../../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../domain/journal.js';
 
 /**
@@ -118,3 +119,53 @@ export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransiti
 export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);
 export const parsePostSettlementAdjustmentRows = (rows: unknown) =>
   z.array(postSettlementAdjustmentRow).parse(rows);
+
+const fxTermsRow = z
+  .object({
+    policy_id: z.string(),
+    policy_version: z.number().int().positive(),
+    band_bps: z.number().int().nonnegative(),
+    hold_ttl_ms: integerText,
+  })
+  .transform((r): FxTerms => ({
+    policyId: r.policy_id,
+    policyVersion: r.policy_version,
+    bandBps: r.band_bps,
+    holdTtlMs: Number(r.hold_ttl_ms),
+  }));
+
+const confirmedRateRow = z
+  .object({
+    seq: z.number().int().positive(),
+    rate: integerText,
+    idempotency_key: z.string().nullable(),
+  })
+  .transform((r): ConfirmedRateRow => ({
+    seq: r.seq,
+    ratePaisePerUsdc: BigInt(r.rate),
+    idempotencyKey: r.idempotency_key,
+  }));
+
+const quoteRow = z
+  .object({
+    claim_id: z.string(),
+    quote_id: z.string(),
+    rate: integerText,
+    target_paise: integerText,
+    created_at_ms: integerText,
+    expires_at_ms: integerText,
+  })
+  .transform((r): { claimId: string; quote: BoundQuote } => ({
+    claimId: r.claim_id,
+    quote: {
+      quoteId: r.quote_id,
+      ratePaisePerUsdc: BigInt(r.rate),
+      targetPaise: BigInt(r.target_paise),
+      createdAt: Number(r.created_at_ms),
+      expiresAt: Number(r.expires_at_ms),
+    },
+  }));
+
+export const parseFxTermsRows = (rows: unknown) => z.array(fxTermsRow).parse(rows);
+export const parseConfirmedRateRows = (rows: unknown) => z.array(confirmedRateRow).parse(rows);
+export const parseQuoteRows = (rows: unknown) => z.array(quoteRow).parse(rows);

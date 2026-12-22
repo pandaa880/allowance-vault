@@ -53,6 +53,13 @@ const accepting: LedgerRepository = {
       insertPostSettlementAdjustment: () => Promise.resolve(),
       findPostSettlementAdjustment: () => Promise.resolve(undefined),
       listPostSettlementAdjustments: () => Promise.resolve([]),
+      findFxTerms: () => Promise.resolve(undefined),
+      insertFxTerms: () => Promise.resolve(),
+      insertConfirmedRate: () => Promise.resolve(),
+      listConfirmedRates: () => Promise.resolve([]),
+      findQuote: () => Promise.resolve(undefined),
+      insertQuote: () => Promise.resolve('inserted'),
+      listQuotes: () => Promise.resolve([]),
     }),
 };
 
@@ -152,6 +159,13 @@ describe('claimRecord', () => {
         insertPostSettlementAdjustment: () => Promise.resolve(),
         findPostSettlementAdjustment: () => Promise.resolve(undefined),
         listPostSettlementAdjustments: () => Promise.resolve([]),
+        findFxTerms: () => Promise.resolve(undefined),
+        insertFxTerms: () => Promise.resolve(),
+        insertConfirmedRate: () => Promise.resolve(),
+        listConfirmedRates: () => Promise.resolve([]),
+        findQuote: () => Promise.resolve(undefined),
+        insertQuote: () => Promise.resolve('inserted'),
+        listQuotes: () => Promise.resolve([]),
       }),
   });
 
