@@ -76,6 +76,14 @@ const everyTableHasARow = async (): Promise<void> => {
   const fixtures = reversalFixtures(ledger);
   const claim = await fixtures.settledClaim();
   valueOf(await fixtures.reverse(claim));
+  // A row trigger does not fire on an empty table, so the FX tables need rows too.
+  const quoted = await fixtures.openedClaim();
+  await fixtures.reserve(quoted);
+  const { claimId } = quoted;
+  const terms = { policyId: 'p', policyVersion: 1, bandBps: 100, holdTtlMs: 1 };
+  valueOf(await ledger.recordFxTerms({ claimId, terms, ratePaisePerUsdc: 1n }));
+  const quote = { quoteId: randomUUID(), ratePaisePerUsdc: 1n, targetPaise: 1n };
+  valueOf(await ledger.bindQuote({ claimId, quote: { ...quote, createdAt: 1, expiresAt: 2 } }));
 };
 
 // Posting mechanics only: no claim, so the per-claim guard (claims.test.ts) stays out of the way.

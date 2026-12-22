@@ -9,23 +9,37 @@ import { InvalidRequest } from '../../src/domain/errors.js';
 import { err, ok } from '../../src/domain/result.js';
 import { createPgLedger, createPgPool, migrate, PgLedgerRepository } from '../../src/index.js';
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
-import { databaseUrl } from '../support/db.js';
+import { databaseUrl, databaseUrlFor } from '../support/db.js';
 import { DelegatingTx, wrapRepository } from '../support/delegating-tx.js';
-import { holdClaimLock, inRawTransaction } from '../support/raw.js';
+import { attackWithTablesLocked, holdClaimLock, inRawTransaction } from '../support/raw.js';
 import { reversalFixtures, valueOf, type ClaimFixture } from '../support/reversal-fixtures.js';
-import { CHECK_VIOLATION, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION } from '../support/sql.js';
+import {
+  admin,
+  attacks,
+  CHECK_VIOLATION,
+  FOREIGN_KEY_VIOLATION,
+  UNIQUE_VIOLATION,
+} from '../support/sql.js';
 
+/** A database of its own, migrated from nothing: the current 0004, and only this file's rows. */
+const dbName = `fx_terms_test_${randomUUID().replaceAll('-', '')}`;
+
+let adminPool: Pool;
 let pool: Pool;
 let ledger: Ledger;
 let fixtures: ReturnType<typeof reversalFixtures>;
 beforeAll(async () => {
-  pool = createPgPool(databaseUrl);
+  adminPool = createPgPool(databaseUrl);
+  await adminPool.query(admin.createDatabase(dbName));
+  pool = createPgPool(databaseUrlFor(dbName));
   await migrate(pool);
   ledger = createPgLedger(pool);
   fixtures = reversalFixtures(ledger);
 });
 afterAll(async () => {
   await pool.end();
+  await adminPool.query(admin.dropDatabase(dbName));
+  await adminPool.end();
 });
 
 const TERMS: FxTerms = {
@@ -245,6 +259,16 @@ describe('bindQuote', () => {
     expect((await fxOf(claim)).quotes).toEqual([quote]);
   });
 
+  it('refuses the identical quote on a second claim, one after the other', async () => {
+    const [a, b] = [await quotableClaim(), await quotableClaim()];
+    const quote = quoteOf();
+    valueOf(await bind(a, quote));
+    expect(await bind(b, quote)).toEqual(
+      err({ kind: 'FxConflict', claimId: b.claimId, record: 'quote' }),
+    );
+    expect((await fxOf(b)).quotes).toEqual([]);
+  });
+
   it('refuses a quote id another claim holds, also when both bind at once', async () => {
     const [a, b] = [await quotableClaim(), await quotableClaim()];
     const quote = quoteOf();
@@ -335,6 +359,50 @@ describe('bindQuote', () => {
   });
 });
 
+const upper = (claim: ClaimFixture): ClaimFixture => ({
+  ...claim,
+  claimId: claim.claimId.toUpperCase(),
+});
+const mixed = (claim: ClaimFixture): ClaimFixture => ({
+  ...claim,
+  claimId: claim.claimId.slice(0, 18).toUpperCase() + claim.claimId.slice(18),
+});
+
+describe('a claim id in another letter case is the same claim', () => {
+  it.each([
+    ['upper', upper],
+    ['mixed', mixed],
+  ])('%s case replays every FX write', async (_name, respell) => {
+    const claim = await quotableClaim();
+    const quote = quoteOf();
+    valueOf(await bind(claim, quote));
+    await apply(claim, 'fx_hold');
+    valueOf(await reconfirm(claim, 'k', 8_200n));
+    const other = respell(claim);
+
+    expect(await recordTerms(other)).toEqual(ok({ status: 'replayed' }));
+    expect(await reconfirm(other, 'k', 8_200n)).toEqual(ok({ status: 'replayed', seq: 2 }));
+    expect(await bind(other, quote)).toEqual(ok({ status: 'replayed' }));
+    const { claimId, scope, currency, amount } = other;
+    expect(await ledger.openClaim({ claimId, scope, currency, amount })).toEqual(
+      ok({ status: 'replayed' }),
+    );
+  });
+
+  it('takes the same claim lock', async () => {
+    const claim = await reservedClaim();
+    let outcome: Promise<unknown> | undefined;
+    let settled = false;
+    await inRawTransaction(pool, async (client) => {
+      await holdClaimLock(client, claim.claimId);
+      outcome = recordTerms(upper(claim)).finally(() => (settled = true));
+      await delay(200);
+      expect(settled).toBe(false);
+    });
+    expect(await outcome).toEqual(ok({ status: 'created' }));
+  });
+});
+
 /** Valid calls with some fields overwritten, as an untyped caller might send them. */
 const CLAIM_ID = '0b9d6c1e-4f3a-4a8e-9a51-1f2e3d4c5b6a';
 const badTerms = (change: object, rate: object = {}) =>
@@ -377,12 +445,94 @@ describe('FX inputs are validated', () => {
 
 const insertTerms = (claimId: string, band = 100) =>
   pool.query(ledgerQueries.insertFxTerms, [claimId, 'p', 1, band, '1']);
-const insertRate = (claimId: string, seq: number, key: string | null, value = '1') =>
-  pool.query(ledgerQueries.insertConfirmedRate, [claimId, seq, value, key]);
-const insertQuote = (claimId: string, id: string, target = '1', expires = '2') =>
-  pool.query(ledgerQueries.insertQuote, [claimId, id, '1', target, '1', expires]);
+const insertRate = (claimId: string, seq: number, key: string | null) =>
+  pool.query(ledgerQueries.insertConfirmedRate, [claimId, seq, '1', key]);
+const insertQuote = (claimId: string, id: string) =>
+  pool.query(ledgerQueries.insertQuote, [claimId, id, '1', '1', '1', '2']);
+
+const MAX_SAFE = '9007199254740991';
+const OVER_SAFE = '9007199254740992';
+const termsRow = (over: Partial<Record<'policy' | 'version' | 'band' | 'ttl', unknown>>) => {
+  const row = { policy: 'p', version: 1, band: 0, ttl: '1', ...over };
+  return async () => {
+    const { claimId } = await requestedClaim();
+    return pool.query(ledgerQueries.insertFxTerms, [
+      claimId,
+      row.policy,
+      row.version,
+      row.band,
+      row.ttl,
+    ]);
+  };
+};
+const rateRow = (seq: number, rate: string, key: string | null) => async () => {
+  const { claimId } = await quotableClaim();
+  return pool.query(ledgerQueries.insertConfirmedRate, [claimId, seq, rate, key]);
+};
+const quoteRow = (
+  over: Partial<Record<'id' | 'rate' | 'target' | 'created' | 'expires', string>>,
+) => {
+  return async () => {
+    const row = { id: randomUUID(), rate: '1', target: '1', created: '1', expires: '2', ...over };
+    const { claimId } = await quotableClaim();
+    return pool.query(ledgerQueries.insertQuote, [
+      claimId,
+      row.id,
+      row.rate,
+      row.target,
+      row.created,
+      row.expires,
+    ]);
+  };
+};
 
 describe('database guards on the FX tables', () => {
+  const fxAttacks = attacks.mutations.filter((statement) =>
+    /ledger\.claim_(fx_terms|confirmed_rates|quotes)/.test(statement),
+  );
+
+  it.each(fxAttacks)('rejects %s on a table that has rows', async (statement) => {
+    valueOf(await bind(await quotableClaim()));
+    const client = await pool.connect();
+    try {
+      await expect(attackWithTablesLocked(client, statement)).rejects.toThrow(/append-only/i);
+    } finally {
+      client.release();
+    }
+  });
+
+  it.each([
+    ['claim_fx_terms_policy_id_ck', termsRow({ policy: 'a b' })],
+    ['claim_fx_terms_policy_version_ck', termsRow({ version: 0 })],
+    ['claim_fx_terms_band_ck', termsRow({ band: -1 })],
+    ['claim_fx_terms_band_ck', termsRow({ band: 10_001 })],
+    ['claim_fx_terms_hold_ttl_ck', termsRow({ ttl: '0' })],
+    ['claim_fx_terms_hold_ttl_ck', termsRow({ ttl: OVER_SAFE })],
+    ['claim_confirmed_rates_seq_ck', rateRow(0, '1', 'k')],
+    ['claim_confirmed_rates_rate_ck', rateRow(2, '0', 'k')],
+    ['claim_confirmed_rates_key_first_ck', rateRow(2, '1', null)],
+    ['claim_confirmed_rates_key_ck', rateRow(2, '1', '')],
+    ['claim_confirmed_rates_key_ck', rateRow(2, '1', 'k'.repeat(201))],
+    ['claim_quotes_quote_id_ck', quoteRow({ id: 'a b' })],
+    ['claim_quotes_rate_ck', quoteRow({ rate: '0' })],
+    ['claim_quotes_target_ck', quoteRow({ target: '0' })],
+    ['claim_quotes_created_ck', quoteRow({ created: '0' })],
+    ['claim_quotes_created_ck', quoteRow({ created: OVER_SAFE, expires: '9007199254740993' })],
+    ['claim_quotes_expiry_ck', quoteRow({ expires: '1' })],
+    ['claim_quotes_expiry_ck', quoteRow({ expires: OVER_SAFE })],
+  ])('%s refuses a bad row', async (constraint, insert) => {
+    await expect(insert()).rejects.toMatchObject({ code: CHECK_VIOLATION, constraint });
+  });
+
+  it('the largest capped values are stored and read back exactly', async () => {
+    const claim = await reservedClaim();
+    const max = Number(MAX_SAFE);
+    valueOf(await recordTerms(claim, { ...TERMS, holdTtlMs: max }));
+    const quote = quoteOf({ createdAt: max - 1, expiresAt: max });
+    valueOf(await bind(claim, quote));
+    expect(await fxOf(claim)).toMatchObject({ terms: { holdTtlMs: max }, quotes: [quote] });
+  });
+
   it('refuses terms for a claim that was never opened', async () => {
     await expect(insertTerms(randomUUID())).rejects.toMatchObject({
       code: FOREIGN_KEY_VIOLATION,
@@ -400,7 +550,7 @@ describe('database guards on the FX tables', () => {
     });
   });
 
-  it('holds one row per identity and positive amounts', async () => {
+  it('holds one row per identity', async () => {
     const claim = await heldClaim();
     const { claimId } = claim;
     valueOf(await reconfirm(claim, 'k', 8_200n));
@@ -413,19 +563,6 @@ describe('database guards on the FX tables', () => {
     });
     await expect(insertRate(claimId, 3, 'k')).rejects.toMatchObject({
       constraint: 'claim_confirmed_rates_claim_key_uq',
-    });
-    await expect(insertRate(claimId, 3, null)).rejects.toMatchObject({
-      constraint: 'claim_confirmed_rates_key_first_ck',
-    });
-    await expect(insertRate(claimId, 3, 'z', '0')).rejects.toMatchObject({
-      code: CHECK_VIOLATION,
-      constraint: 'claim_confirmed_rates_rate_ck',
-    });
-    await expect(insertQuote(claimId, randomUUID(), '0')).rejects.toMatchObject({
-      constraint: 'claim_quotes_target_ck',
-    });
-    await expect(insertQuote(claimId, randomUUID(), '1', '1')).rejects.toMatchObject({
-      constraint: 'claim_quotes_expiry_ck',
     });
   });
 });

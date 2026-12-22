@@ -2,6 +2,8 @@
 -- every rate the family confirmed (the latest is the band anchor) and every quote bound to it.
 -- Append-only like the rest of the ledger. Rates are paise per 1 USDC; times are unix
 -- milliseconds, so a replayed value compares exactly. No personal data: opaque ids and numbers.
+-- The bigint durations and times are read back as JavaScript numbers, so they are capped at
+-- 9007199254740991 (2^53 - 1); rates and amounts are read as BigInt and need no such cap.
 --
 -- Two rules are not constraints here: a rate is re-confirmed only while the claim is `fx_hold`,
 -- and a quote is bound only while it is `reserved` or `payout_unknown`. The status is the latest
@@ -22,7 +24,7 @@ CREATE TABLE ledger.claim_fx_terms (
   CONSTRAINT claim_fx_terms_policy_id_ck CHECK (policy_id ~ '^[A-Za-z0-9._:-]{1,64}$'),
   CONSTRAINT claim_fx_terms_policy_version_ck CHECK (policy_version > 0),
   CONSTRAINT claim_fx_terms_band_ck CHECK (band_bps BETWEEN 0 AND 10000),
-  CONSTRAINT claim_fx_terms_hold_ttl_ck CHECK (hold_ttl_ms > 0)
+  CONSTRAINT claim_fx_terms_hold_ttl_ck CHECK (hold_ttl_ms BETWEEN 1 AND 9007199254740991)
 );
 
 -- `seq` 1 is the rate recorded with the terms; each re-confirm adds the next one under the
@@ -59,8 +61,10 @@ CREATE TABLE ledger.claim_quotes (
   CONSTRAINT claim_quotes_quote_id_ck CHECK (quote_id ~ '^[A-Za-z0-9._:-]{1,255}$'),
   CONSTRAINT claim_quotes_rate_ck CHECK (rate_paise_per_usdc > 0),
   CONSTRAINT claim_quotes_target_ck CHECK (target_paise > 0),
-  CONSTRAINT claim_quotes_created_ck CHECK (quote_created_at_ms > 0),
-  CONSTRAINT claim_quotes_expiry_ck CHECK (quote_expires_at_ms > quote_created_at_ms)
+  CONSTRAINT claim_quotes_created_ck CHECK
+    (quote_created_at_ms BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT claim_quotes_expiry_ck CHECK
+    (quote_expires_at_ms > quote_created_at_ms AND quote_expires_at_ms <= 9007199254740991)
 );
 CREATE INDEX claim_quotes_claim_idx ON ledger.claim_quotes (claim_id, bind_seq);
 

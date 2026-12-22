@@ -49,15 +49,19 @@ const entry = z.object({
   amount: z.bigint(),
 });
 
+/**
+ * Lower-cased, the form Postgres returns a uuid in: the claim lock hashes this text and replays
+ * compare it, so another spelling of one id must not take another lock or look like another claim.
+ */
+const claimId = z.string().regex(UUID_PATTERN).toLowerCase();
+
 const postingRequest = z.object({
   idempotencyKey,
   kind: z.string().regex(TXN_KIND_PATTERN),
-  claimId: z.string().regex(UUID_PATTERN).nullable(),
+  claimId: claimId.nullable(),
   currency: z.enum(CURRENCIES),
   entries: z.array(entry),
 });
-
-const claimId = z.string().regex(UUID_PATTERN);
 
 const claimRecord = z.object({
   claimId,

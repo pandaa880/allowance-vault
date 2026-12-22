@@ -114,9 +114,10 @@ async function claimFxInTx(
 ): Promise<Result<ClaimFx, ClaimRejection>> {
   // Locked so that terms, rates and quotes are read as of one moment.
   if (!(await lockKnownClaim(tx, claimId))) return unknownClaim(claimId);
+  const terms = (await tx.findFxTerms(claimId)) ?? null;
   const rates = await tx.listConfirmedRates(claimId);
   return ok({
-    terms: (await tx.findFxTerms(claimId)) ?? null,
+    terms,
     confirmedRates: rates.map(({ seq, ratePaisePerUsdc }) => ({ seq, ratePaisePerUsdc })),
     quotes: await tx.listQuotes(claimId),
   });
