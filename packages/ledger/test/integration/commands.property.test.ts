@@ -13,7 +13,6 @@ import {
   type Call,
   type Op,
   type Outcome,
-  type Past,
   type SimpleOp,
   type World,
 } from '../support/command-world.js';
@@ -71,82 +70,77 @@ interface Real {
   random: boolean;
 }
 
-/** One call to make in this step, and how its outcome is judged. */
+/** One call to make in this step. */
 interface Attempt {
   readonly call: Call;
+  readonly body: string;
   readonly run: () => Promise<Outcome>;
-  readonly settle: (outcome: Outcome) => void;
+  /** What the outcome is counted under. */
+  readonly label: string;
 }
 
-/** F6: an identity is applied at most once ever, however its calls were timed. */
-function markApplied(real: Real, call: Call): void {
-  if (call.identity === undefined) return;
-  expect(real.world.applied, `F6: ${call.name} applied twice`).not.toContain(call.identity);
-  real.world.applied.add(call.identity);
-  call.onApplied?.();
-}
+const firstAttempt = (call: Call): Attempt => ({
+  call,
+  body: call.body,
+  run: call.run,
+  label: call.name,
+});
 
-/** A call the ledger has not accepted yet: it may apply now. */
-function accept(real: Real, past: Past, outcome: Outcome): void {
-  // Events carry no identity of their own, so a later repeat may be a new move.
-  past.recorded ||= outcome !== 'refused' && past.call.conflict !== undefined;
-  if (outcome === 'applied') markApplied(real, past.call);
-}
-
-/** A first-time call: it joins the history. */
-function firstAttempt(real: Real, call: Call): Attempt {
-  const past: Past = { call, recorded: false };
-  real.world.history.push(past);
-  return {
-    call,
-    run: call.run,
-    settle: (outcome) => {
-      count(real, call.name, outcome);
-      accept(real, past, outcome);
-    },
-  };
-}
-
-/** F6: a repeat of an accepted call replays; another body under its identity is refused. */
+/** A repeat of an earlier call, exactly or with another body under its identity. */
 function repeatAttempt(
   real: Real,
   op: 'duplicate' | 'conflict',
   back: number,
 ): Attempt | undefined {
-  const { history } = real.world;
-  const past = history[history.length - 1 - (back % Math.max(history.length, 1))];
-  if (!past) return undefined;
-  const { call, recorded } = past;
-  // A conflict needs something accepted to conflict with.
-  const run = op === 'duplicate' ? call.run : recorded ? call.conflict : undefined;
-  if (!run) return undefined;
-  const detectable = call.conflictDetectable?.(real.state.rows) ?? true;
-  return {
-    call,
-    run,
-    settle: (outcome) => {
-      if (!recorded) {
-        // Never accepted when this step began, so this is in effect a first call.
-        count(real, `${op} of an unaccepted call`, outcome);
-        accept(real, past, outcome);
-        return;
-      }
-      count(real, op, outcome);
-      if (op === 'duplicate') {
-        expect(outcome, `F6: replay of an accepted ${call.name}`).toBe('noop');
-      } else if (detectable) {
-        expect(outcome, `F6: conflicting ${call.name}`).toBe('refused');
-      } else {
-        // See the OPEN DECISION on live reversals in command-world.
-        expect(outcome, `F6: conflicting ${call.name}`).not.toBe('applied');
-      }
-    },
-  };
+  const { history, applied } = real.world;
+  const call = history[history.length - 1 - (back % Math.max(history.length, 1))];
+  if (!call) return undefined;
+  const accepted = call.identity !== undefined && applied.has(call.identity);
+  if (op === 'duplicate') {
+    const label = accepted ? op : `${op} of an unaccepted call`;
+    return { call, body: call.body, run: call.run, label };
+  }
+  // A conflict needs something applied to conflict with, by this call or another of its identity.
+  const { conflict, conflictBody } = call;
+  if (!accepted || !conflict || conflictBody === undefined) return undefined;
+  return { call, body: conflictBody, run: conflict, label: op };
 }
 
+/** A new call joins the history before it runs, so a concurrent repeat can pick it. */
 function attempt(real: Real, op: SimpleOp): Attempt | undefined {
   if ('back' in op) return repeatAttempt(real, op.op, op.back);
-  return firstAttempt(real, freshCall(real.world, op));
+  const call = freshCall(real.world, op);
+  real.world.history.push(call);
+  return firstAttempt(call);
+}
+
+/** F6: an identity is applied at most once ever, however its calls were timed. */
+function markApplied(real: Real, { call, body }: Attempt): void {
+  if (call.identity === undefined) return;
+  expect([...real.world.applied.keys()], `F6: ${call.name} applied twice`).not.toContain(
+    call.identity,
+  );
+  real.world.applied.set(call.identity, body);
+  call.onApplied?.();
+}
+
+/**
+ * F6 for a call that did not apply, judged against what was really applied under its identity:
+ * nothing applied means it may only be refused (never "replayed"), the same body replays, another
+ * body is refused. Events carry no identity, so a repeat may be absorbed or a new move.
+ */
+function judge(real: Real, { call, body }: Attempt, outcome: Outcome, after: Snapshot): void {
+  if (call.identity === undefined || outcome === 'applied') return;
+  const applied = real.world.applied.get(call.identity);
+  if (
+    applied === undefined ||
+    (applied !== body && (call.conflictDetectable?.(after.rows) ?? true))
+  ) {
+    expect(outcome, `F6: ${call.name}, not what was applied`).toBe('refused');
+  } else if (applied === body) {
+    expect(outcome, `F6: replay of an applied ${call.name}`).toBe('noop');
+  }
+  // Else: another body the ledger kept no record of (see the OPEN DECISION in command-world).
 }
 
 function addFunds(real: Real, applied: readonly Call[]): void {
@@ -171,7 +165,9 @@ async function step(real: Real, op: Op): Promise<void> {
     if (result.status === 'rejected') throw result.reason;
     return result.value;
   });
-  attempts.forEach((a, i) => a.settle(outcomes[i] ?? 'refused'));
+  const applied = attempts.filter((_, i) => outcomes[i] === 'applied');
+  for (const each of applied) markApplied(real, each);
+  attempts.forEach((a, i) => count(real, a.label, outcomes[i] ?? 'refused'));
   if (op.op === 'concurrent') {
     outcomes.forEach((outcome) => count(real, 'concurrent', outcome));
   }
@@ -179,9 +175,10 @@ async function step(real: Real, op: Op): Promise<void> {
   const before = real.state;
   const after = await snapshot(pool, real.world);
   real.state = after;
-  const applied = attempts.filter((_, i) => outcomes[i] === 'applied').map((a) => a.call);
-  addFunds(real, applied);
-  checkAttribution(before, after, applied);
+  attempts.forEach((a, i) => judge(real, a, outcomes[i] ?? 'refused', after));
+  const calls = applied.map((a) => a.call);
+  addFunds(real, calls);
+  checkAttribution(before, after, calls);
   await checkStep(real.world, before, after, real.funded);
 }
 

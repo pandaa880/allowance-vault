@@ -60,6 +60,12 @@ export interface Call {
   readonly conflict?: (() => Promise<Outcome>) | undefined;
   /** What the ledger may apply at most once; absent for events, which carry no identity. */
   readonly identity?: string | undefined;
+  /** What the call asks for under its identity: the same body replays, another is refused. */
+  readonly body: string;
+  /** The body `conflict` asks for. */
+  readonly conflictBody?: string | undefined;
+  /** The rows an applied call must write, given whether its claim was ever reconciled. */
+  readonly required?: ((settled: boolean) => readonly string[]) | undefined;
   /** The signatures of the rows this call may write (see `signature` in command-checks). */
   readonly footprint: readonly string[];
   /** The one status row an applied event writes. */
@@ -68,12 +74,6 @@ export interface Call {
   readonly onApplied?: (() => void) | undefined;
   /** False when the ledger kept no record of the conflicting field, so it may replay. */
   readonly conflictDetectable?: ((rows: ReadonlySet<string>) => boolean) | undefined;
-}
-
-/** A call once made: `recorded` is true when the ledger accepted it, so a repeat must replay. */
-export interface Past {
-  readonly call: Call;
-  recorded: boolean;
 }
 
 /** The one transaction a key may stand for. */
@@ -88,11 +88,11 @@ export interface World {
   readonly ledger: Ledger;
   readonly scopes: readonly string[];
   readonly claimIds: readonly string[];
-  readonly history: Past[];
+  readonly history: Call[];
   /** By idempotency key, from the calls made (refunds and restores follow from the claim). */
   readonly expected: Map<string, ExpectedTxn>;
-  /** Identities already applied. */
-  readonly applied: Set<string>;
+  /** Identities already applied, with the body each was applied with. */
+  readonly applied: Map<string, string>;
   nextKey: () => string;
 }
 
@@ -105,7 +105,7 @@ export function newWorld(ledger: Ledger): World {
     claimIds: CLAIMS.map(() => randomUUID()),
     history: [],
     expected: new Map(),
-    applied: new Set(),
+    applied: new Map(),
     nextKey: () => `${run}:${keys++}`,
   };
 }
@@ -129,7 +129,10 @@ const at = <T>(list: readonly T[], i: number): T => {
   return item;
 };
 
-type Extra = Pick<Call, 'identity' | 'footprint' | 'transition' | 'onApplied'>;
+type Extra = Pick<
+  Call,
+  'identity' | 'body' | 'conflictBody' | 'required' | 'footprint' | 'transition' | 'onApplied'
+>;
 
 const call = (
   name: string,
@@ -144,8 +147,10 @@ const call = (
 });
 
 /** A call that posts one transaction under its own key. */
-const posted = (key: string, scope: string): Extra => ({
+const posted = (key: string, scope: string, body: string, conflictBody: string): Extra => ({
   identity: key,
+  body,
+  conflictBody,
   footprint: [`key:${key}`, `txn:${key}`, `scope:${scope}`],
 });
 
@@ -159,7 +164,7 @@ function fundCall(w: World, period: number, amount: bigint): Call {
   w.expected.set(cmd.idempotencyKey, { kind: 'fund', claimId: null, scope: cmd.scope, amount });
   return call(
     'fund',
-    posted(cmd.idempotencyKey, cmd.scope),
+    posted(cmd.idempotencyKey, cmd.scope, `${amount}`, `${amount + 1n}`),
     () => w.ledger.fundAllowance(cmd),
     () => w.ledger.fundAllowance({ ...cmd, amount: amount + 1n }),
   );
@@ -184,7 +189,7 @@ function postingCall(w: World, op: 'reserve' | 'settle' | 'release', claim: numb
   const other = op === 'settle' ? 'release' : 'settle';
   return call(
     op,
-    posted(cmd.idempotencyKey, scope),
+    posted(cmd.idempotencyKey, scope, op, other),
     () => post(op),
     () => post(other),
   );
@@ -200,10 +205,17 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
   const id = `${cmd.claimId}:${cmd.partnerPayoutId}`;
   const restores = op.current === at(CLAIMS, op.claim).period;
   const keys = restores ? [`refund:${id}`, `restore:${id}`] : [`refund:${id}`];
+  const otherReason = op.reason === 'other' ? 'bank_return' : 'other';
   const reversal = call(
     'reverse',
     {
       identity: `reverse:${id}`,
+      body: op.reason,
+      conflictBody: otherReason,
+      required: (settled) => [
+        ...keys.flatMap((key) => [`key:${key}`, `txn:${key}`]),
+        settled ? `adjustment:${id}` : `transition:${cmd.claimId}:partner_reversed`,
+      ],
       footprint: [
         ...keys.flatMap((key) => [`key:${key}`, `txn:${key}`]),
         `transition:${cmd.claimId}:partner_reversed`,
@@ -215,11 +227,13 @@ function reverseCall(w: World, op: Extract<SimpleOp, { op: 'reverse' }>): Call {
     () =>
       w.ledger.reverseClaim({
         ...cmd,
-        adjustmentReason: op.reason === 'other' ? 'bank_return' : 'other',
+        adjustmentReason: otherReason,
       }),
   );
   // OPEN DECISION (no ADR yet): should a live reversal retried with another reason be refused?
   // Its reason is not stored, so today it replays; only a post-settlement adjustment keeps one.
+  // The same decision covers a retry with another `currentScope`: it is not compared, so it replays
+  // whatever the first call restored.
   const conflictDetectable = (rows: ReadonlySet<string>): boolean =>
     [...rows].some(
       (row) =>
@@ -241,16 +255,26 @@ function fxAdjustCall(w: World, op: Extract<SimpleOp, { op: 'fxAdjust' }>): Call
   const key = `fx:${cmd.claimId}:${cmd.partnerPayoutId}`;
   const scope = at(w.scopes, claim.period);
   const expected = { kind: 'fx_adjustment', claimId: cmd.claimId, scope, amount: cmd.amount };
+  // Stays well formed: the claim amount is the most a request may name.
+  const otherAmount = cmd.amount === claim.amount ? cmd.amount - 1n : cmd.amount + 1n;
   return call(
     'fxAdjust',
-    { ...posted(key, scope), onApplied: () => w.expected.set(key, expected) },
+    {
+      ...posted(key, scope, `${cmd.amount}`, `${otherAmount}`),
+      onApplied: () => w.expected.set(key, expected),
+    },
     () => w.ledger.recordFxAdjustment(cmd),
-    () => w.ledger.recordFxAdjustment({ ...cmd, amount: cmd.amount + 1n }),
+    () => w.ledger.recordFxAdjustment({ ...cmd, amount: otherAmount }),
   );
 }
 
 /** A record with no posting: its identity is also the signature of the row it writes. */
-const stored = (identity: string): Extra => ({ identity, footprint: [identity] });
+const stored = (identity: string, value: bigint): Extra => ({
+  identity,
+  body: `${value}`,
+  conflictBody: `${value + 1n}`,
+  footprint: [identity],
+});
 
 function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 'rate' }>): Call {
   const claimId = at(w.claimIds, op.claim);
@@ -260,7 +284,7 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
       w.ledger.recordFxTerms({ claimId, terms, ratePaisePerUsdc: rate });
     return call(
       'terms',
-      stored(`terms:${claimId}`),
+      stored(`terms:${claimId}`, op.rate),
       () => record(op.rate),
       () => record(op.rate + 1n),
     );
@@ -271,7 +295,7 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
       w.ledger.recordConfirmedRate({ claimId, idempotencyKey, ratePaisePerUsdc: rate });
     return call(
       'rate',
-      stored(`rate:${claimId}:${idempotencyKey}`),
+      stored(`rate:${claimId}:${idempotencyKey}`, op.rate),
       () => record(op.rate),
       () => record(op.rate + 1n),
     );
@@ -284,7 +308,7 @@ function fxRecordCall(w: World, op: Extract<SimpleOp, { op: 'terms' | 'quote' | 
     });
   return call(
     'quote',
-    stored(`quote:${quoteId}`),
+    stored(`quote:${quoteId}`, op.rate),
     () => bind(op.rate),
     () => bind(op.rate + 1n),
   );
@@ -301,7 +325,7 @@ function eventCall(w: World, name: string, claim: number, event: ClaimEvent): Ca
   };
   return call(
     name,
-    { footprint: [transition], transition },
+    { body: event.type, footprint: [transition], transition },
     event.type === 'partner_reversed' ? refuseReversal : apply,
   );
 }
@@ -321,7 +345,7 @@ export function freshCall(w: World, op: Exclude<SimpleOp, { back: number }>): Ca
       };
       return call(
         'open',
-        stored(`claim:${record.claimId}`),
+        stored(`claim:${record.claimId}`, amount),
         () => w.ledger.openClaim(record),
         () => w.ledger.openClaim({ ...record, amount: amount + 1n }),
       );

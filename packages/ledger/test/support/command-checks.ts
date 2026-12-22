@@ -309,6 +309,28 @@ function signature(row: string, keys: ReadonlyMap<string, string>): string {
 }
 
 /**
+ * A reversal writes exactly what the claim's state and period require. `settled` is read after the
+ * step: a claim once reconciled is never `reversed`, and a `reversed` one is never reconciled.
+ */
+function checkRequired(
+  required: NonNullable<Call['required']>,
+  call: Call,
+  own: readonly string[],
+  after: Snapshot,
+): void {
+  const settled = after.transitions.some(
+    (t) =>
+      t.event === 'reconciled' &&
+      call.footprint.includes(`transition:${t.claim_id}:partner_reversed`),
+  );
+  // Accounts are created on first use, so whether a scope row is new depends on history.
+  const rows = new Set(own.filter((s) => !s.startsWith('scope:')));
+  expect([...rows].toSorted(), `F6: rows of an applied ${call.name}`).toEqual(
+    required(settled).toSorted(),
+  );
+}
+
+/**
  * F6 and F8, concurrent steps included: every new row belongs to a call that reported `applied`,
  * every such call wrote something, and each applied event wrote exactly its one status row.
  */
@@ -329,6 +351,7 @@ export function checkAttribution(
   for (const call of applied) {
     const own = written.filter((s) => call.footprint.includes(s));
     expect(own.length, `F6: applied ${call.name} wrote nothing`).toBeGreaterThan(0);
+    if (call.required) checkRequired(call.required, call, own, after);
   }
   const events = applied.flatMap((c) => c.transition ?? []);
   for (const transition of new Set(events)) {
