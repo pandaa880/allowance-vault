@@ -1,11 +1,18 @@
 import { Pool, type PoolClient } from 'pg';
 import type {
+  IdempotencyKeyRow,
   KeyClaim,
   LedgerRepository,
   LedgerTx,
+  NewPostSettlementAdjustment,
   NewTransaction,
 } from '../../application/ports.js';
-import type { ClaimRecord, ClaimTransitionRow } from '../../domain/claims.js';
+import type {
+  ClaimRecord,
+  ClaimTransitionRow,
+  PostSettlementAdjustment,
+} from '../../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import { CurrencyMismatch, LockTimeout } from '../../domain/errors.js';
 import { touchedScopes, type AccountKind, type Totals } from '../../domain/journal.js';
 import { asError, isRetryable, LOCK_NOT_AVAILABLE, pgErrorCode } from './pg-errors.js';
@@ -15,8 +22,12 @@ import {
   parseTotalsPairRows,
   parseClaimRows,
   parseClaimTransitionRows,
+  parseConfirmedRateRows,
+  parseFxTermsRows,
+  parseQuoteRows,
   parseIdempotencyRows,
   parseLockKeyRows,
+  parsePostSettlementAdjustmentRows,
   parseTotalsRows,
 } from './rows.js';
 
@@ -42,7 +53,8 @@ export interface PgLedgerOptions {
 /** First int of the two-int claim locks (the migration lock uses 7265). */
 export const CLAIM_LOCK_NAMESPACE = 7266;
 
-const DEFAULTS = {
+/** The limits every ledger transaction runs under, reads included. */
+export const DEFAULTS = {
   lockTimeout: '5s',
   statementTimeout: '15s',
   idleInTransactionTimeout: '30s',
@@ -73,6 +85,13 @@ class PgLedgerTx implements LedgerTx {
     const [row] = parseIdempotencyRows(existing.rows);
     if (!row) throw new Error(`idempotency key ${key} vanished after a conflict`);
     return { outcome: 'exists', requestHash: row.request_hash, txnId: row.txn_id };
+  }
+
+  async findIdempotencyKey(key: string): Promise<IdempotencyKeyRow | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findIdempotencyKey, [key]);
+    const [row] = parseIdempotencyRows(rows);
+    if (!row) return undefined;
+    return { requestHash: row.request_hash, txnId: row.txn_id };
   }
 
   async insertTransaction(txn: NewTransaction): Promise<void> {
@@ -152,6 +171,97 @@ class PgLedgerTx implements LedgerTx {
     const { rows } = await this.client.query(ledgerQueries.claimReservedTotals, [claimId]);
     const [row] = parseTotalsPairRows(rows);
     return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
+  }
+
+  async claimReleasedTotals(claimId: string): Promise<Totals> {
+    const { rows } = await this.client.query(ledgerQueries.claimReleasedTotals, [claimId]);
+    const [row] = parseTotalsPairRows(rows);
+    return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
+  }
+
+  async claimFxTotals(claimId: string): Promise<Totals> {
+    const { rows } = await this.client.query(ledgerQueries.claimFxTotals, [claimId]);
+    const [row] = parseTotalsPairRows(rows);
+    return { debits: BigInt(row?.debits ?? '0'), credits: BigInt(row?.credits ?? '0') };
+  }
+
+  async insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void> {
+    await this.client.query(ledgerQueries.insertPostSettlementAdjustment, [
+      row.id,
+      row.claimId,
+      row.partnerPayoutId,
+      row.reason,
+      row.refundTxnId,
+    ]);
+  }
+
+  async findPostSettlementAdjustment(
+    claimId: string,
+    partnerPayoutId: string,
+  ): Promise<PostSettlementAdjustment | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findPostSettlementAdjustment, [
+      claimId,
+      partnerPayoutId,
+    ]);
+    return parsePostSettlementAdjustmentRows(rows)[0];
+  }
+
+  async listPostSettlementAdjustments(claimId: string): Promise<PostSettlementAdjustment[]> {
+    const { rows } = await this.client.query(ledgerQueries.listPostSettlementAdjustments, [
+      claimId,
+    ]);
+    return parsePostSettlementAdjustmentRows(rows);
+  }
+
+  async findFxTerms(claimId: string): Promise<FxTerms | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findFxTerms, [claimId]);
+    return parseFxTermsRows(rows)[0];
+  }
+
+  async insertFxTerms(claimId: string, terms: FxTerms): Promise<void> {
+    await this.client.query(ledgerQueries.insertFxTerms, [
+      claimId,
+      terms.policyId,
+      terms.policyVersion,
+      terms.bandBps,
+      terms.holdTtlMs.toString(),
+    ]);
+  }
+
+  async insertConfirmedRate(claimId: string, row: ConfirmedRateRow): Promise<void> {
+    await this.client.query(ledgerQueries.insertConfirmedRate, [
+      claimId,
+      row.seq,
+      row.ratePaisePerUsdc.toString(),
+      row.idempotencyKey,
+    ]);
+  }
+
+  async listConfirmedRates(claimId: string): Promise<ConfirmedRateRow[]> {
+    const { rows } = await this.client.query(ledgerQueries.listConfirmedRates, [claimId]);
+    return parseConfirmedRateRows(rows);
+  }
+
+  async findQuote(quoteId: string): Promise<{ claimId: string; quote: BoundQuote } | undefined> {
+    const { rows } = await this.client.query(ledgerQueries.findQuote, [quoteId]);
+    return parseQuoteRows(rows)[0];
+  }
+
+  async insertQuote(claimId: string, quote: BoundQuote): Promise<'inserted' | 'exists'> {
+    const { rowCount } = await this.client.query(ledgerQueries.insertQuote, [
+      claimId,
+      quote.quoteId,
+      quote.ratePaisePerUsdc.toString(),
+      quote.targetPaise.toString(),
+      quote.createdAt.toString(),
+      quote.expiresAt.toString(),
+    ]);
+    return rowCount === 1 ? 'inserted' : 'exists';
+  }
+
+  async listQuotes(claimId: string): Promise<BoundQuote[]> {
+    const { rows } = await this.client.query(ledgerQueries.listQuotes, [claimId]);
+    return parseQuoteRows(rows).map((row) => row.quote);
   }
 }
 

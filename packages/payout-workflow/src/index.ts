@@ -16,15 +16,32 @@ export {
 
 export {
   createPayoutActivities,
+  createReversalActivities,
   type PayoutActivities,
   type PayoutActivityDeps,
+  type ClaimFxState,
+  type ReversalActivities,
+  type ReversalActivityDeps,
 } from './application/activities.js';
 export { InvalidPayoutClaim, parsePayoutClaim } from './application/payout-claim.js';
 export {
+  createWebhookHandler,
+  type WebhookAlertKind,
+  type WebhookHandler,
+  type WebhookReceiverDeps,
+  type WebhookResult,
+} from './application/webhook-receiver.js';
+export {
+  partnerEventSignal,
   payoutStatusQuery,
   payoutWorkflow,
+  reversalWorkflow,
+  type PartnerEvent,
   type PayoutWorkflowInput,
+  type ReversalWorkflowInput,
 } from './application/workflows.js';
+export { declineSignal, reconfirmUpdate, type Reconfirmation } from './application/fx-consent.js';
+export { DEFAULT_QUOTE_POLICY, type QuotePolicy, type QuoteRef } from './domain/fx.js';
 export { answerToEnquiry, answerToSubmit } from './domain/partner-answers.js';
 export {
   DEFAULT_TIMING,
@@ -37,6 +54,7 @@ export {
   payoutKeys,
   pollDelayMs,
   resolveTiming,
+  reversalDelayMs,
   type NextStep,
   type PayContext,
   type ReserveOutcome,
@@ -51,7 +69,14 @@ export {
   createPayoutWorker,
   createTemporalClaimStarter,
   payoutWorkflowId,
+  reversalWorkflowId,
+  startReversalWorkflow,
   workflowsPath,
   type ClaimStarterOptions,
   type PayoutWorkerOptions,
+  type ReversalStartInput,
 } from './infrastructure/temporal.js';
+export {
+  WEBHOOK_BODY_LIMIT_BYTES,
+  createWebhookReceiver,
+} from './infrastructure/webhook-receiver.js';

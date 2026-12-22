@@ -3,14 +3,29 @@ import {
   InvalidAmount,
   UnbalancedTransaction,
   InvalidRequest as LedgerInvalidRequest,
+  type BoundQuote,
   type ClaimEvent,
+  type ClaimRejection,
+  type ClaimRecord,
+  type ClaimState,
   type ClaimStatus,
+  type FxTerms,
   type Ledger,
+  type PostRejection,
+  type ReverseClaimInput,
+  type ReverseClaimResult,
+  type TransitionRejection,
 } from '@allowance-vault/ledger';
 import {
   InvalidRequest as PartnerInvalidRequest,
   type PartnerPort,
 } from '@allowance-vault/mock-partner';
+import {
+  DEFAULT_QUOTE_POLICY,
+  quoteMismatch,
+  type QuotePolicy,
+  type QuoteRef,
+} from '../domain/fx.js';
 import { answerToEnquiry, answerToSubmit } from '../domain/partner-answers.js';
 import {
   NEEDS_ATTENTION,
@@ -19,12 +34,37 @@ import {
   type PayoutClaim,
   type ReserveOutcome,
 } from '../domain/payout.js';
-import { claimRecordOf, InvalidPayoutClaim, parsePayoutClaim } from './payout-claim.js';
+import { claimRecordOf, InvalidPayoutClaim, parsePayoutClaim, parseRate } from './payout-claim.js';
 
 export interface PayoutActivityDeps {
   readonly ledger: Ledger;
   readonly partner: PartnerPort;
+  /** Snapshotted on a claim when its first rate is recorded. */
+  readonly quotePolicy?: QuotePolicy;
 }
+
+/** A claim's FX state when a run starts paying it. */
+export interface ClaimFxState {
+  readonly terms: FxTerms;
+  /** The last rate the family confirmed: the band anchor. */
+  readonly anchorRatePaisePerUsdc: string;
+  /** The last quote bound by this or an earlier run. */
+  readonly quote: QuoteRef | null;
+  /** Rates re-confirmed so far, so a new run does not reuse an earlier confirmation's key. */
+  readonly confirmations: number;
+}
+
+const quoteRefOf = (quote: BoundQuote): QuoteRef => ({
+  ...quote,
+  ratePaisePerUsdc: String(quote.ratePaisePerUsdc),
+  targetPaise: String(quote.targetPaise),
+});
+
+const boundQuoteOf = (quote: QuoteRef): BoundQuote => ({
+  ...quote,
+  ratePaisePerUsdc: BigInt(quote.ratePaisePerUsdc),
+  targetPaise: BigInt(quote.targetPaise),
+});
 
 /**
  * Runs `work`, turning a caller bug (malformed claim or request) into a non-retryable failure.
@@ -60,8 +100,96 @@ function postExit(claim: PayoutClaim, key: string, post: Ledger['settleClaim']):
   });
 }
 
-export function createPayoutActivities({ ledger, partner }: PayoutActivityDeps) {
+/** The FX steps: the ledger keeps rates and quotes, the partner prices (ADR 0014). */
+function createFxActivities({
+  ledger,
+  partner,
+  quotePolicy = DEFAULT_QUOTE_POLICY,
+}: PayoutActivityDeps) {
   return {
+    /**
+     * Records the policy snapshot and the family's confirmed rate, once per claim; a claim that has
+     * them keeps its own policy. Another first rate for the same claim is refused.
+     */
+    openFx: (claimId: string, confirmedRate: string): Promise<ClaimFxState> =>
+      finalOnBug(async () => {
+        const rate = parseRate(confirmedRate);
+        const stored = await ledger.claimFx(claimId);
+        if (!stored.ok) throw refused(NEEDS_ATTENTION.claim, 'claim fx', stored.error.kind);
+        const terms = stored.value.terms ?? quotePolicy;
+        const outcome = await ledger.recordFxTerms({
+          claimId,
+          terms,
+          ratePaisePerUsdc: BigInt(rate),
+        });
+        if (!outcome.ok) throw refused(NEEDS_ATTENTION.posting, 'fx terms', outcome.error.kind);
+        const anchor = stored.value.confirmedRates.at(-1)?.ratePaisePerUsdc;
+        const quote = stored.value.quotes.at(-1);
+        return {
+          terms,
+          anchorRatePaisePerUsdc: anchor === undefined ? rate : String(anchor),
+          quote: quote ? quoteRefOf(quote) : null,
+          confirmations: Math.max(0, stored.value.confirmedRates.length - 1),
+        };
+      }),
+
+    /**
+     * A new price for the claim; moves no money. A failed or slow request throws and is retried. A
+     * quote that is not for this claim is never returned, so it can be neither bound nor sent.
+     */
+    requestQuote: (input: PayoutClaim): Promise<QuoteRef> =>
+      finalOnBug(async () => {
+        const claim = parsePayoutClaim(input);
+        if (claim.currency !== 'USDC') {
+          throw new InvalidPayoutClaim(`only USDC claims are quoted, not ${claim.currency}`);
+        }
+        const reply = await partner.quote({
+          sourceAmount: claim.amount,
+          sourceCurrency: claim.currency,
+          targetCurrency: 'INR',
+        });
+        if (!reply.ok) {
+          const { error } = reply;
+          const reason = `quote request failed: ${error.kind}: ${error.message}`;
+          // A success status with a body we cannot read is a bad quote, not an outage.
+          const badQuote = error.kind === 'MalformedResponse' && error.status < 300;
+          if (error.kind !== 'ValidationError' && !badQuote) throw new Error(reason);
+          throw ApplicationFailure.nonRetryable(reason, NEEDS_ATTENTION.partner);
+        }
+        const mismatch = quoteMismatch(reply.value, claim);
+        if (mismatch !== null) {
+          throw ApplicationFailure.nonRetryable(mismatch, NEEDS_ATTENTION.partner);
+        }
+        const { id, ratePaisePerUsdc, targetAmount, createdAt, expiresAt } = reply.value;
+        return { quoteId: id, ratePaisePerUsdc, targetPaise: targetAmount, createdAt, expiresAt };
+      }),
+
+    bindQuote: (claimId: string, quote: QuoteRef): Promise<void> =>
+      finalOnBug(async () => {
+        const outcome = await ledger.bindQuote({ claimId, quote: boundQuoteOf(quote) });
+        if (!outcome.ok) throw refused(NEEDS_ATTENTION.posting, 'bind quote', outcome.error.kind);
+      }),
+
+    /** The new band anchor the family accepted while the claim was held. */
+    recordConfirmedRate: (claimId: string, key: string, rate: string): Promise<void> =>
+      finalOnBug(async () => {
+        const outcome = await ledger.recordConfirmedRate({
+          claimId,
+          idempotencyKey: key,
+          ratePaisePerUsdc: BigInt(parseRate(rate)),
+        });
+        if (!outcome.ok) {
+          throw refused(NEEDS_ATTENTION.posting, 'confirmed rate', outcome.error.kind);
+        }
+      }),
+  };
+}
+
+export function createPayoutActivities(deps: PayoutActivityDeps) {
+  const { ledger, partner } = deps;
+  return {
+    ...createFxActivities(deps),
+
     /** Records the claim. Replaying the same claim is fine; another claim under its id is not. */
     openClaim: (claim: PayoutClaim): Promise<void> =>
       finalOnBug(async () => {
@@ -101,10 +229,10 @@ export function createPayoutActivities({ ledger, partner }: PayoutActivityDeps) 
       }),
 
     /**
-     * One pay call: reference = claim id, the same idempotency key on every call. Never throws for
-     * an unknown outcome; the workflow decides what to do with the answer.
+     * One pay call: reference = claim id, the same idempotency key on every call, the bound quote.
+     * Never throws for an unknown outcome; the workflow decides what to do with the answer.
      */
-    submitPayout: (input: PayoutClaim): Promise<PartnerAnswer> =>
+    submitPayout: (input: PayoutClaim, quote: QuoteRef): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
         const reply = await partner.submit({
@@ -112,15 +240,16 @@ export function createPayoutActivities({ ledger, partner }: PayoutActivityDeps) 
           amount: claim.amount,
           currency: claim.currency,
           reference: claim.claimId,
+          quoteId: quote.quoteId,
         });
-        return answerToSubmit(reply, claim);
+        return answerToSubmit(reply, claim, quote);
       }),
 
     /** Asks the partner what happened to the claim's payout. Read-only. */
-    enquirePayout: (input: PayoutClaim): Promise<PartnerAnswer> =>
+    enquirePayout: (input: PayoutClaim, quote: QuoteRef | null): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
-        return answerToEnquiry(await partner.enquire(claim.claimId), claim);
+        return answerToEnquiry(await partner.enquire(claim.claimId), claim, quote);
       }),
 
     /** The partner paid: `reserved → released`, keyed per payout so a second payout is refused. */
@@ -134,3 +263,79 @@ export function createPayoutActivities({ ledger, partner }: PayoutActivityDeps) 
 }
 
 export type PayoutActivities = ReturnType<typeof createPayoutActivities>;
+
+export interface ReversalActivityDeps {
+  readonly ledger: Ledger;
+  /** The scope the reversal restores against: the claim's period is no longer trustworthy inside a
+   * workflow, so the caller names it (S8, R5). */
+  readonly currentScopeFor: (claim: ClaimRecord) => string | Promise<string>;
+}
+
+/**
+ * What a refused reversal reduces to for the workflow. The ledger's full refusals carry bigint
+ * amounts (`releasedAfter`, `unusedAfter`, …) that JSON cannot serialise across the activity
+ * boundary; the workflow only decides "wait or stop" from the kind, so keep that and nothing else.
+ */
+export type ReversalRefusal =
+  | { readonly kind: 'IllegalTransition' | 'ClaimNotReleased'; readonly from: ClaimState }
+  | {
+      readonly kind: Exclude<
+        PostRejection['kind'] | ClaimRejection['kind'] | TransitionRejection['kind'],
+        'IllegalTransition' | 'ClaimNotReleased'
+      >;
+    };
+
+export type ReversalOutcome =
+  | { readonly ok: true; readonly value: ReverseClaimResult }
+  | { readonly ok: false; readonly refusal: ReversalRefusal };
+
+/** Adds the claim's state where the workflow needs it to tell "not yet" from "never". */
+async function reversalRefusalOf(
+  ledger: Ledger,
+  claimId: string,
+  refusal: PostRejection | ClaimRejection | TransitionRejection,
+): Promise<ReversalRefusal> {
+  if (refusal.kind === 'IllegalTransition') return { kind: refusal.kind, from: refusal.from };
+  if (refusal.kind !== 'ClaimNotReleased') return { kind: refusal.kind };
+  const view = await ledger.claimStatus(claimId);
+  return view.ok
+    ? { kind: refusal.kind, from: view.value.status.state }
+    : { kind: view.error.kind };
+}
+
+/**
+ * Books the reversal once, or says why not. `ClaimNotReleased` on a claim that reads `settled` may
+ * mean the settle and reconcile committed between the refusal and the status read, so it books once
+ * more. A second payout id on a reversed, settled claim is refused again and stays refused.
+ */
+async function bookReversal(ledger: Ledger, input: ReverseClaimInput): Promise<ReversalOutcome> {
+  const first = await ledger.reverseClaim(input);
+  if (first.ok) return { ok: true, value: first.value };
+  const refusal = await reversalRefusalOf(ledger, input.claimId, first.error);
+  if (refusal.kind !== 'ClaimNotReleased' || refusal.from !== 'settled') {
+    return { ok: false, refusal };
+  }
+  const second = await ledger.reverseClaim(input);
+  if (second.ok) return { ok: true, value: second.value };
+  return { ok: false, refusal: await reversalRefusalOf(ledger, input.claimId, second.error) };
+}
+
+export function createReversalActivities({ ledger, currentScopeFor }: ReversalActivityDeps) {
+  return {
+    /**
+     * Books the reversal. The current scope is resolved on every attempt, because the period can
+     * close while the workflow waits. Refusals are answers, not errors, stripped to their kind so
+     * the workflow decides whether to wait (payout not booked yet) or stop (a different payout id,
+     * a failed payout) without carrying bigint amounts over the boundary.
+     */
+    reverseClaim: (cmd: Omit<ReverseClaimInput, 'currentScope'>): Promise<ReversalOutcome> =>
+      finalOnBug(async () => {
+        const record = await ledger.claimRecord(cmd.claimId);
+        if (!record.ok) return { ok: false, refusal: { kind: 'UnknownClaim' } };
+        const currentScope = await currentScopeFor(record.value);
+        return bookReversal(ledger, { ...cmd, currentScope });
+      }),
+  };
+}
+
+export type ReversalActivities = ReturnType<typeof createReversalActivities>;

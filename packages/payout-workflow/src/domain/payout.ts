@@ -19,6 +19,8 @@ export interface PayoutClaim {
  *   partner gave one: from then on we know a payout exists and never pay again.
  * - `unknown`: no answer (timeout, dropped connection, 5xx, request in flight). Money may have
  *   moved, so the reserve stays and we ask again; we never pay again on an unknown (ADR 0011).
+ * - `quote_expired`: the pay call was refused before any debit because the quote had expired
+ *   (ADR 0014). A definite answer about that call only: quote again, same key.
  * - `not_found`: the partner has no payout for the reference. Counts as pending until the
  *   not-found window has passed, because a weak partner's enquiry lags its own writes.
  * - `needs_attention`: an answer that no retry can fix (a request we built wrong, a reused key with
@@ -29,10 +31,11 @@ export type PartnerAnswer =
   | { readonly kind: 'failed'; readonly payoutId: string }
   | { readonly kind: 'pending'; readonly payoutId: string | null }
   | { readonly kind: 'not_found' }
+  | { readonly kind: 'quote_expired' }
   | { readonly kind: 'unknown'; readonly reason: string }
   | { readonly kind: 'needs_attention'; readonly reason: string };
 
-export type NextStep = 'settle' | 'release' | 'wait' | 'resubmit' | 'stop';
+export type NextStep = 'settle' | 'release' | 'wait' | 'resubmit' | 'requote' | 'stop';
 
 /** What the workflow knows when it decides, besides the latest answer. */
 export interface PayContext {
@@ -48,15 +51,19 @@ export interface PayContext {
  * What to do after an answer. Only a definite `paid` or `failed` moves money in the ledger. A pay
  * call is repeated only after `not_found` has outlasted the window, no payout was ever named, and
  * the pay-call budget is not spent; then with the same reference and key, so a partner that kept
- * its record still answers with the first payout. A spent budget stops for a human.
+ * its record still answers with the first payout. A `quote_expired` pay call moved nothing, so it is
+ * repeated with a new quote at once, within the same budget. A spent budget stops for a human.
  */
 export function nextStep(answer: PartnerAnswer, ctx: PayContext): NextStep {
+  if (answer.kind === 'quote_expired') return ctx.payCalls < ctx.maxPayCalls ? 'requote' : 'stop';
   if (answer.kind !== 'not_found') return STEP_FOR[answer.kind];
   if (ctx.payoutSeen || ctx.msSinceSubmit < ctx.notFoundWindowMs) return 'wait';
   return ctx.payCalls < ctx.maxPayCalls ? 'resubmit' : 'stop';
 }
 
-const STEP_FOR: Readonly<Record<Exclude<PartnerAnswer['kind'], 'not_found'>, NextStep>> = {
+type MappedKind = Exclude<PartnerAnswer['kind'], 'not_found' | 'quote_expired'>;
+
+const STEP_FOR: Readonly<Record<MappedKind, NextStep>> = {
   paid: 'settle',
   failed: 'release',
   pending: 'wait',
@@ -73,11 +80,16 @@ export function payoutIdOf(answer: PartnerAnswer): string | null {
 }
 
 /**
- * A claim already paid, settled or failed was handled by an earlier run (for example one whose
- * workflow history has since been deleted, so its id no longer blocks a new start): never pay again.
+ * A claim already paid, settled, failed or reversed was handled by an earlier run (for example one
+ * whose workflow history has since been deleted, so its id no longer blocks a new start): never pay
+ * again. `reversed` is terminal too: the payout happened and was later refunded by the
+ * `ReversalWorkflow`, so a new payout run must not reserve or pay it again (R11).
  */
 export const alreadyHandled = (status: ClaimStatus): boolean =>
-  status.state === 'paid' || status.state === 'settled' || status.state === 'failed';
+  status.state === 'paid' ||
+  status.state === 'settled' ||
+  status.state === 'failed' ||
+  status.state === 'reversed';
 
 /** What the ledger said about this run's reserve posting. */
 export type ReserveOutcome = 'created' | 'replayed' | 'refused';
@@ -105,6 +117,8 @@ export interface PayoutTiming {
   readonly submitTimeoutMs: number;
   /** Pay calls per claim, the first included; past it a `not_found` needs a human. */
   readonly maxPayCalls: number;
+  /** Longest wait between attempts of a reversal whose payout is not booked yet. */
+  readonly reversalRetryCapMs: number;
 }
 
 export const DEFAULT_TIMING: PayoutTiming = {
@@ -114,6 +128,7 @@ export const DEFAULT_TIMING: PayoutTiming = {
   stuckAfterMs: 30 * 60_000,
   submitTimeoutMs: 30_000,
   maxPayCalls: 3,
+  reversalRetryCapMs: 60 * 60_000,
 };
 
 /** Fills defaults; returns a reason when a value is not a positive finite number. */
@@ -124,6 +139,7 @@ const TIMING_KEYS = [
   'stuckAfterMs',
   'submitTimeoutMs',
   'maxPayCalls',
+  'reversalRetryCapMs',
 ] as const satisfies readonly (keyof PayoutTiming)[];
 
 export function resolveTiming(
@@ -150,6 +166,10 @@ export function resolveTiming(
 export const pollDelayMs = (timing: PayoutTiming, polls: number): number =>
   Math.min(timing.pollIntervalMs * 2 ** Math.min(polls, 30), timing.maxPollIntervalMs);
 
+/** Wait after reversal attempt number `attempt` (0-based): same doubling, its own higher cap. */
+export const reversalDelayMs = (timing: PayoutTiming, attempt: number): number =>
+  pollDelayMs({ ...timing, maxPollIntervalMs: timing.reversalRetryCapMs }, attempt);
+
 /** True once a claim has waited on an unknown outcome for at least the stuck limit. */
 export const isStuck = (unknownSinceMs: number, nowMs: number, stuckAfterMs: number): boolean =>
   nowMs - unknownSinceMs >= stuckAfterMs;
@@ -168,13 +188,16 @@ export const payoutKeys = {
 export type PayoutResult =
   | { readonly outcome: 'paid'; readonly payoutId: string; readonly payCalls: number }
   | { readonly outcome: 'failed'; readonly payoutId: string; readonly payCalls: number }
-  | { readonly outcome: 'reserve_refused' };
+  | { readonly outcome: 'reserve_refused' }
+  /** The family declined, or the hold ran out: the reserve went back, nothing was paid. */
+  | { readonly outcome: 'fx_declined' | 'fx_hold_expired'; readonly payCalls: number };
 
 /** What the `status` query returns while the workflow runs. */
 export interface PayoutView {
   readonly phase:
     | 'opening'
     | 'reserving'
+    | 'fx_hold'
     | 'paying'
     | 'payout_unknown'
     | 'settling'
@@ -186,6 +209,10 @@ export interface PayoutView {
   /** Workflow time when the outcome became unknown; null while it is known. */
   readonly unknownSinceMs: number | null;
   readonly stuck: boolean;
+  /** While `fx_hold`: the rate to show the family (`reconfirm` must carry it); else null. */
+  readonly shownRatePaisePerUsdc: string | null;
+  /** When the hold ends, counted from the claim's first hold; null before any hold. */
+  readonly holdEndsAtMs: number | null;
 }
 
 /** Error types the workflow and activities raise as non-retryable: each one needs a human. */
@@ -195,4 +222,5 @@ export const NEEDS_ATTENTION = {
   posting: 'PostingRefused',
   partner: 'PartnerNeedsAttention',
   input: 'InvalidPayoutInput',
+  reversal: 'ReversalNeedsAttention',
 } as const;

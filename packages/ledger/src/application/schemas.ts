@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { ClaimEvent } from '../domain/claim-lifecycle.js';
-import type { ClaimRecord } from '../domain/claims.js';
+import { ADJUSTMENT_REASONS, type AdjustmentReason, type ClaimRecord } from '../domain/claims.js';
 import { InvalidRequest } from '../domain/errors.js';
+import type { BoundQuote, FxTerms } from '../domain/fx.js';
 import {
   ACCOUNT_KINDS,
   CURRENCIES,
@@ -20,6 +21,10 @@ import {
 
 /** No "/" so that an account id "<scope>/<kind>" is unambiguous. */
 export const SCOPE_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+/** A partner payout id, the second half of `refund:<claimId>:<partnerPayoutId>` and its kin. */
+export const PARTNER_PAYOUT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
+export const POLICY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+export const QUOTE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,255}$/;
 export const TXN_KIND_PATTERN = /^[a-z][a-z_-]{0,39}$/;
 /** Hyphenated form only: stricter than Postgres' uuid input, which is safe. */
 const UUID_PATTERN =
@@ -44,15 +49,19 @@ const entry = z.object({
   amount: z.bigint(),
 });
 
+/**
+ * Lower-cased, the form Postgres returns a uuid in: the claim lock hashes this text and replays
+ * compare it, so another spelling of one id must not take another lock or look like another claim.
+ */
+const claimId = z.string().regex(UUID_PATTERN).toLowerCase();
+
 const postingRequest = z.object({
   idempotencyKey,
   kind: z.string().regex(TXN_KIND_PATTERN),
-  claimId: z.string().regex(UUID_PATTERN).nullable(),
+  claimId: claimId.nullable(),
   currency: z.enum(CURRENCIES),
   entries: z.array(entry),
 });
-
-const claimId = z.string().regex(UUID_PATTERN);
 
 const claimRecord = z.object({
   claimId,
@@ -68,7 +77,66 @@ const claimEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('partner_paid'), receiptVerified: z.boolean() }),
   z.object({ type: z.literal('partner_failed') }),
   z.object({ type: z.literal('reconciled') }),
+  z.object({ type: z.literal('fx_hold') }),
+  z.object({ type: z.literal('reconfirmed') }),
+  z.object({ type: z.literal('fx_declined') }),
+  z.object({ type: z.literal('fx_hold_expired') }),
+  z.object({ type: z.literal('partner_reversed') }),
 ]);
+
+const partnerPayoutId = z.string().regex(PARTNER_PAYOUT_ID_PATTERN);
+
+const reverseClaim = z.object({
+  claimId,
+  partnerPayoutId,
+  currentScope: z.string().regex(SCOPE_PATTERN),
+  adjustmentReason: z.enum(ADJUSTMENT_REASONS),
+});
+
+const recordFxAdjustment = z.object({
+  claimId,
+  partnerPayoutId,
+  amount: z.bigint(),
+});
+
+/** A rate or a paise amount: positive and within a Postgres bigint. */
+const positiveBigint = z.bigint().min(1n).max(MAX_AMOUNT);
+const unixMs = z.int().min(1);
+const MAX_INT4 = 2_147_483_647;
+
+const fxTerms = z.object({
+  policyId: z.string().regex(POLICY_ID_PATTERN),
+  policyVersion: z.int().min(1).max(MAX_INT4),
+  bandBps: z.int().min(0).max(10_000),
+  holdTtlMs: z.int().min(1),
+});
+
+const recordFxTerms = z.object({
+  claimId,
+  terms: fxTerms,
+  ratePaisePerUsdc: positiveBigint,
+});
+
+const recordConfirmedRate = z.object({
+  claimId,
+  idempotencyKey,
+  ratePaisePerUsdc: positiveBigint,
+});
+
+const boundQuote = z
+  .object({
+    quoteId: z.string().regex(QUOTE_ID_PATTERN),
+    ratePaisePerUsdc: positiveBigint,
+    targetPaise: positiveBigint,
+    createdAt: unixMs,
+    expiresAt: unixMs,
+  })
+  .refine((quote) => quote.expiresAt > quote.createdAt, {
+    message: 'expiresAt must be after createdAt',
+    path: ['expiresAt'],
+  });
+
+const bindQuote = z.object({ claimId, quote: boundQuote });
 
 /** Parses with `schema`, or throws `InvalidRequest` naming `what`, with the zod error as `cause`. */
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, what: string): T {
@@ -92,3 +160,51 @@ export const parseClaimId = (input: unknown): string => parseOrThrow(claimId, in
 
 export const parseClaimEvent = (input: unknown): ClaimEvent =>
   parseOrThrow(claimEvent, input, 'claim event');
+
+export interface ReverseClaimInput {
+  readonly claimId: string;
+  readonly partnerPayoutId: string;
+  /** The period scope open now; the restore posts only when it equals the claim's scope. */
+  readonly currentScope: string;
+  readonly adjustmentReason: AdjustmentReason;
+}
+
+export interface RecordFxAdjustmentInput {
+  readonly claimId: string;
+  readonly partnerPayoutId: string;
+  readonly amount: bigint;
+}
+
+export const parseReverseClaim = (input: unknown): ReverseClaimInput =>
+  parseOrThrow(reverseClaim, input, 'reverse claim');
+
+export const parseRecordFxAdjustment = (input: unknown): RecordFxAdjustmentInput =>
+  parseOrThrow(recordFxAdjustment, input, 'fx adjustment');
+
+export interface RecordFxTermsInput {
+  readonly claimId: string;
+  readonly terms: FxTerms;
+  /** The rate the family confirmed, the first band anchor. */
+  readonly ratePaisePerUsdc: bigint;
+}
+
+export interface RecordConfirmedRateInput {
+  readonly claimId: string;
+  /** One key per confirmation (e.g. the signal's id), so a redelivery adds no second rate. */
+  readonly idempotencyKey: string;
+  readonly ratePaisePerUsdc: bigint;
+}
+
+export interface BindQuoteInput {
+  readonly claimId: string;
+  readonly quote: BoundQuote;
+}
+
+export const parseRecordFxTerms = (input: unknown): RecordFxTermsInput =>
+  parseOrThrow(recordFxTerms, input, 'fx terms');
+
+export const parseRecordConfirmedRate = (input: unknown): RecordConfirmedRateInput =>
+  parseOrThrow(recordConfirmedRate, input, 'confirmed rate');
+
+export const parseBindQuote = (input: unknown): BindQuoteInput =>
+  parseOrThrow(bindQuote, input, 'quote');

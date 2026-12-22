@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { InvalidRequest } from '../domain/errors.js';
 import {
+  MAX_QUOTE_ID_LENGTH,
+  QUOTE_SOURCE_CURRENCY,
+  QUOTE_TARGET_CURRENCY,
+} from '../domain/quote.js';
+import {
   PAYOUT_STATUSES,
+  REVERSAL_REASONS,
   type CreatePayoutRequest,
   type SubmitPayoutIntent,
 } from '../domain/payout.js';
@@ -16,6 +22,8 @@ const payoutCurrencySchema = z
   .string()
   .regex(CURRENCY_PATTERN, 'currency must be a 3-10 letter code');
 const payoutReferenceSchema = z.string().min(1);
+const quoteIdSchema = z.string().min(1).max(MAX_QUOTE_ID_LENGTH);
+const unixMsSchema = z.number().int().nonnegative();
 
 export const payoutMetadataSchema = z.looseObject({
   claimId: z.string().min(1),
@@ -27,6 +35,7 @@ export const createPayoutRequestSchema = z
     currency: payoutCurrencySchema,
     reference: payoutReferenceSchema,
     metadata: payoutMetadataSchema,
+    quoteId: quoteIdSchema.optional(),
   })
   // The reference is authoritative: metadata.claimId must agree with it, never override it.
   .refine((request) => request.metadata.claimId === request.reference, {
@@ -34,31 +43,95 @@ export const createPayoutRequestSchema = z
     path: ['metadata', 'claimId'],
   });
 
-export const payoutSchema = z.object({
-  id: z.string().min(1),
-  amount: payoutAmountSchema,
-  currency: payoutCurrencySchema,
-  reference: payoutReferenceSchema,
-  status: z.enum(PAYOUT_STATUSES),
-  metadata: payoutMetadataSchema,
-  createdAt: z.number().int().nonnegative(),
-});
-
-export const WEBHOOK_EVENT_TYPES = ['payout.paid', 'payout.failed'] as const;
-export const WEBHOOK_EVENT_STATUSES = ['paid', 'failed'] as const;
-
-export const webhookEventSchema = z.strictObject({
-  id: z.string().min(1),
-  type: z.enum(WEBHOOK_EVENT_TYPES),
-  createdAt: z.number().int().nonnegative(),
-  data: z.strictObject({
-    payoutId: z.string().min(1),
-    reference: payoutReferenceSchema,
-    status: z.enum(WEBHOOK_EVENT_STATUSES),
+export const payoutSchema = z
+  .object({
+    id: z.string().min(1),
     amount: payoutAmountSchema,
     currency: payoutCurrencySchema,
-  }),
+    reference: payoutReferenceSchema,
+    status: z.enum(PAYOUT_STATUSES),
+    metadata: payoutMetadataSchema,
+    createdAt: unixMsSchema,
+    quoteId: z.string().min(1).optional(),
+    targetAmount: payoutAmountSchema.optional(),
+    targetCurrency: payoutCurrencySchema.optional(),
+    reversedAt: unixMsSchema.optional(),
+    reversalReason: z.enum(REVERSAL_REASONS).optional(),
+  })
+  .refine(
+    (payout) =>
+      [payout.reversedAt, payout.reversalReason].every(
+        (field) => (field !== undefined) === (payout.status === 'reversed'),
+      ),
+    { message: 'reversedAt and reversalReason must be present exactly when status is reversed' },
+  )
+  .refine(
+    (payout) => {
+      const fields = [payout.quoteId, payout.targetAmount, payout.targetCurrency];
+      const present = fields.filter((field) => field !== undefined).length;
+      return present === 0 || present === fields.length;
+    },
+    { message: 'quoteId, targetAmount and targetCurrency must be all present or all absent' },
+  );
+
+export const createQuoteRequestSchema = z.strictObject({
+  sourceAmount: payoutAmountSchema,
+  sourceCurrency: z.literal(QUOTE_SOURCE_CURRENCY),
+  targetCurrency: z.literal(QUOTE_TARGET_CURRENCY),
 });
+
+export const quoteSchema = z.object({
+  id: z.string().min(1),
+  sourceAmount: payoutAmountSchema,
+  sourceCurrency: z.literal(QUOTE_SOURCE_CURRENCY),
+  targetAmount: payoutAmountSchema,
+  targetCurrency: z.literal(QUOTE_TARGET_CURRENCY),
+  ratePaisePerUsdc: payoutAmountSchema,
+  createdAt: unixMsSchema,
+  expiresAt: unixMsSchema,
+});
+
+export const reversalRequestSchema = z.strictObject({ reason: z.enum(REVERSAL_REASONS) });
+
+export const WEBHOOK_EVENT_TYPES = ['payout.paid', 'payout.failed', 'payout.reversed'] as const;
+export const WEBHOOK_EVENT_STATUSES = ['paid', 'failed', 'reversed'] as const;
+
+const webhookDataBase = {
+  payoutId: z.string().min(1),
+  reference: payoutReferenceSchema,
+  amount: payoutAmountSchema,
+  currency: payoutCurrencySchema,
+};
+
+const webhookEventBase = {
+  id: z.string().min(1),
+  createdAt: z.number().int().nonnegative(),
+};
+
+// Discriminated on `type`: only a reversal carries `reason` and `reversedAt`; a paid or failed
+// event must not.
+export const webhookEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    ...webhookEventBase,
+    type: z.literal('payout.paid'),
+    data: z.strictObject({ ...webhookDataBase, status: z.literal('paid') }),
+  }),
+  z.strictObject({
+    ...webhookEventBase,
+    type: z.literal('payout.failed'),
+    data: z.strictObject({ ...webhookDataBase, status: z.literal('failed') }),
+  }),
+  z.strictObject({
+    ...webhookEventBase,
+    type: z.literal('payout.reversed'),
+    data: z.strictObject({
+      ...webhookDataBase,
+      status: z.literal('reversed'),
+      reason: z.enum(REVERSAL_REASONS),
+      reversedAt: unixMsSchema,
+    }),
+  }),
+]);
 
 export type WebhookEvent = z.infer<typeof webhookEventSchema>;
 
@@ -75,6 +148,7 @@ export const submitPayoutIntentSchema = z.object({
   currency: payoutCurrencySchema,
   reference: payoutReferenceSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
+  quoteId: quoteIdSchema.optional(),
 });
 
 export function parseCreatePayoutRequest(
@@ -88,6 +162,26 @@ export function parseCreatePayoutRequest(
   }
   return { ok: true, data: parsed.data };
 }
+
+type Parsed<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly message: string };
+
+function parseWith<T>(schema: z.ZodType<T>, input: unknown): Parsed<T> {
+  const parsed = schema.safeParse(input);
+  return parsed.success
+    ? { ok: true, data: parsed.data }
+    : { ok: false, message: z.prettifyError(parsed.error) };
+}
+
+export type CreateQuoteRequest = z.infer<typeof createQuoteRequestSchema>;
+
+export const parseCreateQuoteRequest = (input: unknown): Parsed<CreateQuoteRequest> =>
+  parseWith(createQuoteRequestSchema, input);
+
+export const parseReversalRequest = (
+  input: unknown,
+): Parsed<z.infer<typeof reversalRequestSchema>> => parseWith(reversalRequestSchema, input);
 
 export function parseSubmitPayoutIntent(input: unknown): SubmitPayoutIntent {
   const parsed = submitPayoutIntentSchema.safeParse(input);

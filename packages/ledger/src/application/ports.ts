@@ -1,4 +1,10 @@
-import type { ClaimRecord, ClaimTransitionRow } from '../domain/claims.js';
+import type {
+  ClaimFacts,
+  ClaimRecord,
+  ClaimTransitionRow,
+  PostSettlementAdjustment,
+} from '../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../domain/fx.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
 export interface NewTransaction {
@@ -7,6 +13,20 @@ export interface NewTransaction {
   readonly claimId: string | null;
   readonly currency: Currency;
   readonly entries: readonly EntryInput[];
+}
+
+/** A `post_settlement_adjustment` row before it is stored (no `createdAt` yet). */
+export interface NewPostSettlementAdjustment {
+  readonly id: string;
+  readonly claimId: string;
+  readonly partnerPayoutId: string;
+  readonly reason: PostSettlementAdjustment['reason'];
+  readonly refundTxnId: string;
+}
+
+export interface IdempotencyKeyRow {
+  readonly requestHash: string;
+  readonly txnId: string;
 }
 
 export type KeyClaim =
@@ -22,6 +42,8 @@ export interface LedgerTx {
   lockScopes(scopes: readonly string[]): Promise<void>;
   /** Records the key, or reports the earlier use of it. Safe against concurrent callers. */
   claimIdempotencyKey(key: string, requestHash: string, txnId: string): Promise<KeyClaim>;
+  /** The earlier row for a key, or undefined when the key was never claimed. */
+  findIdempotencyKey(key: string): Promise<IdempotencyKeyRow | undefined>;
   /**
    * Writes the transaction and its entries. Rule it must enforce: a scope never mixes
    * currencies. Throws `CurrencyMismatch` when a touched scope already holds another currency.
@@ -42,6 +64,34 @@ export interface LedgerTx {
    * for it, `credits` = everything that ever left. Must see the current unit of work's own writes.
    */
   claimReservedTotals(claimId: string): Promise<Totals>;
+  /**
+   * Totals of the claim's postings on `released` accounts: `debits` = everything ever released,
+   * `credits` = everything refunded back. The L1 guard on refunds reads this.
+   */
+  claimReleasedTotals(claimId: string): Promise<Totals>;
+  /** Totals of the claim's postings on `fx_adjustment` accounts (debits = everything booked). */
+  claimFxTotals(claimId: string): Promise<Totals>;
+  /** Writes one post-settlement adjustment (a reversal after the claim already `settled`). */
+  insertPostSettlementAdjustment(row: NewPostSettlementAdjustment): Promise<void>;
+  /** The adjustment for one payout, or undefined when the reversal has not been recorded. */
+  findPostSettlementAdjustment(
+    claimId: string,
+    partnerPayoutId: string,
+  ): Promise<PostSettlementAdjustment | undefined>;
+  /** Every recorded reversal for the claim, oldest first. */
+  listPostSettlementAdjustments(claimId: string): Promise<PostSettlementAdjustment[]>;
+
+  findFxTerms(claimId: string): Promise<FxTerms | undefined>;
+  insertFxTerms(claimId: string, terms: FxTerms): Promise<void>;
+  insertConfirmedRate(claimId: string, row: ConfirmedRateRow): Promise<void>;
+  /** The claim's confirmed rates, by `seq`. */
+  listConfirmedRates(claimId: string): Promise<ConfirmedRateRow[]>;
+  /** The quote under this id, whichever claim holds it. */
+  findQuote(quoteId: string): Promise<{ claimId: string; quote: BoundQuote } | undefined>;
+  /** `exists` when the quote id is already taken (by any claim). */
+  insertQuote(claimId: string, quote: BoundQuote): Promise<'inserted' | 'exists'>;
+  /** The claim's quotes, in the order they were bound. */
+  listQuotes(claimId: string): Promise<BoundQuote[]>;
 }
 
 /** Port: the use cases know this interface, never a database driver. */
@@ -52,4 +102,18 @@ export interface LedgerRepository {
    * repeat: it may only touch the database through the `LedgerTx` it is given.
    */
   withTransaction<T>(work: (tx: LedgerTx) => Promise<T>): Promise<T>;
+}
+
+export interface ClaimFactsQuery {
+  /** Claims to read; ids the ledger never opened are left out of the answer. */
+  readonly claimIds: readonly string[];
+  /** Also read every claim with a payout booked in `[bookedFrom, bookedTo)`, unix ms. */
+  readonly bookedFrom: number;
+  readonly bookedTo: number;
+}
+
+/** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */
+export interface LedgerReader {
+  /** All claims come from one database snapshot. */
+  claimFacts(query: ClaimFactsQuery): Promise<readonly ClaimFacts[]>;
 }

@@ -19,7 +19,7 @@ slices that each end with something public.
 **In scope:** off-chain ledger and payout workflow (S1–S2), on-chain claim program and indexer (S3),
 product app and hosted demo (S4), two payout routes (wallet, partner).
 **Out of scope:** real money, being a remittance provider, INR → stablecoin conversion inside India,
-merchant-category enforcement, AI inside the product, Kora, SF Subscriptions, Seeker (backlog).
+merchant-category enforcement, Kora, SF Subscriptions, Seeker (backlog).
 
 ## 2. Actors
 | Actor | Who | Can do | Must never be able to |
@@ -72,12 +72,12 @@ merchant-category enforcement, AI inside the product, Kora, SF Subscriptions, Se
 ### 3.5 Partner route (off-chain depth)
 | ID | Requirement | Slice | Source |
 |---|---|---|---|
-| FR-20 | A `PayoutWorkflow(claimId)` MUST run reserve → pay partner with a stable idempotency key → wait for webhook or poll → settle, or compensate. | S1 | plan §3 |
+| FR-20 | A `PayoutWorkflow(claimId)` MUST run reserve → pay partner with a stable idempotency key → wait for webhook or poll → settle, or compensate. S1 polls only; webhooks arrive in S2 (FR-23). | S1 | plan §3 |
 | FR-21 | The mock partner MUST be able to debit and then time out, and MUST sign its webhooks (HMAC). | S1 | plan §3 |
 | FR-22 | After the partner times out following a debit, a worker retry MUST result in exactly one payout and a balanced ledger. Killing the worker mid-activity MUST also end with one payout. | S1 | plan §3, R4, R12, `OQ-01` |
-| FR-23 | Fault catalogue, each a named test tied to an invariant: duplicate webhook, out-of-order webhooks, bad signature, 5xx then success, partner reverses after success, worker crash. | S2 | plan §3 |
-| FR-24 | The partner MUST quote USDC→INR with an expiry. A quote that expires before the payout starts, or a rate that moves past the 1% tolerance before then, MUST hold the payout until the family re-confirms; after the payout starts on a valid quote the sender carries the move (`OQ-07`). Who absorbs the difference is recorded in an ADR. | S2 | plan §3, R17, `OQ-07` |
-| FR-25 | A reversal after success MUST post refund entries and answer the ADR 0006 PayoutFailed question (does the refund restore the cap). | S2 | plan §3, R11, R16, `OQ-05` |
+| FR-23 | Fault catalogue, each a named test tied to an invariant, for faults our code must handle: duplicate webhook, out-of-order webhooks, bad signature, worker crash (done in S1). Partner reversal is FR-25. Trimmed 2026-12-07: the partner's own faults are out of scope (ADR 0011 addendum); "5xx then success" needs no own test: a 5xx is read as an unknown outcome (unit-tested mapping), the path the integration tests cover with dropped replies. | S2 | plan §3, ADR 0011 |
+| FR-24 | The partner MUST quote USDC→INR with an expiry. A quote that expires before the payout starts MUST be re-quoted; if the new rate is more than 1% worse for the family than the rate the family confirmed, the payout MUST be held until the family re-confirms, declines, or the hold TTL ends (then the reserve is released) (changed 2026-12-09: a one-sided consent band, not quote expiry, triggers the hold); after the payout starts the partner honours the quote, and any USDC difference is charged to the sender (`OQ-07`). Who absorbs the difference is recorded in ADR 0014. | S2 | plan §3, R17, `OQ-07` |
+| FR-25 | A reversal after success MUST post refund entries and answer the ADR 0006 PayoutFailed question (does the refund restore the cap). Answered in the ADR 0012 addendum of 2026-12-09 (`ReversalWorkflow`, `restored` account). | S2 | plan §3, R11, R16, `OQ-05` |
 | FR-26 | Receipts: the partner's key signs `sha256(canonical receipt JSON)`; `CREDITED` needs a non-empty `partnerToken` (the bank reference stays at the partner, OQ-17). The UI says "sent to partner" until the signed receipt lands, then "partner confirmed". | S3 | ADR 0010 |
 | FR-27 | A reconciliation job MUST compare ledger and partner statement (S2), then chain, ledger and partner (S3), and output a mismatch report. | S2, S3 | plan §3, R12 |
 
@@ -115,7 +115,7 @@ merchant-category enforcement, AI inside the product, Kora, SF Subscriptions, Se
 On-chain invariants I1–I13 are in [AGENTS.md](../AGENTS.md) and [05-invariants](05-invariants.md).
 Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 
-- **L1 paid at most once** · **L2 ledger balanced and append-only** · **L3 idempotency key replay
+- **L1 booked at most once** · **L2 ledger balanced and append-only** · **L3 idempotency key replay
   with a different hash rejected** · **L4 money conserved as flows, per claim and per period** (wording decided `OQ-04`, ADR 0012 proposed) ·
   **L5 before release, a rate move past 1% or an expired quote never starts a payout without re-confirmation** · **L6 chain, ledger and
   partner agree, or the report names the mismatch.**
@@ -133,7 +133,8 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 | NFR-8 | **Security hygiene.** Webhook signatures verified; webhook replay window defined; secrets never in the repo; public posts never contain the user's wallets, balances or tx hashes. | CLAUDE.md |
 | NFR-9 | **Honest copy.** The chain proves the route and declared category and that the partner signed; it does not prove the real purchase or that INR arrived. | ADR 0003, 0010 |
 | NFR-10 | **Legal framing.** Stablecoin leg offshore; INR only through a licensed partner (the partner here is a mock); not legal advice. | CLAUDE.md |
-| NFR-11 | **Disclosure.** AI use per session is recorded in `docs/BUILD-LOG.md`; no AI inside the product. | CLAUDE.md |
+| NFR-11 | **Disclosure.** The README states that AI tools help build the project. | CLAUDE.md |
+| NFR-12 | **AI in the product (allowed since 2026-12-09).** Where a model touches money, it only proposes: it never produces amounts, addresses, signatures or transactions; code produces them behind the same policy checks as any other payout. Every number the model shows is traced to its source. Evals check its behaviour before it ships. | CLAUDE.md |
 | NFR-12 | **Code quality.** Small functions, KISS/DRY/YAGNI; TypeScript with oxlint + oxfmt; failing test first; one PR per module. | CLAUDE.md |
 
 ## 6. Constraints and assumptions
@@ -151,7 +152,7 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 ## 7. Acceptance, per slice
 | Slice | Done when |
 |---|---|
-| **S1 paid exactly once** | Timeout-after-debit test goes red → green: one payout, ledger balanced. Killing the worker mid-activity also ends with one payout. README with diagram, invariants (L1–L3), how to run; short video. ADRs 0011, 0012 written. |
+| **S1 paid exactly once** | Timeout-after-debit test goes red → green: one payout, ledger balanced. Killing the worker mid-activity also ends with one payout. README with diagram, invariants (L1–L3), how to run. No video: slice 1 has nothing to show beyond its tests (2026-12-09). ADRs 0011, 0012 written. |
 | **S2 failure catalogue** | Catalogue green in CI; property tests (fast-check) hold L1, L2, L4 after every step; FX and reversal tests pass; reconciliation report demo; post drafted. |
 | **S3 real chain** | A devnet claim flows end to end on both routes; LiteSVM properties for I2–I5 and I11–I13; D1 decided; reconciliation (chain ↔ ledger ↔ partner) clean; indexer replaces the fake source. |
 | **S4 product** | Four views with live status; hosted wallet-route demo; local partner-route demo with fault panel; 2-minute product video; README complete (architecture, invariants, failure catalogue, how to run); portfolio entry. |
@@ -166,7 +167,7 @@ Off-chain invariants L1–L6 (proposed) are in `05-invariants.md`. Summary:
 | Routes | FR-3, FR-28, FR-29 | 0001, 0003 | R1, R2 |
 | Exit and pause | FR-17–19 | 0008 | R8 |
 | Events and indexer | FR-36–38 | architecture page | R6, R14 |
-| FX and reversals | FR-24, FR-25 | 0006 (update) | R11, R16, R17 |
+| FX and reversals | FR-24, FR-25 | 0006 (update), 0012 (addendum 2026-12-09), 0014 | R11, R16, R17 |
 | App and demo | FR-39–45 | plan §3 | R7, R18, R19 |
 | Operations | NFR-3, NFR-5 | — | R20, R21 |
 

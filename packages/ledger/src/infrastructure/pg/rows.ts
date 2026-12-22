@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { CLAIM_EVENT_TYPES, CLAIM_STATES, FAILURE_REASONS } from '../../domain/claim-lifecycle.js';
-import type { ClaimRecord, ClaimTransitionRow } from '../../domain/claims.js';
+import type {
+  ClaimRecord,
+  ClaimTransitionRow,
+  PostSettlementAdjustment,
+} from '../../domain/claims.js';
+import { ADJUSTMENT_REASONS } from '../../domain/claims.js';
+import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import { ACCOUNT_KINDS, CURRENCIES, DIRECTIONS } from '../../domain/journal.js';
 
 /**
@@ -61,6 +67,105 @@ const claimTransitionRow = z
 
 const totalsPairRow = z.object({ debits: integerText, credits: integerText });
 
+const postSettlementAdjustmentRow = z
+  .object({
+    id: z.string(),
+    claim_id: z.string(),
+    partner_payout_id: z.string(),
+    reason: z.enum(ADJUSTMENT_REASONS),
+    refund_txn_id: z.string(),
+    created_at: z.string(),
+  })
+  .transform((r): PostSettlementAdjustment => ({
+    id: r.id,
+    claimId: r.claim_id,
+    partnerPayoutId: r.partner_payout_id,
+    reason: r.reason,
+    refundTxnId: r.refund_txn_id,
+    createdAt: r.created_at,
+  }));
+
+const claimIdRow = z.object({ claim_id: z.string() });
+
+const PAYOUT_KEY = /^(settle|refund):([0-9A-Fa-f-]{36}):(.+)$/;
+
+/**
+ * A settle or refund posting with the payout id read from its key. A key of any other shape
+ * throws: a report that skipped the posting could call a mismatch clean.
+ */
+const payoutPostingRow = z
+  .object({
+    claim_id: z.string(),
+    kind: z.enum(['settle', 'refund']),
+    key: z.string().nullable(),
+    booked_at: integerText,
+  })
+  .transform((r, ctx) => {
+    const [, prefix, claimId, payoutId] = PAYOUT_KEY.exec(r.key ?? '') ?? [];
+    if (prefix !== r.kind || claimId?.toLowerCase() !== r.claim_id || payoutId === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `${r.kind} posting of claim ${r.claim_id} has no payout id in its key: ${r.key}`,
+      });
+      return z.NEVER;
+    }
+    return { claimId: r.claim_id, kind: r.kind, payoutId, bookedAt: Number(r.booked_at) };
+  });
+
+export const parseClaimIdRows = (rows: unknown) => z.array(claimIdRow).parse(rows);
+export const parsePayoutPostingRows = (rows: unknown) => z.array(payoutPostingRow).parse(rows);
 export const parseClaimRows = (rows: unknown) => z.array(claimRow).parse(rows);
 export const parseClaimTransitionRows = (rows: unknown) => z.array(claimTransitionRow).parse(rows);
 export const parseTotalsPairRows = (rows: unknown) => z.array(totalsPairRow).parse(rows);
+export const parsePostSettlementAdjustmentRows = (rows: unknown) =>
+  z.array(postSettlementAdjustmentRow).parse(rows);
+
+const fxTermsRow = z
+  .object({
+    policy_id: z.string(),
+    policy_version: z.number().int().positive(),
+    band_bps: z.number().int().nonnegative(),
+    hold_ttl_ms: integerText,
+  })
+  .transform((r): FxTerms => ({
+    policyId: r.policy_id,
+    policyVersion: r.policy_version,
+    bandBps: r.band_bps,
+    holdTtlMs: Number(r.hold_ttl_ms),
+  }));
+
+const confirmedRateRow = z
+  .object({
+    seq: z.number().int().positive(),
+    rate: integerText,
+    idempotency_key: z.string().nullable(),
+  })
+  .transform((r): ConfirmedRateRow => ({
+    seq: r.seq,
+    ratePaisePerUsdc: BigInt(r.rate),
+    idempotencyKey: r.idempotency_key,
+  }));
+
+const quoteRow = z
+  .object({
+    claim_id: z.string(),
+    quote_id: z.string(),
+    rate: integerText,
+    target_paise: integerText,
+    created_at_ms: integerText,
+    expires_at_ms: integerText,
+  })
+  .transform((r): { claimId: string; quote: BoundQuote } => ({
+    claimId: r.claim_id,
+    quote: {
+      quoteId: r.quote_id,
+      ratePaisePerUsdc: BigInt(r.rate),
+      targetPaise: BigInt(r.target_paise),
+      createdAt: Number(r.created_at_ms),
+      expiresAt: Number(r.expires_at_ms),
+    },
+  }));
+
+export const parseFxTermsRows = (rows: unknown) => z.array(fxTermsRow).parse(rows);
+export const parseConfirmedRateRows = (rows: unknown) => z.array(confirmedRateRow).parse(rows);
+export const parseQuoteRows = (rows: unknown) => z.array(quoteRow).parse(rows);

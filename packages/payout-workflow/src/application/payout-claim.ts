@@ -1,5 +1,6 @@
 import { CURRENCIES, MAX_AMOUNT, SCOPE_PATTERN, type ClaimRecord } from '@allowance-vault/ledger';
 import { z } from 'zod';
+import { isRateString } from '../domain/fx.js';
 import type { PayoutClaim } from '../domain/payout.js';
 
 /** A claim that cannot be paid as given: a caller bug, never fixed by a retry. */
@@ -30,6 +31,15 @@ export function parsePayoutClaim(input: unknown): PayoutClaim {
   const parsed = payoutClaimSchema.safeParse(input);
   if (!parsed.success) throw new InvalidPayoutClaim(z.prettifyError(parsed.error));
   return parsed.data;
+}
+
+export function parseRate(input: unknown): string {
+  if (!isRateString(input)) {
+    throw new InvalidPayoutClaim(
+      'confirmed rate must be a positive integer string (paise per USDC)',
+    );
+  }
+  return input;
 }
 
 /** The ledger's form of the claim: parsed first, so `BigInt` only ever sees a valid amount. */

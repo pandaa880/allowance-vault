@@ -5,6 +5,8 @@ export type {
   PartnerPort,
   PayoutEventSink,
   PayoutStore,
+  SavePayoutOptions,
+  SavePayoutOutcome,
 } from './application/ports.js';
 export {
   createPayoutService,
@@ -15,15 +17,18 @@ export {
 } from './application/payout-service.js';
 export {
   createPayoutRequestSchema,
+  createQuoteRequestSchema,
   parseCreatePayoutRequest,
   parseSubmitPayoutIntent,
   partnerErrorBodySchema,
   payoutMetadataSchema,
   payoutSchema,
+  quoteSchema,
   submitPayoutIntentSchema,
   WEBHOOK_EVENT_STATUSES,
   WEBHOOK_EVENT_TYPES,
   webhookEventSchema,
+  type CreateQuoteRequest,
   type WebhookEvent,
 } from './application/schemas.js';
 export {
@@ -33,6 +38,8 @@ export {
   type EnquireError,
   type PartnerErrorBody,
   type PartnerErrorCode,
+  type QuoteError,
+  type ReverseError,
   type SubmitError,
 } from './domain/errors.js';
 export {
@@ -41,6 +48,7 @@ export {
   NEW_PAYOUT_OUTCOMES,
   PARTNER_MODES,
   PAYOUT_STATUSES,
+  REVERSAL_REASONS,
   TIMEOUT_FAULTS,
   canonicalJson,
   type CreatePayoutRequest,
@@ -50,10 +58,23 @@ export {
   type Payout,
   type PayoutMetadata,
   type PayoutStatus,
+  type ReversalReason,
   type SubmitPayoutIntent,
   type SubmitPayoutResult,
   type TimeoutFault,
 } from './domain/payout.js';
+export {
+  DEFAULT_BASE_RATE_PAISE_PER_USDC,
+  DEFAULT_QUOTE_TTL_MS,
+  DEFAULT_SPREAD_BPS,
+  MAX_QUOTE_ID_LENGTH,
+  MAX_QUOTE_TTL_MS,
+  quotedRate,
+  targetPaise,
+  type FxConfig,
+  type Quote,
+} from './domain/quote.js';
+export { type StatementLine } from './domain/statement.js';
 export { err, ok, type Result } from './domain/result.js';
 export {
   createMockPartner,

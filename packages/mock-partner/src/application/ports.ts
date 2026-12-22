@@ -1,13 +1,17 @@
-import type { EnquireError, SubmitError } from '../domain/errors.js';
+import type { EnquireError, QuoteError, SubmitError } from '../domain/errors.js';
 import type {
   PartnerCapabilities,
   Payout,
+  PayoutStatus,
+  ReversalReason,
   SubmitPayoutIntent,
   SubmitPayoutResult,
 } from '../domain/payout.js';
+import type { Quote } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
+import type { CreateQuoteRequest } from './schemas.js';
 
-export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 500;
+export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 422 | 500;
 
 export type IdempotencyRecord =
   | {
@@ -38,6 +42,14 @@ export type IdempotencyClaimResult =
   | { readonly outcome: 'claimed' }
   | { readonly outcome: 'exists'; readonly record: IdempotencyRecord };
 
+export interface SavePayoutOptions {
+  readonly registerDedupe?: boolean;
+  /** The quote this payout spends; `nowMs` is the instant the payout starts. */
+  readonly quote?: { readonly id: string; readonly nowMs: number };
+}
+
+export type SavePayoutOutcome = 'saved' | 'quote_expired' | 'quote_already_used';
+
 /** Storage port behind the mock partner HTTP server. */
 export interface PayoutStore {
   claimIdempotencyKey(
@@ -50,24 +62,64 @@ export interface PayoutStore {
     responseStatus: PartnerHttpStatus,
     responseBody: unknown,
   ): Promise<void>;
-  forgetIdempotencyKey(key: string): Promise<void>;
+  /**
+   * With `startedAt`, releases only the claim this request made: the record must still be
+   * `in_progress` with that `createdAt`, so a completed result is never deleted. Two claims in the
+   * same millisecond look alike; a claim token would close that, the mock accepts the limit.
+   * Without `startedAt`, deletes unconditionally (test hook).
+   */
+  forgetIdempotencyKey(key: string, startedAt?: number): Promise<void>;
 
-  savePayout(payout: Payout, options?: { readonly registerDedupe?: boolean }): Promise<void>;
+  /**
+   * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep four
+   * steps atomic: the already-used check, the expiry check (in that order), consuming the quote and
+   * saving the payout. A refusal or a throw changes nothing: no payout, quote still unconsumed.
+   * Throws for an unknown quote or a payout id that already exists.
+   */
+  savePayout(payout: Payout, options?: SavePayoutOptions): Promise<SavePayoutOutcome>;
   findPayoutById(id: string): Promise<Payout | undefined>;
   findLatestPayoutByReference(reference: string): Promise<Payout | undefined>;
   findDedupedPayoutByReference(reference: string): Promise<Payout | undefined>;
   listPayoutsByReference(reference: string): Promise<readonly Payout[]>;
   forgetReferenceDedupe(reference: string): Promise<void>;
+  listPayouts(): Promise<readonly Payout[]>;
+
+  /** Throws if the id already exists: a saved quote's terms never change. */
+  saveQuote(quote: Quote): Promise<void>;
+  findQuote(id: string): Promise<Quote | undefined>;
+  isQuoteConsumed(quoteId: string): Promise<boolean>;
+  /**
+   * Moves a paid payout to reversed. Atomic: the state check and the write have no await between
+   * them, so two concurrent reversals cannot both win.
+   */
+  reversePayout(
+    id: string,
+    reason: ReversalReason,
+    reversedAt: number,
+  ): Promise<ReversePayoutOutcome>;
 }
+
+export type ReversePayoutOutcome =
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'invalid_state'; readonly status: PayoutStatus }
+  | { readonly kind: 'already_reversed'; readonly payout: Payout }
+  | { readonly kind: 'reversed'; readonly payout: Payout };
 
 /** Outbound payout event port. `publish` returns at once; delivery happens in the background. */
 export interface PayoutEventSink {
   publish(payout: Payout): void;
 }
 
-/** Partner-neutral port consumed by payout workflows (events added in a later PR). */
+/**
+ * Partner-neutral port consumed by payout workflows (events added in a later PR).
+ *
+ * Rule for every partner (ADR 0014): a quote a payout has spent is reported as used, never as
+ * `quote_expired`, even after its expiry. Callers read `quote_expired` as proof that nothing was
+ * debited for that quote, and pay again with a new one.
+ */
 export interface PartnerPort {
   readonly capabilities: PartnerCapabilities;
   submit(intent: SubmitPayoutIntent): Promise<Result<SubmitPayoutResult, SubmitError>>;
   enquire(reference: string): Promise<Result<Payout, EnquireError>>;
+  quote(request: CreateQuoteRequest): Promise<Result<Quote, QuoteError>>;
 }

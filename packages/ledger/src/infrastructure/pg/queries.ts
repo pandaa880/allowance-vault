@@ -19,6 +19,8 @@ export const unitOfWork = {
     set_config('lock_timeout', $1, true),
     set_config('statement_timeout', $2, true),
     set_config('idle_in_transaction_session_timeout', $3, true)`,
+  /** For reports: every statement sees the same snapshot, and the database refuses writes. */
+  beginSnapshot: 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY',
   commit: 'COMMIT',
   rollback: 'ROLLBACK',
 } as const;
@@ -107,6 +109,108 @@ export const ledgerQueries = {
     JOIN ledger.transactions t ON t.id = e.txn_id
     JOIN ledger.accounts a ON a.id = e.account_id
     WHERE t.claim_id = $1 AND a.kind = 'reserved'`,
+
+  /** $1 claim id. Cumulative debits and credits on `released` accounts across the claim's
+   * postings. Debits are the money released; credits are refunds, so the L1 refund guard reads
+   * `debits - credits >= 0` from this. */
+  claimReleasedTotals: `SELECT
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'debit'), 0)::text AS debits,
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'credit'), 0)::text AS credits
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'released'`,
+
+  /** $1 claim id. Everything ever booked as an FX difference for the claim. */
+  claimFxTotals: `SELECT
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'debit'), 0)::text AS debits,
+      coalesce(sum(e.amount_base_units) FILTER (WHERE e.direction = 'credit'), 0)::text AS credits
+    FROM ledger.journal_entries e
+    JOIN ledger.transactions t ON t.id = e.txn_id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = $1 AND a.kind = 'fx_adjustment'`,
+
+  /** $1 claim id, $2 partner payout id, $3 reason, $4 refund txn id. */
+  insertPostSettlementAdjustment: `INSERT INTO ledger.post_settlement_adjustments
+      (id, claim_id, partner_payout_id, reason, refund_txn_id)
+    VALUES ($1, $2, $3, $4, $5)`,
+
+  /** $1 claim id, $2 partner payout id. */
+  findPostSettlementAdjustment: `SELECT id::text AS id, claim_id::text AS claim_id, partner_payout_id, reason,
+      refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
+    FROM ledger.post_settlement_adjustments
+    WHERE claim_id = $1 AND partner_payout_id = $2`,
+
+  /** $1 claim id. */
+  listPostSettlementAdjustments: `SELECT id::text AS id, claim_id::text AS claim_id, partner_payout_id, reason,
+      refund_txn_id::text AS refund_txn_id, created_at::text AS created_at
+    FROM ledger.post_settlement_adjustments
+    WHERE claim_id = $1 ORDER BY created_at, id`,
+
+  /** $1 claim id. */
+  findFxTerms: `SELECT policy_id, policy_version, band_bps, hold_ttl_ms::text AS hold_ttl_ms
+    FROM ledger.claim_fx_terms WHERE claim_id = $1`,
+
+  /** $1 claim id, $2 policy id, $3 policy version, $4 band bps, $5 hold TTL ms. */
+  insertFxTerms: `INSERT INTO ledger.claim_fx_terms
+      (claim_id, policy_id, policy_version, band_bps, hold_ttl_ms)
+    VALUES ($1, $2, $3, $4, $5::bigint)`,
+
+  /** $1 claim id, $2 seq, $3 rate (string), $4 idempotency key (null for seq 1). */
+  insertConfirmedRate: `INSERT INTO ledger.claim_confirmed_rates
+      (claim_id, seq, rate_paise_per_usdc, idempotency_key)
+    VALUES ($1, $2, $3::bigint, $4)`,
+
+  /** $1 claim id. */
+  listConfirmedRates: `SELECT seq, rate_paise_per_usdc::text AS rate, idempotency_key
+    FROM ledger.claim_confirmed_rates WHERE claim_id = $1 ORDER BY seq`,
+
+  /** $1 quote id. */
+  findQuote: `SELECT claim_id::text AS claim_id, quote_id, rate_paise_per_usdc::text AS rate,
+      target_paise::text AS target_paise, quote_created_at_ms::text AS created_at_ms,
+      quote_expires_at_ms::text AS expires_at_ms
+    FROM ledger.claim_quotes WHERE quote_id = $1`,
+
+  /** $1 claim id, $2 quote id, $3 rate, $4 target paise, $5 created ms, $6 expires ms.
+   * rowCount 0 = the quote id is taken; a concurrent insert of it blocks until that one ends. */
+  insertQuote: `INSERT INTO ledger.claim_quotes
+      (claim_id, quote_id, rate_paise_per_usdc, target_paise, quote_created_at_ms,
+       quote_expires_at_ms)
+    VALUES ($1, $2, $3::bigint, $4::bigint, $5::bigint, $6::bigint)
+    ON CONFLICT (quote_id) DO NOTHING`,
+
+  /** $1 claim id. */
+  listQuotes: `SELECT claim_id::text AS claim_id, quote_id, rate_paise_per_usdc::text AS rate,
+      target_paise::text AS target_paise, quote_created_at_ms::text AS created_at_ms,
+      quote_expires_at_ms::text AS expires_at_ms
+    FROM ledger.claim_quotes WHERE claim_id = $1 ORDER BY bind_seq`,
+
+  /** $1 from, $2 to (unix ms, `[from, to)`): claims settled or refunded then. Postgres multiplies
+   * an interval as a double, which holds whole microseconds exactly until about the year 2255, so
+   * the edges are exact. */
+  claimIdsPostedBetween: `SELECT DISTINCT claim_id::text AS claim_id
+    FROM ledger.transactions
+    WHERE kind IN ('settle', 'refund') AND claim_id IS NOT NULL
+      AND created_at >= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
+      AND created_at < timestamptz 'epoch' + $2::bigint * interval '1 millisecond'`,
+
+  /** $1 claim ids. */
+  findClaims: `SELECT claim_id::text AS claim_id, scope, currency, amount_base_units::text AS amount
+    FROM ledger.claims WHERE claim_id = ANY($1::uuid[]) ORDER BY claim_id`,
+
+  /** $1 claim ids. The highest-`seq` row of each. */
+  latestClaimTransitions: `SELECT DISTINCT ON (claim_id) claim_id::text AS claim_id, seq,
+      from_state, event, to_state, receipt_verified, failure_reason
+    FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[])
+    ORDER BY claim_id, seq DESC`,
+
+  /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
+   * without a key must reach the row parser and fail, not disappear. */
+  claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,
+      floor(extract(epoch FROM t.created_at) * 1000)::bigint::text AS booked_at
+    FROM ledger.transactions t LEFT JOIN ledger.idempotency_keys k ON k.txn_id = t.id
+    WHERE t.claim_id = ANY($1::uuid[]) AND t.kind IN ('settle', 'refund')
+    ORDER BY t.created_at, k.key`,
 } as const;
 
 /** Migrations own their transaction statements, so changing the ledger's isolation level above
