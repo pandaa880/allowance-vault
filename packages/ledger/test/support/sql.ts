@@ -65,6 +65,55 @@ export const inspect = {
   unlockAll: 'SELECT pg_advisory_unlock_all()',
 } as const;
 
+/**
+ * Reads for the command-sequence properties. A "world" is the scopes (`$1`, text[]) and claims
+ * (`$2`, uuid[]) one run owns; other test files write to the same database in parallel.
+ */
+export const world = {
+  /**
+   * Every ledger row the world owns, as `table row-as-json`, so "no row changed" is a set
+   * comparison. `$3` is the LIKE pattern of the run's own idempotency keys.
+   */
+  rows: `WITH txns AS (
+      SELECT id FROM ledger.transactions WHERE claim_id = ANY($2::uuid[])
+      UNION
+      SELECT e.txn_id FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id
+      WHERE a.scope = ANY($1::text[]))
+    SELECT 'scopes ' || to_jsonb(r)::text AS row FROM ledger.scopes r WHERE r.scope = ANY($1::text[])
+    UNION ALL SELECT 'accounts ' || to_jsonb(r)::text FROM ledger.accounts r
+      WHERE r.scope = ANY($1::text[])
+    UNION ALL SELECT 'transactions ' || to_jsonb(r)::text FROM ledger.transactions r
+      WHERE r.id IN (SELECT id FROM txns)
+    UNION ALL SELECT 'journal_entries ' || to_jsonb(r)::text FROM ledger.journal_entries r
+      WHERE r.txn_id IN (SELECT id FROM txns)
+    UNION ALL SELECT 'idempotency_keys ' || to_jsonb(r)::text FROM ledger.idempotency_keys r
+      WHERE r.txn_id IN (SELECT id FROM txns) OR r.key LIKE $3
+    UNION ALL SELECT 'claims ' || to_jsonb(r)::text FROM ledger.claims r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_transitions ' || to_jsonb(r)::text FROM ledger.claim_transitions r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'post_settlement_adjustments ' || to_jsonb(r)::text
+      FROM ledger.post_settlement_adjustments r WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_fx_terms ' || to_jsonb(r)::text FROM ledger.claim_fx_terms r
+      WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_confirmed_rates ' || to_jsonb(r)::text
+      FROM ledger.claim_confirmed_rates r WHERE r.claim_id = ANY($2::uuid[])
+    UNION ALL SELECT 'claim_quotes ' || to_jsonb(r)::text FROM ledger.claim_quotes r
+      WHERE r.claim_id = ANY($2::uuid[])`,
+  /** Every journal entry of every transaction that touches the world. */
+  entries: `SELECT t.id::text AS txn_id, t.kind AS txn_kind, t.claim_id::text AS claim_id,
+      a.scope, a.kind AS account, a.currency, e.direction, e.amount_base_units::text AS amount
+    FROM ledger.transactions t
+    JOIN ledger.journal_entries e ON e.txn_id = t.id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = ANY($2::uuid[]) OR t.id IN (
+      SELECT e2.txn_id FROM ledger.journal_entries e2 JOIN ledger.accounts a2 ON a2.id = e2.account_id
+      WHERE a2.scope = ANY($1::text[]))`,
+  /** $1 claim ids. Each claim's status history, oldest first. */
+  transitions: `SELECT claim_id::text AS claim_id, seq, from_state, event, to_state
+    FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[]) ORDER BY claim_id, seq`,
+} as const;
+
 /** Statements the guards must reject or survive. Each is a test case of its own. */
 export const attacks = {
   /** Every way to change or erase history, on every ledger table. */
