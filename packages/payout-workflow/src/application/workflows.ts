@@ -197,10 +197,11 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
 
   for (;;) {
     // A signed answer replaces a non-definite one; a definite answer from the partner's own reply is
-    // kept (the receiver raises a contradiction instead). A paid answer that came from the signal is
+    // kept (the receiver raises a contradiction instead), and so is `needs_attention`, which only a
+    // human may resolve. A paid answer that came from the signal is
     // the only one allowed to mark the receipt verified.
     const signalled = run.peekSignal();
-    if (signalled !== null && !isDefinite(answer)) {
+    if (signalled !== null && !isDefinite(answer) && answer.kind !== 'needs_attention') {
       run.consumeSignal();
       answer = { kind: signalled.kind, payoutId: signalled.payoutId };
       receiptVerified = signalled.kind === 'paid';

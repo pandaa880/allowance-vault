@@ -51,7 +51,10 @@ const secret = generateWebhookSecret();
 /** Polls so far apart that only a webhook can finish the payout within the test. */
 const SLOW_POLL = { ...FAST, pollIntervalMs: 60_000, maxPollIntervalMs: 60_000 };
 
-type Setup = Pick<ScenarioOptions, 'partner' | 'timing' | 'lostPayCalls'>;
+type Setup = Pick<
+  ScenarioOptions,
+  'partner' | 'timing' | 'lostPayCalls' | 'afterPayCall' | 'refusePayCalls'
+>;
 
 function setup(options: Setup) {
   const t = scenario({ env, bundle, ledger, ...options });
@@ -231,6 +234,56 @@ describe('payout workflow with webhooks', { timeout: 60_000 }, () => {
     expect(await t.deliver(paidFor(claim))).toBe(503);
     expect(t.alerts).toEqual(['workflow_not_running']);
     expect(await claimView(claim)).toEqual({ status: { state: 'payout_unknown' }, seq: 2 });
+    await expectTotals(claim, { reserved: BigInt(claim.amount) });
+  });
+
+  it('a signal that arrives during a pay call is used before the outcome is marked unknown', async () => {
+    // The webhook lands while the pay call is in flight; the reply is then dropped.
+    const t = setup({
+      partner: { mode: 'strong', timeout: 'drop' },
+      timing: SLOW_POLL,
+      afterPayCall: async () => {
+        expect(await t.deliver(paidFor(claim))).toBe(503);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+    const worker = await t.newWorker();
+
+    await worker.runUntil(async () => {
+      await t.source.publish([releasedEvent(claim)]);
+      await resultOf(claim);
+    });
+
+    // reserved, paid: never payout_unknown
+    expect(await claimView(claim)).toEqual({
+      status: { state: 'paid', receiptVerified: true },
+      seq: 2,
+    });
+    await expectTotals(claim, { released: BigInt(claim.amount) });
+  });
+
+  it('a signal never replaces a `needs_attention` answer: the workflow stops', async () => {
+    const t = setup({
+      partner: { mode: 'strong' },
+      refusePayCalls: true,
+      afterPayCall: async () => {
+        expect(await t.deliver(paidFor(claim))).toBe(503);
+      },
+    });
+    const claim = await fundedClaim(ledger);
+    const worker = await t.newWorker();
+
+    const failure: unknown = await worker.runUntil(async () => {
+      await t.source.publish([releasedEvent(claim)]);
+      return resultOf(claim).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    });
+
+    const cause = failure instanceof WorkflowFailedError ? failure.cause : undefined;
+    expect(cause instanceof ApplicationFailure && cause.type).toBe(NEEDS_ATTENTION.partner);
+    expect(await claimView(claim)).toEqual({ status: { state: 'reserved' }, seq: 1 });
     await expectTotals(claim, { reserved: BigInt(claim.amount) });
   });
 });

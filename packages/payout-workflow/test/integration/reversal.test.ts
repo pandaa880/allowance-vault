@@ -11,7 +11,12 @@ import {
   type WorkflowBundle,
 } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createWebhookReceiver, type PayoutClaim, type WebhookAlertKind } from '../../src/index.js';
+import {
+  createReversalActivities,
+  createWebhookReceiver,
+  type PayoutClaim,
+  type WebhookAlertKind,
+} from '../../src/index.js';
 import { NEEDS_ATTENTION } from '../../src/domain/payout.js';
 import {
   payoutWorkflowId,
@@ -39,7 +44,9 @@ let ledger: Ledger;
 
 beforeAll(async () => {
   Runtime.install({
-    logger: new DefaultLogger('WARN', ({ message, meta }) => logged.push({ message, meta })),
+    logger: new DefaultLogger('WARN', ({ message, meta }) =>
+      logged.push({ message, meta, atMs: Date.now() }),
+    ),
   });
   env = await startTemporal();
   bundle = await bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger('ERROR') });
@@ -55,7 +62,7 @@ afterAll(async () => {
 
 const FUNDED = 10_000_000n;
 /** Every warning and error the workers logged, workflow logs included. */
-const logged: { message: string; meta: LogMetadata | undefined }[] = [];
+const logged: { message: string; meta: LogMetadata | undefined; atMs: number }[] = [];
 const WAITING = 'reversal still waiting for the payout to be booked';
 const waitingAlerts = (claimId: string) =>
   logged.filter((entry) => entry.message === WAITING && entry.meta?.['claimId'] === claimId);
@@ -457,10 +464,14 @@ describe('ReversalWorkflow', { timeout: 60_000 }, () => {
     const workflowId = reversalWorkflowId('po_r5');
 
     await worker.runUntil(async () => {
+      const postedAtMs = Date.now();
       expect((await postReversal(t.receiver, claim, 'po_r5')).status).toBe(200);
       await expect
         .poll(() => waitingAlerts(claim.claimId).length, { timeout: 15_000, interval: 50 })
         .toBe(1);
+      // Never before the window has passed.
+      const alertedAtMs = waitingAlerts(claim.claimId)[0]?.atMs ?? 0;
+      expect(alertedAtMs - postedAtMs).toBeGreaterThanOrEqual(FAST.notFoundWindowMs);
       const attempts = await reversalAttempts(workflowId);
       await expect
         .poll(() => reversalAttempts(workflowId), POLL)
@@ -616,6 +627,70 @@ describe('ReversalWorkflow', { timeout: 60_000 }, () => {
     expect(await t.partner.store.listPayoutsByReference(claim.claimId)).toEqual([]);
     await expectReversed(claim, true);
     expect(await seqOf(claim.claimId)).toBe(3);
+  });
+});
+
+describe('reversal racing the settlement', { timeout: 60_000 }, () => {
+  it('settle and reconcile commit between the refusal and the status read: books once', async () => {
+    const claim = await opened();
+    await reserve(claim);
+    await ledger.applyClaimEvent(claim.claimId, { type: 'partner_paid', receiptVerified: true });
+    let raced = false;
+    const racing: Ledger = {
+      ...ledger,
+      reverseClaim: async (cmd) => {
+        const outcome = await ledger.reverseClaim(cmd);
+        if (!raced) {
+          raced = true;
+          await ledger.settleClaim({ ...claim, idempotencyKey: randomUUID() });
+          await ledger.applyClaimEvent(claim.claimId, { type: 'reconciled' });
+        }
+        return outcome;
+      },
+    };
+    const activities = createReversalActivities({
+      ledger: racing,
+      currentScopeFor: (record) => record.scope,
+    });
+
+    const outcome = await activities.reverseClaim({
+      claimId: claim.claimId,
+      partnerPayoutId: 'po_race',
+      adjustmentReason: 'bank_return',
+    });
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      value: { recordedAs: 'post_settlement_adjustment' },
+    });
+    expect(await view(claim.claimId)).toEqual({ state: 'settled' });
+    expect(await ledger.periodSummary(claim.scope)).toMatchObject({
+      reserved: 0n,
+      released: 0n,
+      refunded: claim.amount,
+      restored: claim.amount,
+      unused: FUNDED,
+    });
+  });
+
+  it('a second payout id on a settled, already reversed claim still stops at once', async () => {
+    const t = setup();
+    const claim = await opened();
+    await settle(claim);
+    const worker = await t.newWorker();
+
+    const failure = await worker.runUntil(async () => {
+      expect((await postReversal(t.receiver, claim, 'po_settled_a')).status).toBe(200);
+      await env.client.workflow.getHandle(reversalWorkflowId('po_settled_a')).result();
+      expect((await postReversal(t.receiver, claim, 'po_settled_b')).status).toBe(200);
+      return failureTypeOf(reversalWorkflowId('po_settled_b'));
+    });
+
+    expect(failure).toBe(NEEDS_ATTENTION.reversal);
+    expect(await reversalAttempts(reversalWorkflowId('po_settled_b'))).toBe(1);
+    const summary = await ledger.periodSummary(claim.scope);
+    expect(summary).toMatchObject({ refunded: claim.amount, restored: claim.amount });
+    expect(summary.unused).toBe(FUNDED);
   });
 });
 

@@ -36,6 +36,8 @@ export type WebhookAlertKind =
   | 'contradicts_status'
   | 'workflow_not_running';
 
+type Alert = (kind: WebhookAlertKind, ids: { claimId?: string; payoutId?: string }) => void;
+
 export interface WebhookReceiverDeps {
   readonly secret: string;
   readonly ledger: Ledger;
@@ -43,7 +45,7 @@ export interface WebhookReceiverDeps {
   readonly taskQueue?: string;
   readonly timing?: Partial<PayoutTiming>;
   /** Failure logging. Defaults to `console.error` of the kind and ids only (never the secret or body). */
-  readonly alert?: (kind: WebhookAlertKind, ids: { claimId?: string; payoutId?: string }) => void;
+  readonly alert?: Alert;
 }
 
 export interface WebhookResult {
@@ -89,25 +91,27 @@ export function createWebhookHandler(deps: WebhookReceiverDeps): WebhookHandler 
 async function handleEvent(
   event: WebhookEvent,
   deps: WebhookReceiverDeps,
-  alert: (kind: WebhookAlertKind, ids: { claimId?: string; payoutId?: string }) => void,
+  alert: Alert,
   taskQueue: string,
 ): Promise<WebhookResult> {
-  const claimId = event.data.reference;
+  const reference = event.data.reference;
   const payoutId = event.data.payoutId;
 
-  if (!CLAIM_ID_PATTERN.test(claimId)) {
+  if (!CLAIM_ID_PATTERN.test(reference)) {
     alert('not_claim_id', { payoutId });
     return { status: 200 };
   }
 
-  const record = await deps.ledger.claimRecord(claimId);
+  const record = await deps.ledger.claimRecord(reference);
   if (!record.ok) {
-    alert('unknown_claim', { claimId, payoutId });
+    alert('unknown_claim', { claimId: reference, payoutId });
     return { status: 200 };
   }
   const claim = record.value;
+  // The stored id, not the reference as sent: workflow ids are case sensitive.
+  const claimId = claim.claimId;
 
-  if (BigInt(event.data.amount) !== claim.amount) {
+  if (event.data.amount !== claim.amount.toString()) {
     alert('amount_mismatch', { claimId, payoutId });
     return { status: 200 };
   }
@@ -119,24 +123,42 @@ async function handleEvent(
   if (event.type === 'payout.reversed') {
     return startReversal(deps, taskQueue, claimId, payoutId, event.data.reason);
   }
-  return paidOrFailed(deps, alert, taskQueue, claimId, payoutId, event.type);
+  return paidOrFailed(deps, alert, claimId, payoutId, event.type);
 }
 
 async function paidOrFailed(
   deps: WebhookReceiverDeps,
-  alert: (kind: WebhookAlertKind, ids: { claimId?: string; payoutId?: string }) => void,
-  taskQueue: string,
+  alert: Alert,
   claimId: string,
   payoutId: string,
   eventType: 'payout.paid' | 'payout.failed',
 ): Promise<WebhookResult> {
+  const kind = eventType === 'payout.paid' ? 'paid' : 'failed';
+  const answered = await againstStatus(deps, alert, claimId, payoutId, kind);
+  if (answered !== 'open') return answered;
+
+  // No final answer yet. Hand the verified event to the payout workflow and ask the partner to
+  // retry later.
+  return signalWorkflow(deps, alert, claimId, { kind, payoutId });
+}
+
+/**
+ * Answers the event from the claim's stored status. `open` (requested, reserved, payout_unknown,
+ * fx_hold) means the ledger has no final answer yet.
+ */
+async function againstStatus(
+  deps: WebhookReceiverDeps,
+  alert: Alert,
+  claimId: string,
+  payoutId: string,
+  kind: PartnerEvent['kind'],
+): Promise<WebhookResult | 'open'> {
   const view = await deps.ledger.claimStatus(claimId);
   if (!view.ok) {
     alert('unknown_claim', { claimId, payoutId });
     return { status: 200 };
   }
   const status = view.value.status;
-  const kind = eventType === 'payout.paid' ? 'paid' : 'failed';
 
   if (status.state === 'paid') {
     if (kind === 'failed') {
@@ -168,15 +190,12 @@ async function paidOrFailed(
     return { status: 200 };
   }
 
-  // requested / reserved / payout_unknown / fx_hold: no final answer yet. Hand the verified event
-  // to the payout workflow and ask the partner to retry later.
-  return signalWorkflow(deps, alert, taskQueue, claimId, { kind, payoutId });
+  return 'open';
 }
 
 async function signalWorkflow(
   deps: WebhookReceiverDeps,
-  alert: (kind: WebhookAlertKind, ids: { claimId?: string; payoutId?: string }) => void,
-  taskQueue: string,
+  alert: Alert,
   claimId: string,
   event: PartnerEvent,
 ): Promise<WebhookResult> {
@@ -185,6 +204,9 @@ async function signalWorkflow(
     return { status: 503 };
   } catch (error) {
     if (error instanceof WorkflowNotFoundError) {
+      // The workflow may have booked the answer and closed since the status was read.
+      const answered = await againstStatus(deps, alert, claimId, event.payoutId, event.kind);
+      if (answered !== 'open') return answered;
       alert('workflow_not_running', { claimId, payoutId: event.payoutId });
       return { status: 503 };
     }

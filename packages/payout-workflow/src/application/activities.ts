@@ -181,6 +181,23 @@ async function reversalRefusalOf(
     : { kind: view.error.kind };
 }
 
+/**
+ * Books the reversal once, or says why not. `ClaimNotReleased` on a claim that reads `settled` may
+ * mean the settle and reconcile committed between the refusal and the status read, so it books once
+ * more. A second payout id on a reversed, settled claim is refused again and stays refused.
+ */
+async function bookReversal(ledger: Ledger, input: ReverseClaimInput): Promise<ReversalOutcome> {
+  const first = await ledger.reverseClaim(input);
+  if (first.ok) return { ok: true, value: first.value };
+  const refusal = await reversalRefusalOf(ledger, input.claimId, first.error);
+  if (refusal.kind !== 'ClaimNotReleased' || refusal.from !== 'settled') {
+    return { ok: false, refusal };
+  }
+  const second = await ledger.reverseClaim(input);
+  if (second.ok) return { ok: true, value: second.value };
+  return { ok: false, refusal: await reversalRefusalOf(ledger, input.claimId, second.error) };
+}
+
 export function createReversalActivities({ ledger, currentScopeFor }: ReversalActivityDeps) {
   return {
     /**
@@ -194,9 +211,7 @@ export function createReversalActivities({ ledger, currentScopeFor }: ReversalAc
         const record = await ledger.claimRecord(cmd.claimId);
         if (!record.ok) return { ok: false, refusal: { kind: 'UnknownClaim' } };
         const currentScope = await currentScopeFor(record.value);
-        const outcome = await ledger.reverseClaim({ ...cmd, currentScope });
-        if (outcome.ok) return { ok: true, value: outcome.value };
-        return { ok: false, refusal: await reversalRefusalOf(ledger, cmd.claimId, outcome.error) };
+        return bookReversal(ledger, { ...cmd, currentScope });
       }),
   };
 }

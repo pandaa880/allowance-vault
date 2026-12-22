@@ -517,6 +517,110 @@ describe('webhook receiver: paid/failed by claim status', () => {
   });
 });
 
+async function settled(claim: Claim): Promise<void> {
+  await paidVerified(claim);
+  await ledger.applyClaimEvent(claim.claimId, { type: 'reconciled' });
+}
+async function reversed(claim: Claim): Promise<void> {
+  await paidVerified(claim);
+  await ledger.reverseClaim({
+    claimId: claim.claimId,
+    partnerPayoutId: 'po_row',
+    currentScope: claim.scope,
+    adjustmentReason: 'bank_return',
+  });
+}
+async function fxDeclined(claim: Claim): Promise<void> {
+  await reserved(claim);
+  await ledger.applyClaimEvent(claim.claimId, { type: 'fx_hold' });
+  await ledger.applyClaimEvent(claim.claimId, { type: 'fx_declined' });
+}
+
+describe('webhook receiver: the rest of the status table', () => {
+  it.each([
+    { from: 'settled', arrange: settled, payout: paidPayout, contradicts: false },
+    { from: 'settled', arrange: settled, payout: failedPayout, contradicts: true },
+    { from: 'reversed', arrange: reversed, payout: failedPayout, contradicts: true },
+    { from: 'paid, unverified', arrange: paidUnverified, payout: failedPayout, contradicts: true },
+    { from: 'failed (fx_declined)', arrange: fxDeclined, payout: failedPayout, contradicts: true },
+  ])('$from claim, $payout.name event: nothing written', async (row) => {
+    const claim = await opened();
+    await row.arrange(claim);
+    const before = await statusOf(claim.claimId);
+    const h = harness();
+
+    const payout = row.payout(claim.claimId, claim.amount.toString(), 'po_row');
+    const response = await post(h.app, signedWebhook(secret, payout));
+
+    expect(response.status).toBe(200);
+    expect(h.alerts.map((a) => a.kind)).toEqual(row.contradicts ? ['contradicts_status'] : []);
+    expect(await statusOf(claim.claimId)).toEqual(before);
+    expect(h.signals).toEqual([]);
+  });
+
+  it('an uppercased reference acts on the claim under its stored id', async () => {
+    const claim = await opened();
+    await reserved(claim);
+    const h = harness();
+    const shouted = claim.claimId.toUpperCase();
+    const amount = claim.amount.toString();
+
+    await post(h.app, signedWebhook(secret, paidPayout(shouted, amount, 'po_upper')));
+    await post(
+      h.app,
+      signedWebhook(secret, reversedPayout(shouted, amount, 'bank_return', 'po_upper')),
+    );
+
+    expect(h.signals.map((s) => s.workflowId)).toEqual([payoutWorkflowId(claim.claimId)]);
+    expect(h.starts.map((s) => s.args)).toEqual([
+      [{ claimId: claim.claimId, payoutId: 'po_upper', reason: 'bank_return' }],
+    ]);
+  });
+
+  it('a workflow that finished since the status read is not reported as missing', async () => {
+    const claim = await opened();
+    await reserved(claim);
+    const h = harness({
+      // The workflow books the payout and closes just before the signal reaches it.
+      signal: async (workflowId) => {
+        await ledger.applyClaimEvent(claim.claimId, {
+          type: 'partner_paid',
+          receiptVerified: false,
+        });
+        throw new WorkflowNotFoundError('completed', workflowId, undefined);
+      },
+    });
+
+    const response = await post(
+      h.app,
+      signedWebhook(secret, paidPayout(claim.claimId, claim.amount.toString(), 'po_done')),
+    );
+
+    expect(response.status).toBe(200);
+    expect(h.alerts).toEqual([]);
+    expect(await statusOf(claim.claimId)).toMatchObject({
+      value: { status: { state: 'paid', receiptVerified: true } },
+    });
+  });
+
+  it('the default alert logs only the kind and ids', async () => {
+    const app = createWebhookReceiver({
+      secret,
+      ledger,
+      workflows: new WorkflowClient({ connection: Connection.lazy() }),
+    });
+    const claimId = randomUUID();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const payout = paidPayout(claimId, AMOUNT.toString(), 'po_log');
+      expect((await post(app, signedWebhook(secret, payout))).status).toBe(200);
+      expect(logged.mock.calls).toEqual([['unknown_claim', { claimId, payoutId: 'po_log' }]]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
 describe('webhook receiver: reversals', () => {
   it('R-start starts reversalWorkflow idempotently keyed by payout id (200)', async () => {
     const claim = await opened();

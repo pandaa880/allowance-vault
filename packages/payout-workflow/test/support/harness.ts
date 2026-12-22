@@ -132,6 +132,8 @@ export interface ScenarioOptions {
   readonly currentScopeFor?: (claim: ClaimRecord) => string | Promise<string>;
   /** Runs after each pay call reached the partner (and before the caller sees the reply). */
   readonly afterPayCall?: (call: number) => Promise<void>;
+  /** The partner refuses every pay call as invalid, which no retry can fix. */
+  readonly refusePayCalls?: boolean;
   /** Pay calls (1-based) lost on the way: the partner never sees them, the caller gets an error. */
   readonly lostPayCalls?: ReadonlySet<number>;
 }
@@ -154,6 +156,10 @@ export function scenario(options: ScenarioOptions) {
     const call = payCalls;
     if (options.lostPayCalls?.has(call)) throw new TypeError('fetch failed: lost on the way');
     try {
+      if (options.refusePayCalls) {
+        const error = { code: 'validation_error', message: 'refused' };
+        return Response.json({ error }, { status: 400 });
+      }
       return await partner.app.fetch(request);
     } finally {
       await options.afterPayCall?.(call);
