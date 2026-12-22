@@ -66,18 +66,20 @@ model picked. No name, two names, another name, a word that mixes scripts, or an
 character (bidirectional overrides and zero-width characters included) means `needs_approval`.
 Combining marks count as part of a word. It reads names only, never amounts.
 
-**What the facts count.** Each claim once, by claim id: claims paid or in progress in the ledger,
-plus `permitted` and `started` proposals the ledger does not know yet. Denied, closed, failed and
-declined ones are not counted. A reversed payout gives cap back only as the ledger does (ADR 0012),
-still counts towards the automatic totals and the duplicate check, and does not count as an earlier
-paid payout.
+**What the facts count.** Each claim once, by claim id, whether it is a `permitted` proposal or a
+claim in the ledger. A claim the ledger shows as failed or declined is not counted. A `permitted`
+proposal counts for as long as the ledger shows neither. Until the ledger has reserved it, the gate
+subtracts it from the unused cap itself, in the period stored on the proposal. A reversed payout
+gives cap back only as the ledger does (ADR 0012), still counts towards the automatic totals and the
+duplicate check, and does not count as an earlier paid payout.
 
 ### Repeat a past payment
 The parent may pick an earlier paid, unreversed payment of their own instead of writing a message.
 The request carries only that payment's id and the amount, confirmed again; recipient and route are
 copied from our record, and any recipient, route or message sent with it is an error. No model is called, so the name
 check and the model's risk and confidence do not apply. Every other rule does. The copied payment is
-checked again, as still paid and unreversed, at approval.
+checked again at approval; if it is no longer paid and unreversed, or is not this sender's, the verdict
+is `deny`.
 
 ### The exchange rate (L5)
 The parent sets one confirmed rate in settings. It is part of the policy, stored on the proposal when
@@ -86,6 +88,9 @@ and the existing reconfirm step handles it (ADR 0014); reconfirming changes that
 setting.
 
 ## States
+
+A proposal is only about permission. What happens to the money afterwards is recorded by the ledger
+and the workflow, and nowhere else.
 
 ```mermaid
 stateDiagram-v2
@@ -96,27 +101,26 @@ stateDiagram-v2
   awaiting_approval --> permitted : approved
   awaiting_approval --> denied : gate denies at approval
   awaiting_approval --> closed : rejected or 24 h
-  permitted --> started : workflow takes it
-  permitted --> closed : older than 15 min when taken
-  started --> closed : ended without a reserve
 ```
 
-- **Every change is conditional** on the state it expects, and is made under one lock per sender held
-  in the database. A late model answer cannot overwrite a `denied` request. A `received` request is
-  given up only after a deadline longer than the model timeout.
-- **A claim id exists only from `permitted`.** A denied proposal never has one.
-- **The decision is stored before the payout starts.** The workflow id comes from the claim id and
-  rejects a second start (ADR 0011).
-- **The workflow takes the proposal before it reserves anything:** in one step it moves it from
-  `permitted` to `started`, or to `closed` if it became `permitted` more than 15 minutes ago, and
-  then stops without reserving. It records its run id, so a retry of that same run succeeds and any
-  other run is refused. If that run ends without a reserve, it moves the proposal to `closed`, so it
-  stops counting against the limits. A resume step runs on a timer, only starts the workflow again
-  for `permitted` proposals and never closes one.
-- **Approval** is used once. It names the proposal and binds recipient, amount, route and policy
-  hash and period. It is refused after 24 hours by the database clock, if the proposal is not
-  `awaiting_approval`, or if the policy changed. A `deny` on the re-run moves the proposal to
-  `denied`. A new reason or a new period is stored and shown, and the parent approves again.
+- **Decisions are append-only.** Each gate run adds one, with its own id; the newest is the state.
+- **One lock per sender**, held in the database, around reading facts, deciding and writing. A late
+  model answer cannot overwrite a `denied` request. A `received` request is given up only after a
+  deadline longer than both model attempts together.
+- **A claim id exists only from `permitted`.** `permitted`, `denied` and `closed` are final.
+- **The decision is stored before the payout starts**, and only a `permitted` proposal starts one.
+  Claim, amount, period and rate are read from the stored proposal. The workflow id comes from the
+  claim id and rejects a second start (ADR 0011).
+- **If the start fails,** a resume step tries again for 15 minutes. After that the proposal is listed
+  as stuck and a person starts it by command. Nothing closes a `permitted` proposal, so no cleanup
+  can race a payout.
+- **Approval** names the newest decision, so it covers exactly the reasons, period, recipient,
+  amount and route the parent saw. It is refused after 24 hours, if that decision is no longer the
+  newest, or if the policy changed. A `deny` on the re-run is stored and final. A new reason or
+  period is stored as a new decision, and the parent approves that one. A second click therefore
+  cannot accept something unseen. The screen shows recipient, amount and route apart from the
+  message, with hidden characters made visible.
+- All time limits use the database clock.
 - **The period** (UTC, ADR 0005) is fixed when the proposal becomes `permitted`; the claim carries its
   scope, so the ledger reserves against that period.
 - This approval is not the guardian co-signature of I4.
@@ -128,7 +132,10 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
   within the automatic limits if the model reads it wrongly. The name check catches a model that
   drifts from the names, and pasted text that adds a second one.
 - A rate set long ago stays in force until the parent changes it; only a worse quote stops it.
-- `PayoutWorkflow` gains one step before the reserve, added so that running histories still replay.
+- `PayoutWorkflow` and the ledger's money code do not change.
+- A `permitted` proposal whose payout can never start keeps holding its cap. That is the price of
+  never releasing by timeout; the stuck list shows it.
+- A payout that was started runs when a worker is available, however late, as today.
 - Members have no payout destination yet. When they do, changing one must count as a first payout.
 - Every proposal leaves a receipt: the request, every model attempt, the facts, verdict, reasons,
   policy hash, rate, model id, period, claim id, approval or repeat details and times.
