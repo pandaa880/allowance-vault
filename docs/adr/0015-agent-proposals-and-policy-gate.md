@@ -37,7 +37,7 @@ complete but invalid answer is asked for once more. A failure is a `deny`. The m
 amount, to flag a conflict with the message (`other`); nothing it returns can change it.
 
 **Checked before the model is called.** A bad amount or length is rejected. `WALLET` (until slice 3),
-no confirmed exchange rate, or an amount over the unused cap is a `deny`, so no message leaves our
+no confirmed exchange rate or one older than 30 days, or an amount over the unused cap is a `deny`, so no message leaves our
 system for it. `WALLET` is never turned into a partner payout.
 
 **The request id** is chosen by the client and is unique per sender. It is stored with a hash of all
@@ -47,7 +47,7 @@ id with the same content returns the stored proposal; with other content it is a
 ### The gate
 A pure function of the answer, the request, facts from our own records, the current time and a
 versioned policy. The policy hash covers the gate and name-check version, the limits, the time
-windows, the enabled routes and the confirmed rate. It collects every reason; `deny` wins over `needs_approval`. 
+windows, the enabled routes and the confirmed rate with the time it was set. It collects every reason; `deny` wins over `needs_approval`. 
 **Writing a decision** is one `READ COMMITTED` transaction. It takes the sender's lock first, and
 only then reads. One statement reads everything the gate uses: policy and settings, every member with
 old names, a copied payment, the ledger facts, the proposals and one value of `clock_timestamp()`,
@@ -60,7 +60,7 @@ Member and settings changes take the same lock. The workflow does not take it. T
 - a claim id exists exactly on a `permitted` decision, and is unique.
 
 - `deny`: not a payout request, recipient unknown, removed or `none`, route not available, no
-  confirmed exchange rate for a `PARTNER` payout, over the period's unused cap, or a model failure.
+  confirmed exchange rate, or one older than 30 days, for a `PARTNER` payout, over the period's unused cap, or a model failure.
   The early checks above apply these same rules.
 - `needs_approval`: the name check fails, more than the automatic limit for one payout or for one
   recipient in one period, any risk other than `none`, confidence below `high`, no earlier paid and
@@ -102,6 +102,9 @@ it becomes `permitted`, and given to the payout workflow. A quote more than 1% w
 and the existing reconfirm step handles it (ADR 0014); reconfirming changes that claim, not the
 setting.
 
+A rate expires 30 days after the parent last set it: from then on a `PARTNER` request or approval
+is denied until it is set again. A proposal already `permitted` keeps the rate stored on it.
+
 **Every answer is stored.** A request refused by the early checks is stored under its request id
 with a `denied` decision before the reply, under the same lock, so sending it again cannot later
 succeed. A repeat naming a payment that is missing, not this sender's, or not paid and unreversed is
@@ -120,6 +123,7 @@ stateDiagram-v2
   received --> awaiting_approval
   received --> permitted : auto
   awaiting_approval --> permitted : approved
+  awaiting_approval --> awaiting_approval : something changed
   awaiting_approval --> denied : gate denies at approval
   awaiting_approval --> closed : rejected or 24 h
 ```
@@ -130,9 +134,11 @@ stateDiagram-v2
   than both model attempts together. A timer, or a retry of the same request, denies it after that;
   the timer works from the stored rows, so a restart does not lose it. A model answer is accepted only if,
   under the lock, no decision exists and the clock is before the stored deadline. Otherwise the answer
-  is dropped and `denied` is stored, whether or not the timer has run.
+  is dropped. If no decision exists yet, `denied` is stored, whether or not the timer has run; if one
+  exists, nothing is written.
 - **A claim id exists only from `permitted`.** `permitted`, `denied` and `closed` are final.
-- **The decision is stored before the payout starts**, and only a `permitted` proposal starts one.
+- **The decision is committed before the payout starts** (the transaction ends first, then the
+  workflow is started), and only a `permitted` proposal starts one.
   Claim, amount, period and rate are read from the stored proposal. The workflow id comes from the
   claim id and rejects a second start (ADR 0011).
 - **If the start fails,** a resume step, driven from the stored proposals, tries again for 15 minutes.
@@ -145,7 +151,8 @@ stateDiagram-v2
   policy or the recipient's name changed, or 24 hours after the proposal's first decision; a later decision does not restart
   that clock. Rejection and expiry are stored as decisions too. A `deny` on the re-run is stored and final. A new reason,
   period, policy or name is stored as a new decision, and the parent approves that one. These are saved even
-  though the call reports a refusal. A second click therefore
+  though the call reports a refusal. A refused approval never permits: any result other than `deny`
+  is stored as `awaiting_approval` with no claim id, even if the re-run alone would say `auto`. A second click therefore
   cannot accept something unseen. The decision keeps the recipient's name as shown; the screen shows
   name, amount and route apart from the message, with hidden characters made visible.
 - All time limits use the database clock.
@@ -159,7 +166,7 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
 - A message that names only the wrong member, or says "do not send to" one, can still pay that member
   within the automatic limits if the model reads it wrongly. The name check catches a model that
   drifts from the names, and pasted text that adds a second one.
-- A rate set long ago stays in force until the parent changes it; only a worse quote stops it.
+- The parent must set the rate again at least every 30 days, or partner requests are refused.
 - `PayoutWorkflow` and the ledger's money code do not change.
 - A `permitted` proposal whose payout can never start keeps holding its cap. That is the price of
   never releasing by timeout; the stuck list shows it.
