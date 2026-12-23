@@ -1,0 +1,32 @@
+import { err, ok, type Result } from '@allowance-vault/ledger';
+import { z } from 'zod';
+import { parseAmount } from './amount.js';
+import { ROUTES } from './route.js';
+
+const MAX_MESSAGE_CODE_POINTS = 500;
+
+const amount = z.string().transform((input, context) => {
+  const parsed = parseAmount(input);
+  if (parsed.ok) return parsed.value;
+  context.addIssue({ code: 'custom', message: parsed.error.kind });
+  return z.NEVER;
+});
+
+const message = z
+  .string()
+  .refine((text) => text.trim() !== '', 'blank message')
+  .refine((text) => Array.from(text).length <= MAX_MESSAGE_CODE_POINTS, 'message too long');
+
+/** A repeat carries no message, recipient or route: those are copied from our own record. */
+const payoutRequest = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('message'), message, amount, route: z.enum(ROUTES) }),
+  z.strictObject({ kind: z.literal('repeat'), paymentId: z.guid().toLowerCase(), amount }),
+]);
+
+export type PayoutRequest = z.infer<typeof payoutRequest>;
+export type RequestRejection = { readonly kind: 'InvalidRequest' };
+
+export function parseRequest(input: unknown): Result<PayoutRequest, RequestRejection> {
+  const parsed = payoutRequest.safeParse(input);
+  return parsed.success ? ok(parsed.data) : err({ kind: 'InvalidRequest' });
+}

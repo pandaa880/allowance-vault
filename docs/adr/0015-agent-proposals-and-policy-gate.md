@@ -76,9 +76,10 @@ model picked. No name, two names, another name, a word that mixes scripts, or an
 character (bidirectional overrides and zero-width characters included) means `needs_approval`.
 Every kind of combining mark counts as part of a word, spacing
 vowel signs in Indic scripts included. Control and format characters are looked for both before and
-after normalisation. Words are also compared by their lookalike form (Unicode confusables, UTS #39),
-with and without ignoring case: a word that only looks like a member's name, such as one typed in
-Cyrillic letters, also means `needs_approval`. It reads names only, never amounts.
+after normalisation. A letter in a script that no member name or alias uses, such as a Cyrillic word
+among Latin names, also means `needs_approval`. So do other invisible characters, such as variation
+selectors. There is no confusables table: look-alikes within one script ("l" and "I") are not caught,
+nor is a whole look-alike word in a second script that some member's name really uses. It reads names only, never amounts.
 
 **What the facts count.** Each claim once, by claim id. A claim the ledger shows as `failed` is not
 counted; that covers a refused reserve, a declined or expired hold and a failed payout. A
@@ -103,7 +104,7 @@ and the existing reconfirm step handles it (ADR 0014); reconfirming changes that
 setting.
 
 A rate expires 30 days after the parent last set it: from then on a `PARTNER` request or approval
-is denied until it is set again. A proposal already `permitted` keeps the rate stored on it.
+is denied until it is set again; so is a rate dated in the future. A proposal already `permitted` keeps the rate stored on it.
 
 **Every answer is stored.** A request refused by the early checks is stored under its request id
 with a `denied` decision before the reply, under the same lock, so sending it again cannot later
