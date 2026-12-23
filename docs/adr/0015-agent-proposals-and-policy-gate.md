@@ -49,10 +49,15 @@ A pure function of the answer, the request, facts from our own records, the curr
 versioned policy. The policy hash covers the gate and name-check version, the limits, the time
 windows, the enabled routes and the confirmed rate. It collects every reason; `deny` wins over `needs_approval`. 
 **Writing a decision** is one `READ COMMITTED` transaction. It takes the sender's lock first, and
-only then reads: one statement reads the ledger and the proposals, so they share a snapshot taken
-after the lock. The workflow does not take this lock. Times come from `clock_timestamp()` read after
-the lock. The database also allows one `permitted` decision per proposal and one proposal per claim
-id, so a locking mistake fails loudly and pays once.
+only then reads. One statement reads everything the gate uses: policy and settings, every member with
+old names, a copied payment, the ledger facts, the proposals and one value of `clock_timestamp()`,
+used for every time and period in that decision. So they share a snapshot taken after the lock.
+Member and settings changes take the same lock. The workflow does not take it. The database enforces the rules too, so a locking mistake fails loudly and pays once:
+
+- one proposal per sender and request id;
+- decisions are numbered per proposal, and the highest number is the newest;
+- at most one final decision (`permitted`, `denied` or `closed`), and nothing after it;
+- a claim id exists exactly on a `permitted` decision, and is unique.
 
 - `deny`: not a payout request, recipient unknown, removed or `none`, route not available, no
   confirmed exchange rate for a `PARTNER` payout, over the period's unused cap, or a model failure.
@@ -69,7 +74,11 @@ included, as whole words, ignoring case, after NFKC normalisation, with word bou
 understand every script. `auto` needs exactly one member matched and that member to be the one the
 model picked. No name, two names, another name, a word that mixes scripts, or any control or format
 character (bidirectional overrides and zero-width characters included) means `needs_approval`.
-Combining marks count as part of a word. It reads names only, never amounts.
+Every kind of combining mark counts as part of a word, spacing
+vowel signs in Indic scripts included. Control and format characters are looked for both before and
+after normalisation. Words are also compared by their lookalike form (Unicode confusables, UTS #39),
+with and without ignoring case: a word that only looks like a member's name, such as one typed in
+Cyrillic letters, also means `needs_approval`. It reads names only, never amounts.
 
 **What the facts count.** Each claim once, by claim id. A claim the ledger shows as `failed` is not
 counted; that covers a refused reserve, a declined or expired hold and a failed payout. A
@@ -119,14 +128,16 @@ stateDiagram-v2
 - **One lock per sender**, held in the database, around reading facts, deciding and writing. A late
   model answer cannot overwrite a `denied` request. A `received` request has a deadline longer
   than both model attempts together. A timer, or a retry of the same request, denies it after that;
-  the timer works from the stored rows, so a restart does not lose it. A model answer arriving later is
-  dropped and the `denied` decision is stored.
+  the timer works from the stored rows, so a restart does not lose it. A model answer is accepted only if,
+  under the lock, no decision exists and the clock is before the stored deadline. Otherwise the answer
+  is dropped and `denied` is stored, whether or not the timer has run.
 - **A claim id exists only from `permitted`.** `permitted`, `denied` and `closed` are final.
 - **The decision is stored before the payout starts**, and only a `permitted` proposal starts one.
   Claim, amount, period and rate are read from the stored proposal. The workflow id comes from the
   claim id and rejects a second start (ADR 0011).
 - **If the start fails,** a resume step, driven from the stored proposals, tries again for 15 minutes.
-  It first looks for the claim in the ledger, and "already started" counts as success. After that the proposal is listed
+  It first looks for the claim in the ledger, and "already started" counts as success. The manual
+  start does the same, so a finished claim is not run again. After that the proposal is listed
   as stuck and a person starts it by command. Nothing closes a `permitted` proposal, so no cleanup
   can race a payout.
 - **Approval** names the newest decision, so it covers exactly the reasons, period, recipient,
