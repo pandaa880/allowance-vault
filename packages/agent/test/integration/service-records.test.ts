@@ -56,6 +56,27 @@ describe('facts, settings, receipts', () => {
     expect((await stored())?.policy.rate).toEqual(first?.policy.rate);
   });
 
+  it('P1 the wallet route cannot be enabled, so a wallet request is never permitted', async () => {
+    const s = await sender();
+    // Parsed from JSON, as a later API would: the type alone does not stop it.
+    const enabledRoutes: 'PARTNER'[] = JSON.parse('["WALLET"]');
+    const saved = await s.service.saveSettings(s.senderId, {
+      perPayoutLimit: 1_000_000n,
+      perRecipientPeriodLimit: 5_000_000n,
+      enabledRoutes,
+      rate: 'keep',
+    });
+    expect(saved).toEqual({ ok: false, error: { kind: 'InvalidPolicy' } });
+    const reply = await s.submit({ ...s.message(222_222n), route: 'WALLET' });
+    expect(reply).toMatchObject({
+      state: 'denied',
+      reasons: ['route_not_available'],
+      claimId: null,
+      start: null,
+    });
+    expect(s.starter.calls).toEqual([]);
+  });
+
   it('C1 the receipt holds the request, every attempt and every decision', async () => {
     const s = await sender();
     s.model.respond = (_input, call) => (call === 1 ? '{}' : answerJson(s.aarav));

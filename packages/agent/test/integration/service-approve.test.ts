@@ -40,6 +40,14 @@ async function together<A, B>(s: Sender, first: () => Promise<A>, second: () => 
 
 const refusal = (kind: string) => ({ ok: false, error: { kind } });
 
+/** A repeat of a paid payment with the same amount, so it waits as a `duplicate`. */
+const waitingRepeat = async (s: Sender) => {
+  const source = await s.paid();
+  const reply = await s.submit({ kind: 'repeat', paymentId: source.claimId, amount: '111111' });
+  expect(reply).toMatchObject({ state: 'awaiting_approval', reasons: ['duplicate'] });
+  return { source, reply };
+};
+
 describe('approve, reject, expire', () => {
   it('A1 approving the newest decision permits and starts once', async () => {
     const s = await sender();
@@ -223,5 +231,51 @@ describe('approve, reject, expire', () => {
     // The late answer is dropped: nothing more is written.
     expect(receipt.attempts).toEqual([]);
     expect(receipt.decisions[0]?.rate).toBe(RATE);
+  });
+
+  it.each<[string, (claimId: string) => Promise<unknown>]>([
+    ['reversed', async () => {}],
+    // Settled first, so the money comes back as a refund and the claim stays `settled`.
+    ['settled then refunded', (id) => ledger.applyClaimEvent(id, { type: 'reconciled' })],
+  ])('A7 a waiting repeat whose source is %s is denied', async (_kind, before) => {
+    const s = await sender();
+    const { source, reply } = await waitingRepeat(s);
+    await before(source.claimId);
+    await source.ledger.moneyBack();
+    expect(await s.approve(reply)).toMatchObject({
+      ok: false,
+      error: {
+        kind: 'Denied',
+        proposal: { state: 'denied', reasons: ['repeat_source_invalid'], claimId: null },
+      },
+    });
+    expect(s.starter.calls).toEqual([]);
+  });
+
+  it('A1 an unchanged waiting repeat is approved and starts once', async () => {
+    const s = await sender();
+    const { reply } = await waitingRepeat(s);
+    const approved = await s.approve(reply);
+    expect(approved).toMatchObject({ ok: true, value: { state: 'permitted', start: 'started' } });
+    expect(await s.approve(reply)).toMatchObject(refusal('NotWaiting'));
+    expect(s.starter.calls).toHaveLength(1);
+    expect(s.model.calls).toEqual([]);
+  });
+
+  it('A5 a new period alone, with no settings save, must be approved again', async () => {
+    const s = await sender();
+    // The rate is set late in the period, so it is still current in the next one.
+    s.clock.offset = PERIOD_MS - HOUR;
+    await s.save();
+    const first = await waiting(s);
+    s.clock.offset = PERIOD_MS + HOUR;
+    await fund(`${s.senderId}:p1`, FUNDED);
+    expect(await s.approve(first)).toMatchObject(refusal('ChangedSinceShown'));
+    const { decisions } = await s.receiptOf(first.proposalId);
+    expect(decisions.map((d) => [d.period, d.state, d.policyVersion])).toEqual([
+      ['p0', 'awaiting_approval', 2],
+      ['p1', 'awaiting_approval', 2],
+    ]);
+    expect(s.starter.calls).toEqual([]);
   });
 });
