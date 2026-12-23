@@ -47,3 +47,9 @@ describe('approval outcome', () => {
     expect(approvalOutcome(two, fresh)).toBe('permitted');
   });
 });
+
+describe('approval of a changed route', () => {
+  it('P3 a different route alone waits for approval again', () => {
+    expect(approvalOutcome(seen, { ...seen, route: 'WALLET' })).toBe('awaiting_approval');
+  });
+});

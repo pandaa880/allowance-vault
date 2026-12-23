@@ -1,8 +1,11 @@
 import type { Member } from './facts.js';
 import { scriptOf, type Script } from './script.js';
 
-/** Control and format characters: bidirectional overrides, zero-width characters, soft hyphen. */
-const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+/**
+ * Control, format and other invisible characters: bidirectional overrides, zero-width characters,
+ * soft hyphen, variation selectors, the combining grapheme joiner.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 /** All marks belong to the word, spacing vowel signs included. */
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
 const LETTER = /\p{L}/u;

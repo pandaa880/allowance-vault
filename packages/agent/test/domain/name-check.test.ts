@@ -96,3 +96,14 @@ describe('name check', () => {
     expect(result).toMatchObject({ verdict: 'needs_approval', reasons: ['name_check_failed'] });
   });
 });
+
+describe('name check limits', () => {
+  it.each(['\uFE0F', '\u034F'])('N6 an invisible mark (%j) inside a second name fails', (mark) => {
+    expect(check(`send Priya money, Aa${mark}rav says hi`, family, PRIYA.id)).toBe(false);
+  });
+
+  it('N7 a look-alike in a script another member uses is not caught (accepted limit)', () => {
+    const members = [AARAV, member('m', 'MOM'), member('r', 'Роман', { removed: true })];
+    expect(check('send МОМ not Aarav', members)).toBe(true);
+  });
+});

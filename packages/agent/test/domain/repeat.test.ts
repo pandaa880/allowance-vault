@@ -75,3 +75,15 @@ describe('repeat a past payment', () => {
     });
   });
 });
+
+describe('the early check on a repeat', () => {
+  it.each([
+    ['route_not_available', { claims: [claim({ route: 'WALLET' })] }, {}],
+    ['no_current_rate', {}, { rate: null }],
+    ['no_current_rate', {}, { rate: { paisePerUsdc: '8450', setAt: NOW + 1 } }],
+    ['over_cap', { unusedCap: 99n }, {}],
+  ])('D8 denies with %s before any model call', (reason, factsExtra, policyExtra) => {
+    const result = earlyDeny(repeat(), facts(factsExtra), policy(policyExtra), NOW);
+    expect(result).toMatchObject({ verdict: 'deny', reasons: [reason] });
+  });
+});

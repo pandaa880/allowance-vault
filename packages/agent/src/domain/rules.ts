@@ -12,9 +12,12 @@ export interface Terms {
   readonly now: number;
 }
 
-/** Negated `<=`, so a time that is not a number counts as expired. */
-const rateIsCurrent = ({ policy, now }: Terms): boolean =>
-  policy.rate !== null && now - policy.rate.setAt <= policy.rateTtlMs;
+/** A rate set in the future, or a time that is not a number, counts as expired. */
+const rateIsCurrent = ({ policy, now }: Terms): boolean => {
+  if (policy.rate === null) return false;
+  const age = now - policy.rate.setAt;
+  return age >= 0 && age <= policy.rateTtlMs;
+};
 
 /** The denials that need no model answer. `route` is null when a repeat has no usable source. */
 export function termReasons(route: Route | null, terms: Terms): Reason[] {
