@@ -188,6 +188,32 @@ CREATE TRIGGER decisions_guard_insert
   FOR EACH ROW EXECUTE FUNCTION agent.guard_decision_insert();
 ALTER TABLE agent.decisions ENABLE ALWAYS TRIGGER decisions_guard_insert;
 
+-- An approval permits what the parent saw: the same payout under the same policy. A reason may
+-- disappear between the two decisions, never appear. AFTER, so the column checks speak first.
+CREATE FUNCTION agent.guard_approval_match() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (
+      SELECT 1 FROM agent.decisions d
+      WHERE d.decision_id = NEW.approved_decision_id AND d.proposal_id = NEW.proposal_id
+        AND d.state = 'awaiting_approval'
+        AND ROW(d.recipient_id, d.recipient_name, d.route, d.period, d.scope, d.policy_hash,
+              d.policy_version, d.rate_paise_per_usdc)
+            IS NOT DISTINCT FROM
+            ROW(NEW.recipient_id, NEW.recipient_name, NEW.route, NEW.period, NEW.scope,
+              NEW.policy_hash, NEW.policy_version, NEW.rate_paise_per_usdc)
+        AND NEW.reasons <@ d.reasons) THEN
+    RAISE EXCEPTION 'proposal %: permitted differs from the approved decision', NEW.proposal_id;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER decisions_guard_approval
+  AFTER INSERT ON agent.decisions
+  FOR EACH ROW WHEN (NEW.approved_decision_id IS NOT NULL)
+  EXECUTE FUNCTION agent.guard_approval_match();
+ALTER TABLE agent.decisions ENABLE ALWAYS TRIGGER decisions_guard_approval;
+
 CREATE FUNCTION agent.reject_mutation() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN

@@ -69,6 +69,9 @@ export async function storedProposal(store: PgAgentStore) {
 
 export type Target = Awaited<ReturnType<typeof storedProposal>>;
 
+/** One payee for every decision, so an approval matches what it approves. */
+const RECIPIENT = { id: randomUUID(), name: 'Aarav' };
+
 /** What the gate says for each state. `permitted` is `auto`, which is valid at any seq. */
 const GATE_RESULT = {
   awaiting_approval: { verdict: 'needs_approval', reasons: ['no_earlier_payout'] },
@@ -91,7 +94,7 @@ export function decision(
     proposalId,
     state,
     ...GATE_RESULT[state],
-    recipient: { id: randomUUID(), name: 'Aarav' },
+    recipient: RECIPIENT,
     route: 'PARTNER',
     period: '2027-01',
     scope: 'period-2027-01',

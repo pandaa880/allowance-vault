@@ -34,7 +34,7 @@ describe('G3 migrating an empty database', () => {
 
   it('pins the search_path of every trigger function', async () => {
     const { rows } = await fresh.query<{ proconfig: string[] | null }>(inspect.agentFunctions);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     for (const row of rows) expect(row.proconfig).toContain('search_path=pg_catalog, pg_temp');
   });
 });
