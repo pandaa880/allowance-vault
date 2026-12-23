@@ -63,3 +63,23 @@ describe('what the facts count', () => {
     expect(outcome(run({ facts: { claims: [claim(), half, half] } }))).toEqual(auto);
   });
 });
+
+describe('a permitted claim the ledger has not heard of', () => {
+  const unheard = { status: null, hasReserve: false } as const;
+
+  it('F1 counts towards the recipient total', () => {
+    const claims = [claim(), current({ ...unheard, amount: 1901n })];
+    expect(run({ facts: { claims } }).reasons).toEqual(['over_recipient_limit']);
+  });
+
+  it('F1 is a duplicate of the same amount, from an earlier period too', () => {
+    const recent = current({
+      ...unheard,
+      amount: 100n,
+      period: '2026-12',
+      permittedAt: NOW - 1000,
+    });
+    const claims = [claim(), recent];
+    expect(run({ facts: { claims } }).reasons).toEqual(['duplicate']);
+  });
+});

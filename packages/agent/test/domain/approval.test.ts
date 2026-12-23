@@ -53,3 +53,10 @@ describe('approval of a changed route', () => {
     expect(approvalOutcome(seen, { ...seen, route: 'WALLET' })).toBe('awaiting_approval');
   });
 });
+
+describe('approval of a changed recipient id', () => {
+  it('P3 another member with the same name waits for approval again', () => {
+    const recipient = { id: 'someone-else', name: 'Aarav' };
+    expect(approvalOutcome(seen, { ...seen, recipient })).toBe('awaiting_approval');
+  });
+});
