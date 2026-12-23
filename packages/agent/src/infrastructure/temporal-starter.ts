@@ -1,5 +1,6 @@
 import {
   createTemporalClaimStarter,
+  resolveTiming,
   type ClaimStarterOptions,
 } from '@allowance-vault/payout-workflow';
 import type { PayoutStarter } from '../application/ports.js';
@@ -11,6 +12,9 @@ import type { PayoutStarter } from '../application/ports.js';
 export function createTemporalPayoutStarter(
   options: Omit<ClaimStarterOptions, 'confirmedRateFor'>,
 ): PayoutStarter {
+  // Here, not on the first payout: there the error would only show as a start that keeps failing.
+  const timing = resolveTiming(options.timing);
+  if (!timing.ok) throw new RangeError(timing.reason);
   return {
     start({ ratePaisePerUsdc, ...claim }) {
       const starter = createTemporalClaimStarter({

@@ -279,3 +279,18 @@ describe('approve, reject, expire', () => {
     expect(s.starter.calls).toEqual([]);
   });
 });
+
+describe('a reason that appears before approval', () => {
+  it('asks again when only a new reason appeared, and starts nothing', async () => {
+    const s = await sender();
+    const first = await waiting(s);
+    // A second member with the same first name: the message now names two people.
+    await s.member(randomUUID(), 'Aarav');
+    const result = await s.approve(first);
+    expect(result).toMatchObject(refusal('ChangedSinceShown'));
+    const { decisions } = await s.receiptOf(first.proposalId);
+    expect(decisions.at(-1)).toMatchObject({ state: 'awaiting_approval', claimId: null });
+    expect(decisions.at(-1)?.reasons).toContain('name_check_failed');
+    expect(s.starter.calls).toHaveLength(0);
+  });
+});
