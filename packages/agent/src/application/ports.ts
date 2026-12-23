@@ -37,6 +37,8 @@ export interface NewDecision {
   readonly facts: Readonly<Record<string, unknown>>;
   /** Unix ms, from the snapshot's database clock. */
   readonly decidedAt: number;
+  /** On a `permitted` after seq 1: the newest decision before it. Otherwise null. */
+  readonly approvedDecisionId: string | null;
 }
 
 export interface StoredDecision extends NewDecision {
@@ -52,6 +54,8 @@ export interface StoredProposal {
   readonly deadlineAt: number;
   /** The newest decision; null means `received`. */
   readonly decision: StoredDecision | null;
+  /** `decidedAt` of seq 1, where approval expiry counts from; null while `received`. */
+  readonly firstDecidedAt: number | null;
 }
 
 export interface ModelAttempt {

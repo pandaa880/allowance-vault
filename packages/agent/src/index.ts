@@ -14,3 +14,5 @@ export { parseMember, type MemberInput, type MemberRejection } from './domain/me
 export * from './domain/proposal.js';
 export { migrateAgent } from './infrastructure/pg/migrate.js';
 export { PgAgentStore, type PgAgentStoreOptions } from './infrastructure/pg/pg-agent-store.js';
+export { ID_PATTERN, InvalidIdentifier } from './domain/ids.js';
+export { AgentDatabaseError } from './infrastructure/pg/database.js';

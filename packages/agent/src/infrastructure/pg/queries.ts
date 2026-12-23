@@ -26,13 +26,15 @@ const proposalJson = `jsonb_build_object(
     'kind', p.kind, 'message', p.message, 'route', p.route, 'payment_id', p.payment_id,
     'amount', p.amount::text,
     'created_at_ms', ${unixMs('p.created_at')}, 'deadline_at_ms', ${unixMs('p.deadline_at')},
+    'first_decided_at_ms', (SELECT ${unixMs('f.decided_at')}
+      FROM agent.decisions f WHERE f.proposal_id = p.proposal_id AND f.seq = 1),
     'decision', (SELECT jsonb_build_object(
         'decision_id', d.decision_id, 'proposal_id', d.proposal_id, 'seq', d.seq,
         'state', d.state, 'verdict', d.verdict, 'reasons', d.reasons,
         'recipient_id', d.recipient_id, 'recipient_name', d.recipient_name, 'route', d.route,
         'period', d.period, 'scope', d.scope, 'policy_hash', d.policy_hash,
         'policy_version', d.policy_version, 'rate', d.rate_paise_per_usdc::text,
-        'claim_id', d.claim_id, 'facts', d.facts, 'decided_at_ms', ${unixMs('d.decided_at')})
+        'claim_id', d.claim_id, 'approved_decision_id', d.approved_decision_id, 'facts', d.facts, 'decided_at_ms', ${unixMs('d.decided_at')})
       FROM agent.decisions d WHERE d.proposal_id = p.proposal_id ORDER BY d.seq DESC LIMIT 1))`;
 
 export const agentQueries = {
@@ -63,10 +65,10 @@ export const agentQueries = {
   /** Parameters from `decisionParams`. rowCount 0 = not this sender's proposal. */
   insertDecision: `INSERT INTO agent.decisions (proposal_id, decision_id, seq, state, verdict,
       reasons, recipient_id, recipient_name, route, period, scope, policy_hash, policy_version,
-      rate_paise_per_usdc, claim_id, facts, decided_at)
+      rate_paise_per_usdc, claim_id, facts, decided_at, approved_decision_id)
     SELECT p.proposal_id, $3::uuid, $4::integer, $5, $6, $7::text[], $8::uuid, $9, $10, $11, $12,
       $13, $14::integer, $15::bigint, $16::uuid, $17::jsonb,
-      timestamptz 'epoch' + $18::bigint * interval '1 millisecond'
+      timestamptz 'epoch' + $18::bigint * interval '1 millisecond', $19::uuid
     FROM agent.proposals p WHERE p.proposal_id = $1 AND p.sender_id = $2`,
 
   /** $1 sender. One statement, so everything shares one snapshot and one clock reading. */

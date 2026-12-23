@@ -1,5 +1,5 @@
 import { err, LockTimeout, ok, type Result } from '@allowance-vault/ledger';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import type {
   AgentStore,
   AgentTx,
@@ -10,10 +10,12 @@ import type {
   Snapshot,
   StoredProposal,
 } from '../../application/ports.js';
+import { assertId } from '../../domain/ids.js';
 import { parseMember, type MemberInput, type MemberRejection } from '../../domain/member.js';
 import { parsePolicy, type Policy } from '../../domain/policy.js';
 import { requestHash } from '../../domain/request-hash.js';
-import { decisionParams, toJson } from './params.js';
+import { databaseOf, sanitised, type Database } from './database.js';
+import { decisionParams, escapeText, toJson } from './params.js';
 import { agentQueries, unitOfWork } from './queries.js';
 import {
   parsePolicyRows,
@@ -30,10 +32,10 @@ const LOCK_NOT_AVAILABLE = '55P03';
 
 export interface PgAgentStoreOptions {
   /** Longest to wait for the sender's lock. */
-  readonly lockTimeout?: string;
-  readonly statementTimeout?: string;
+  readonly lockTimeout?: string | undefined;
+  readonly statementTimeout?: string | undefined;
   /** Longest a connection may sit idle inside an open transaction. */
-  readonly idleInTransactionTimeout?: string;
+  readonly idleInTransactionTimeout?: string | undefined;
 }
 
 const isLockTimeout = (error: unknown): boolean =>
@@ -50,7 +52,7 @@ const DEFAULTS = {
 
 class PgAgentTx implements AgentTx {
   constructor(
-    private readonly client: PoolClient,
+    private readonly db: Database,
     private readonly senderId: string,
   ) {}
 
@@ -62,9 +64,10 @@ class PgAgentTx implements AgentTx {
   }: NewProposal): Promise<
     Result<{ proposal: StoredProposal; created: boolean }, RequestMismatch>
   > {
+    assertId('requestId', requestId);
     const hash = requestHash(request);
     const message = request.kind === 'message' ? request : null;
-    const { rowCount } = await this.client.query(agentQueries.insertProposal, [
+    const { rowCount } = await this.db.query(agentQueries.insertProposal, [
       proposalId,
       this.senderId,
       requestId,
@@ -76,7 +79,7 @@ class PgAgentTx implements AgentTx {
       request.amount.toString(),
       deadlineMs,
     ]);
-    const { rows } = await this.client.query(agentQueries.findProposal, [this.senderId, requestId]);
+    const { rows } = await this.db.query(agentQueries.findProposal, [this.senderId, requestId]);
     const [row] = parseProposalRows(rows);
     if (!row) throw new Error(`proposal of request ${requestId} vanished`);
     const { requestHash: storedHash, ...proposal } = row.proposal;
@@ -85,21 +88,21 @@ class PgAgentTx implements AgentTx {
   }
 
   async addModelAttempt(attempt: ModelAttempt): Promise<void> {
-    const { rowCount } = await this.client.query(agentQueries.insertModelAttempt, [
+    const { rowCount } = await this.db.query(agentQueries.insertModelAttempt, [
       attempt.proposalId,
       this.senderId,
       attempt.attempt,
-      attempt.modelId,
+      escapeText(attempt.modelId),
       attempt.outcome,
-      attempt.response,
+      attempt.response === null ? null : escapeText(attempt.response),
     ]);
     this.assertOwnProposal(rowCount, attempt.proposalId);
   }
 
   async appendDecision(decision: NewDecision): Promise<number> {
-    const next = await this.client.query(agentQueries.nextDecisionSeq, [decision.proposalId]);
+    const next = await this.db.query(agentQueries.nextDecisionSeq, [decision.proposalId]);
     const seq = parseSeqRows(next.rows);
-    const { rowCount } = await this.client.query(
+    const { rowCount } = await this.db.query(
       agentQueries.insertDecision,
       decisionParams(this.senderId, seq, decision),
     );
@@ -108,7 +111,7 @@ class PgAgentTx implements AgentTx {
   }
 
   async readSnapshot(): Promise<Snapshot> {
-    const { rows } = await this.client.query(agentQueries.readSnapshot, [this.senderId]);
+    const { rows } = await this.db.query(agentQueries.readSnapshot, [this.senderId]);
     return parseSnapshotRows(rows);
   }
 
@@ -116,7 +119,7 @@ class PgAgentTx implements AgentTx {
     const parsed = parseMember(input);
     if (!parsed.ok) return parsed;
     const { id, firstName, aliases, removed } = parsed.value;
-    await this.client.query(agentQueries.insertMemberVersion, [
+    await this.db.query(agentQueries.insertMemberVersion, [
       this.senderId,
       id,
       firstName,
@@ -128,7 +131,7 @@ class PgAgentTx implements AgentTx {
 
   async savePolicy(policy: Policy): Promise<number> {
     if (!parsePolicy(policy).ok) throw new Error('refusing to store an invalid policy');
-    const { rows } = await this.client.query(agentQueries.insertPolicyVersion, [
+    const { rows } = await this.db.query(agentQueries.insertPolicyVersion, [
       this.senderId,
       toJson(policy),
     ]);
@@ -136,7 +139,7 @@ class PgAgentTx implements AgentTx {
   }
 
   async findPolicy(version: number): Promise<Policy | undefined> {
-    const { rows } = await this.client.query(agentQueries.findPolicy, [this.senderId, version]);
+    const { rows } = await this.db.query(agentQueries.findPolicy, [this.senderId, version]);
     return parsePolicyRows(rows);
   }
 
@@ -147,24 +150,31 @@ class PgAgentTx implements AgentTx {
 }
 
 export class PgAgentStore implements AgentStore {
-  private readonly options: Required<PgAgentStoreOptions>;
+  private readonly options: Record<keyof PgAgentStoreOptions, string>;
 
   constructor(
     private readonly pool: Pick<Pool, 'connect'>,
     options: PgAgentStoreOptions = {},
   ) {
-    this.options = { ...DEFAULTS, ...options };
+    this.options = {
+      lockTimeout: options.lockTimeout ?? DEFAULTS.lockTimeout,
+      statementTimeout: options.statementTimeout ?? DEFAULTS.statementTimeout,
+      idleInTransactionTimeout:
+        options.idleInTransactionTimeout ?? DEFAULTS.idleInTransactionTimeout,
+    };
   }
 
   async withSenderLock<T>(senderId: string, work: (tx: AgentTx) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
+    assertId('senderId', senderId);
+    const client = await sanitised(() => this.pool.connect());
+    const db = databaseOf(client);
     let rollbackFailure: Error | undefined;
     try {
-      await this.lock(client, senderId);
-      const result = await work(new PgAgentTx(client, senderId));
+      await this.lock(db, senderId);
+      const result = await work(new PgAgentTx(db, senderId));
       // Postgres answers COMMIT of a failed transaction with ROLLBACK, not with an error. If `work`
       // swallowed a failed statement, returning here would report an unsaved decision as saved.
-      const { command } = await client.query(unitOfWork.commit);
+      const { command } = await db.query(unitOfWork.commit);
       if (command !== unitOfWork.commit)
         throw new Error('the unit of work was rolled back, not committed');
       return result;
@@ -179,15 +189,15 @@ export class PgAgentStore implements AgentStore {
     }
   }
 
-  private async lock(client: PoolClient, senderId: string): Promise<void> {
-    await client.query(unitOfWork.begin);
-    await client.query(unitOfWork.setTimeouts, [
+  private async lock(db: Database, senderId: string): Promise<void> {
+    await db.query(unitOfWork.begin);
+    await db.query(unitOfWork.setTimeouts, [
       this.options.lockTimeout,
       this.options.statementTimeout,
       this.options.idleInTransactionTimeout,
     ]);
     try {
-      await client.query(unitOfWork.senderLock, [SENDER_LOCK_NAMESPACE, senderId]);
+      await db.query(unitOfWork.senderLock, [SENDER_LOCK_NAMESPACE, senderId]);
     } catch (error) {
       if (isLockTimeout(error)) {
         throw new LockTimeout('gave up waiting for the sender lock', { cause: error });

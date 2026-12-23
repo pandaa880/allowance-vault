@@ -22,6 +22,15 @@ const member = {
   removed: false,
 };
 
+const emptyPolicy = {
+  perPayoutLimit: 1n,
+  perRecipientPeriodLimit: 1n,
+  duplicateWindowMs: 1,
+  rateTtlMs: 1,
+  enabledRoutes: [],
+  rate: null,
+};
+
 /** Holds the sender's lock, having written a member, until `release` is called. */
 async function holdLock(senderId: string) {
   const entered = gate();
@@ -142,6 +151,40 @@ describe('the sender lock', () => {
     expect(await rowsOf(pool, senderId)).toMatchObject({ proposals: 0 });
   });
 
+  it('M3 saves commit before a queued reader takes its snapshot', async () => {
+    const senderId = newSender();
+    const entered = gate();
+    const released = gate();
+    const writer = store.withSenderLock(senderId, async (tx) => {
+      await tx.saveMember(member);
+      await tx.savePolicy(emptyPolicy);
+      entered.open();
+      await released.opened;
+    });
+    await entered.opened;
+    const reader = store.withSenderLock(senderId, (tx) => tx.readSnapshot());
+    await untilWaitingForSender(pool, senderId, reader);
+    released.open();
+    await writer;
+    expect(await reader).toMatchObject({
+      members: [{ firstName: 'Priya' }],
+      policy: { version: 1, policy: emptyPolicy },
+    });
+  });
+
+  it('an option passed as undefined keeps its default', async () => {
+    let client: PoolClient | undefined;
+    const spy = new PgAgentStore(
+      { connect: async () => (client = await pool.connect()) },
+      { lockTimeout: undefined, statementTimeout: undefined },
+    );
+    const timeouts = await spy.withSenderLock(newSender(), async () => {
+      if (!client) throw new Error('no client');
+      return (await client.query(inspect.timeouts)).rows[0];
+    });
+    expect(timeouts).toEqual({ lock: '5s', statement: '15s' });
+  });
+
   it.each([
     [
       'member',
@@ -149,15 +192,7 @@ describe('the sender lock', () => {
     ],
     [
       'policy',
-      (tx: Parameters<Parameters<typeof store.withSenderLock>[1]>[0]) =>
-        tx.savePolicy({
-          perPayoutLimit: 1n,
-          perRecipientPeriodLimit: 1n,
-          duplicateWindowMs: 1,
-          rateTtlMs: 1,
-          enabledRoutes: [],
-          rate: null,
-        }),
+      (tx: Parameters<Parameters<typeof store.withSenderLock>[1]>[0]) => tx.savePolicy(emptyPolicy),
     ],
   ])('M3 a %s write waits for the sender lock', async (_name, write) => {
     const senderId = newSender();

@@ -50,6 +50,7 @@ const decisionRow = z
     claim_id: z.string().nullable(),
     facts: z.record(z.string(), z.unknown()),
     decided_at_ms: unixMs,
+    approved_decision_id: z.string().nullable(),
   })
   .transform((r): StoredDecision => ({
     decisionId: r.decision_id,
@@ -71,6 +72,7 @@ const decisionRow = z
     claimId: r.claim_id,
     facts: r.facts,
     decidedAt: r.decided_at_ms,
+    approvedDecisionId: r.approved_decision_id,
   }));
 
 const proposalFields = {
@@ -81,6 +83,7 @@ const proposalFields = {
   created_at_ms: unixMs,
   deadline_at_ms: unixMs,
   decision: decisionRow.nullable(),
+  first_decided_at_ms: unixMs.nullable(),
 };
 
 const proposalRow = z
@@ -104,6 +107,7 @@ const proposalRow = z
     createdAt: r.created_at_ms,
     deadlineAt: r.deadline_at_ms,
     decision: r.decision,
+    firstDecidedAt: r.first_decided_at_ms,
   }));
 
 const memberRow = z.object({

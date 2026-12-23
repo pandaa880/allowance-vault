@@ -70,6 +70,7 @@ describe('proposals', () => {
           proposalId: proposal.proposalId,
           request: proposal.request,
           decision: null,
+          firstDecidedAt: null,
         },
       },
     });

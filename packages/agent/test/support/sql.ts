@@ -13,6 +13,9 @@ export const inspect = {
       AND objid = hashtext($2)::oid
       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
   isolation: "SELECT current_setting('transaction_isolation') AS level",
+  timeouts: `SELECT current_setting('lock_timeout') AS lock,
+    current_setting('statement_timeout') AS statement`,
+  attemptResponse: 'SELECT response FROM agent.model_attempts WHERE proposal_id = $1',
   nowMs: 'SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text AS now',
   /** $1 proposal id. */
   states: 'SELECT seq, state FROM agent.decisions WHERE proposal_id = $1 ORDER BY seq',

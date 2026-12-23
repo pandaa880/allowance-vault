@@ -69,7 +69,18 @@ export async function storedProposal(store: PgAgentStore) {
 
 export type Target = Awaited<ReturnType<typeof storedProposal>>;
 
-/** A complete, valid decision of the given state. */
+/** What the gate says for each state. `permitted` is `auto`, which is valid at any seq. */
+const GATE_RESULT = {
+  awaiting_approval: { verdict: 'needs_approval', reasons: ['no_earlier_payout'] },
+  permitted: { verdict: 'auto', reasons: [] },
+  denied: { verdict: 'deny', reasons: ['over_cap'] },
+  closed: { verdict: null, reasons: [] },
+} as const;
+
+/**
+ * A complete, valid decision of the given state. A `permitted` after seq 1 also needs
+ * `approvedDecisionId`, and `closed` can only come after seq 1.
+ */
 export function decision(
   proposalId: string,
   state: NewDecision['state'],
@@ -79,8 +90,7 @@ export function decision(
     decisionId: randomUUID(),
     proposalId,
     state,
-    verdict: state === 'closed' ? null : state === 'denied' ? 'deny' : 'needs_approval',
-    reasons: ['no_earlier_payout'],
+    ...GATE_RESULT[state],
     recipient: { id: randomUUID(), name: 'Aarav' },
     route: 'PARTNER',
     period: '2027-01',
@@ -91,6 +101,7 @@ export function decision(
     claimId: state === 'permitted' ? randomUUID() : null,
     facts: { unusedCap: 1_000_000n },
     decidedAt: 1_800_000_000_000,
+    approvedDecisionId: null,
   };
   return { ...base, ...extra };
 }
@@ -141,16 +152,38 @@ export const untilWaitingForSender = (pool: Pool, senderId: string, work: Promis
       (await count(pool, inspect.senderLockWaiters, [SENDER_LOCK_NAMESPACE, senderId])) > 0,
   );
 
+/** A committed `awaiting_approval` at seq 1, and how to build what follows it. */
+export async function awaiting(pool: Pool, target: Target) {
+  const first = decision(target.proposalId, 'awaiting_approval');
+  await rawInsert(pool, target, 1, first);
+  return { id: first.decisionId, after: following(target, first.decisionId) };
+}
+
+/** A decision that comes after `previous`, approving it when it permits. */
+export const following =
+  (target: Target, previous: string) =>
+  (state: NewDecision['state'], extra: Partial<NewDecision> = {}): NewDecision =>
+    decision(target.proposalId, state, {
+      approvedDecisionId: state === 'permitted' ? previous : null,
+      ...extra,
+    });
+
+const failureOf = (error: unknown) => {
+  const field = (name: string): unknown =>
+    typeof error === 'object' && error !== null ? Reflect.get(error, name) : undefined;
+  return { code: field('code'), constraint: field('constraint'), message: field('message') };
+};
+
 /**
  * Two connections and no sender lock: the first inserts, the second inserts while the first is
- * still open, then the first commits. Returns whether the second committed.
+ * still open, then the first commits. Returns 'both', or the error that refused the second.
  */
 export async function race(
   pool: Pool,
   first: (client: PoolClient) => Promise<unknown>,
   second: (client: PoolClient) => Promise<unknown>,
   beginSecond: string = unitOfWork.begin,
-): Promise<'both' | 'first only'> {
+): Promise<'both' | ReturnType<typeof failureOf>> {
   const a = await pool.connect();
   const b = await pool.connect();
   try {
@@ -158,18 +191,15 @@ export async function race(
     await b.query(beginSecond);
     const pid = (await b.query<{ pid: number }>(inspect.backendPid)).rows[0]?.pid;
     await first(a);
-    const pending = second(b).then(
-      () => true,
-      () => false,
-    );
+    const pending = second(b).then(() => 'both' as const, failureOf);
     await untilBlockedOrDone(
       pending,
       async () => (await count(pool, inspect.waitingLocks, [pid])) > 0,
     );
     await a.query(unitOfWork.commit);
-    const accepted = await pending;
-    await b.query(accepted ? unitOfWork.commit : unitOfWork.rollback);
-    return accepted ? 'both' : 'first only';
+    const result = await pending;
+    await b.query(result === 'both' ? unitOfWork.commit : unitOfWork.rollback);
+    return result;
   } finally {
     a.release(true);
     b.release(true);

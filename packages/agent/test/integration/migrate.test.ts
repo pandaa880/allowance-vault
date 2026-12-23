@@ -23,7 +23,9 @@ afterAll(async () => {
 
 describe('G3 migrating an empty database', () => {
   it('applies the agent files once, beside the ledger’s', async () => {
-    expect(await migrateAgent(fresh)).toEqual(['agent_0001_init.sql']);
+    // No trailing slash: the runner must still look inside the directory, not beside it.
+    const directory = new URL('../../src/infrastructure/migrations', import.meta.url);
+    expect(await migrate(fresh, { directory })).toEqual(['agent_0001_init.sql']);
     expect(await migrateAgent(fresh)).toEqual([]);
     expect(await migrate(fresh)).toContain('0001_init.sql');
     expect(await migrate(fresh)).toEqual([]);

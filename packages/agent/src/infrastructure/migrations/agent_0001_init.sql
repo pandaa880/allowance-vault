@@ -99,6 +99,8 @@ CREATE TABLE agent.decisions (
   claim_id            uuid,
   facts               jsonb NOT NULL,
   decided_at          timestamptz NOT NULL,
+  -- The decision the parent approved: the one right before this `permitted` (the trigger checks).
+  approved_decision_id uuid,
   CONSTRAINT decisions_pkey PRIMARY KEY (decision_id),
   CONSTRAINT decisions_proposal_seq_uq UNIQUE (proposal_id, seq),
   CONSTRAINT decisions_claim_uq UNIQUE (claim_id),
@@ -124,6 +126,8 @@ CREATE TABLE agent.decisions (
     WHEN 'closed' THEN verdict IS NULL
     WHEN 'denied' THEN verdict IS NULL OR verdict = 'deny'
     ELSE verdict IS NOT NULL AND verdict <> 'deny' END),
+  CONSTRAINT decisions_approved_ck CHECK (
+    (approved_decision_id IS NOT NULL) = (state = 'permitted' AND seq > 1)),
   CONSTRAINT decisions_claim_state_ck CHECK ((state = 'permitted') = (claim_id IS NOT NULL)),
   -- What the payout is started from must be complete.
   CONSTRAINT decisions_permitted_ck CHECK (state <> 'permitted' OR (
@@ -142,20 +146,39 @@ CREATE UNIQUE INDEX decisions_one_final_uq ON agent.decisions (proposal_id)
 CREATE FUNCTION agent.guard_decision_insert() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
+  proposal_kind text;
+  proposal_route text;
+  last_id uuid;
   last_seq integer;
   last_state text;
 BEGIN
-  PERFORM 1 FROM agent.proposals WHERE proposal_id = NEW.proposal_id FOR UPDATE;
+  -- NO KEY: decisions take turns, while a model attempt's foreign key check is not blocked.
+  SELECT kind, route INTO proposal_kind, proposal_route
+    FROM agent.proposals WHERE proposal_id = NEW.proposal_id FOR NO KEY UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'decision for unknown proposal %', NEW.proposal_id;
   END IF;
-  SELECT seq, state INTO last_seq, last_state FROM agent.decisions
+  SELECT decision_id, seq, state INTO last_id, last_seq, last_state FROM agent.decisions
     WHERE proposal_id = NEW.proposal_id ORDER BY seq DESC LIMIT 1;
   IF last_state IN ('permitted', 'denied', 'closed') THEN
     RAISE EXCEPTION 'proposal % is final (%): no decision may follow', NEW.proposal_id, last_state;
   END IF;
   IF NEW.seq IS DISTINCT FROM coalesce(last_seq, 0) + 1 THEN
     RAISE EXCEPTION 'decision seq % of proposal % is not the next one', NEW.seq, NEW.proposal_id;
+  END IF;
+  -- Without an earlier decision to approve, only the gate's own `auto` permits.
+  IF NEW.seq = 1 AND NEW.state = 'permitted'
+      AND (NEW.verdict IS DISTINCT FROM 'auto' OR cardinality(NEW.reasons) <> 0) THEN
+    RAISE EXCEPTION 'first decision of proposal % permits without auto', NEW.proposal_id;
+  END IF;
+  IF NEW.seq = 1 AND NEW.state = 'closed' THEN
+    RAISE EXCEPTION 'first decision of proposal % cannot close it', NEW.proposal_id;
+  END IF;
+  IF NEW.approved_decision_id IS NOT NULL AND NEW.approved_decision_id IS DISTINCT FROM last_id THEN
+    RAISE EXCEPTION 'proposal %: the approved decision is not the newest one', NEW.proposal_id;
+  END IF;
+  IF proposal_kind = 'message' AND NEW.route IS NOT NULL AND NEW.route <> proposal_route THEN
+    RAISE EXCEPTION 'proposal %: decision route differs from the requested route', NEW.proposal_id;
   END IF;
   RETURN NEW;
 END $$;

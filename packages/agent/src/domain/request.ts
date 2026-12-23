@@ -17,6 +17,8 @@ const amount = z.string().transform((input, context) => {
 const message = z
   .string()
   .refine((text) => text.trim() !== '', 'blank message')
+  // Postgres cannot store it, so the request is refused here and not at the insert.
+  .refine((text) => !text.includes('\0'), 'message holds U+0000')
   .refine((text) => Array.from(text).length <= MAX_MESSAGE_CODE_POINTS, 'message too long');
 
 /** A repeat carries no message, recipient or route: those are copied from our own record. */
