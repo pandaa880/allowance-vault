@@ -5,6 +5,8 @@ import { ROUTES } from './route.js';
 
 const MAX_MESSAGE_CODE_POINTS = 500;
 
+export const REQUEST_KINDS = ['message', 'repeat'] as const;
+
 const amount = z.string().transform((input, context) => {
   const parsed = parseAmount(input);
   if (parsed.ok) return parsed.value;

@@ -9,3 +9,8 @@ export { parsePolicy, type Policy, type PolicyRejection } from './domain/policy.
 export * from './domain/reasons.js';
 export { parseRequest, type PayoutRequest, type RequestRejection } from './domain/request.js';
 export { ROUTES, type Route } from './domain/route.js';
+export type * from './application/ports.js';
+export { parseMember, type MemberInput, type MemberRejection } from './domain/member.js';
+export * from './domain/proposal.js';
+export { migrateAgent } from './infrastructure/pg/migrate.js';
+export { PgAgentStore, type PgAgentStoreOptions } from './infrastructure/pg/pg-agent-store.js';

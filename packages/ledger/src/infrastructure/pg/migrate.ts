@@ -11,8 +11,8 @@ const MIGRATION_LOCK = [7265, 1] as const;
 const MIGRATION_LOCK_TIMEOUT = '3s';
 
 /** One migration file in its own transaction: the DDL, the lock timeout and the record commit together. */
-async function applyMigration(client: PoolClient, file: string): Promise<void> {
-  const sql = await readFile(new URL(file, MIGRATIONS_DIR), 'utf8');
+async function applyMigration(client: PoolClient, directory: URL, file: string): Promise<void> {
+  const sql = await readFile(new URL(file, directory), 'utf8');
   try {
     await client.query(migrationQueries.begin);
     await client.query(migrationQueries.setLockTimeout, [MIGRATION_LOCK_TIMEOUT]);
@@ -28,6 +28,11 @@ async function applyMigration(client: PoolClient, file: string): Promise<void> {
 export interface MigrateOptions {
   /** Longest to wait for another migrator to finish before giving up (default 30s). */
   readonly lockWaitTimeout?: string;
+  /**
+   * Where the `.sql` files are, ending in `/` (default: the ledger's own). Every package records
+   * into one table, so file names must be unique across packages.
+   */
+  readonly directory?: URL;
 }
 
 /**
@@ -36,7 +41,7 @@ export interface MigrateOptions {
  */
 export async function migrate(
   pool: Pick<Pool, 'connect'>,
-  { lockWaitTimeout = '30s' }: MigrateOptions = {},
+  { lockWaitTimeout = '30s', directory = MIGRATIONS_DIR }: MigrateOptions = {},
 ): Promise<string[]> {
   const client = await pool.connect();
   const applied: string[] = [];
@@ -48,10 +53,10 @@ export async function migrate(
     const done = new Set(
       parseNameRows((await client.query(migrationQueries.listApplied)).rows).map((r) => r.name),
     );
-    const files = (await readdir(MIGRATIONS_DIR)).filter((f) => f.endsWith('.sql')).toSorted();
+    const files = (await readdir(directory)).filter((f) => f.endsWith('.sql')).toSorted();
     for (const file of files) {
       if (done.has(file)) continue;
-      await applyMigration(client, file);
+      await applyMigration(client, directory, file);
       applied.push(file);
     }
   } catch (error) {

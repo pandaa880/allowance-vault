@@ -13,7 +13,7 @@ const LETTER = /\p{L}/u;
 const words = (text: string): string[] =>
   (text.normalize('NFKC').match(WORD) ?? []).map((word) => word.toLowerCase());
 
-const hasHidden = (text: string): boolean =>
+export const hasHidden = (text: string): boolean =>
   HIDDEN.test(text) || HIDDEN.test(text.normalize('NFKC'));
 
 const namesOf = (member: Member): readonly string[] => [member.firstName, ...member.aliases];
