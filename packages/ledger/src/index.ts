@@ -57,7 +57,7 @@ export type { BoundQuote, ClaimFx, ConfirmedRate, FxTerms } from './domain/fx.js
 export * from './domain/journal.js';
 export * from './domain/result.js';
 export type { PgLedgerReaderOptions } from './infrastructure/pg/pg-ledger-reader.js';
-export { migrate } from './infrastructure/pg/migrate.js';
+export { migrate, type MigrateOptions } from './infrastructure/pg/migrate.js';
 export {
   createPgPool,
   PgLedgerRepository,

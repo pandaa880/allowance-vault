@@ -19,7 +19,8 @@ export const APPROVAL_REASONS = [
 ] as const;
 
 export type Reason = (typeof DENY_REASONS)[number] | (typeof APPROVAL_REASONS)[number];
-export type Verdict = 'auto' | 'needs_approval' | 'deny';
+export const VERDICTS = ['auto', 'needs_approval', 'deny'] as const;
+export type Verdict = (typeof VERDICTS)[number];
 
 const denies: ReadonlySet<Reason> = new Set(DENY_REASONS);
 
