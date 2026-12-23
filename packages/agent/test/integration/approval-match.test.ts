@@ -18,7 +18,6 @@ describe('an approval permits only what was shown', () => {
   it.each<[string, Partial<NewDecision>]>([
     ['recipient id', { recipient: { id: randomUUID(), name: 'Aarav' } }],
     ['recipient name', { recipient: { id: randomUUID(), name: 'Priya' } }],
-    ['route', { route: 'WALLET' }],
     ['period', { period: '2027-02' }],
     ['scope', { scope: 'period-2027-02' }],
     ['policy hash', { policyHash: 'b'.repeat(64) }],
@@ -27,10 +26,15 @@ describe('an approval permits only what was shown', () => {
     ['a reason never shown', { verdict: 'needs_approval', reasons: ['duplicate'] }],
   ])('refuses a changed %s', async (_field, extra) => {
     const { target, insert } = await approve(extra);
-    // A changed route is also refused for differing from the request's own route.
-    await expect(insert).rejects.toMatchObject(
-      extra.route ? { message: expect.stringContaining('route differs') } : REFUSED,
-    );
+    await expect(insert).rejects.toMatchObject(REFUSED);
+    expect(await statesOf(pool, target.proposalId)).toHaveLength(1);
+  });
+
+  it('refuses a changed route, already as a route the parent did not ask for', async () => {
+    const { target, insert } = await approve({ route: 'WALLET' });
+    await expect(insert).rejects.toMatchObject({
+      message: expect.stringContaining('route differs'),
+    });
     expect(await statesOf(pool, target.proposalId)).toHaveLength(1);
   });
 
