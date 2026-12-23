@@ -1,9 +1,14 @@
 import { z } from 'zod';
-import type { Snapshot, StoredDecision, StoredProposal } from '../../application/ports.js';
+import type {
+  ProposalHistory,
+  Snapshot,
+  StoredDecision,
+  StoredProposal,
+} from '../../application/ports.js';
 import type { Member } from '../../domain/facts.js';
 import { currentMember } from '../../domain/member.js';
 import { parsePolicy, type Policy } from '../../domain/policy.js';
-import { DECISION_STATES } from '../../domain/proposal.js';
+import { ATTEMPT_OUTCOMES, DECISION_STATES } from '../../domain/proposal.js';
 import { APPROVAL_REASONS, DENY_REASONS, VERDICTS } from '../../domain/reasons.js';
 import { ROUTES } from '../../domain/route.js';
 
@@ -142,7 +147,9 @@ const snapshotRow = z.object({
       .object({
         version: z.number().int().positive(),
         policy: z.unknown().transform(parseStoredPolicy),
+        first_saved_at_ms: unixMs,
       })
+      .transform(({ first_saved_at_ms: firstSavedAt, ...rest }) => ({ ...rest, firstSavedAt }))
       .nullable(),
     proposals: z.array(proposalRow),
   }),
@@ -156,6 +163,32 @@ export function parseSnapshotRows(rows: unknown): Snapshot {
   const { proposals, ...rest } = row.snapshot;
   return { ...rest, proposals: proposals.map(({ requestHash: _hash, ...proposal }) => proposal) };
 }
+
+const historyRow = z.object({
+  history: z.object({
+    attempts: z.array(
+      z
+        .object({
+          proposal_id: z.string(),
+          attempt: z.number().int().positive(),
+          model_id: z.string(),
+          outcome: z.enum(ATTEMPT_OUTCOMES),
+          response: z.string().nullable(),
+        })
+        .transform((r) => ({
+          proposalId: r.proposal_id,
+          attempt: r.attempt,
+          modelId: r.model_id,
+          outcome: r.outcome,
+          response: r.response,
+        })),
+    ),
+    decisions: z.array(decisionRow),
+  }),
+});
+
+export const parseHistoryRows = (rows: unknown): ProposalHistory | undefined =>
+  z.array(historyRow).parse(rows)[0]?.history;
 
 export const parseSeqRows = (rows: unknown) =>
   z.tuple([z.object({ seq: z.number().int().positive() })]).parse(rows)[0].seq;

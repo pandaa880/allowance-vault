@@ -4,6 +4,7 @@ import type {
   ClaimTransitionRow,
   PostSettlementAdjustment,
 } from '../domain/claims.js';
+import type { ClaimState } from '../domain/claim-lifecycle.js';
 import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../domain/fx.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
@@ -110,6 +111,32 @@ export interface ClaimFactsQuery {
   /** Also read every claim with a payout booked in `[bookedFrom, bookedTo)`, unix ms. */
   readonly bookedFrom: number;
   readonly bookedTo: number;
+}
+
+export interface PeriodFactsQuery {
+  /** The period scope whose unused cap is wanted. */
+  readonly scope: string;
+  /** Claims to read; ids the ledger never opened are left out of the answer. */
+  readonly claimIds: readonly string[];
+}
+
+export interface ClaimCapFact {
+  readonly claimId: string;
+  readonly state: ClaimState;
+  /** A reserve was posted, so the scope's unused cap already accounts for this claim. */
+  readonly hasReserve: boolean;
+  /** Money came back: a `reversed` claim, or a refund booked on a `settled` one. */
+  readonly reversed: boolean;
+}
+
+export interface PeriodFacts {
+  readonly unused: bigint;
+  readonly claims: readonly ClaimCapFact[];
+}
+
+/** Read-only: what a caller deciding on a new claim needs, from one database snapshot. */
+export interface PeriodFactsReader {
+  periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts>;
 }
 
 /** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */

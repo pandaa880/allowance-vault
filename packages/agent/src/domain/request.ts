@@ -19,6 +19,8 @@ const message = z
   .refine((text) => text.trim() !== '', 'blank message')
   // Postgres cannot store it, so the request is refused here and not at the insert.
   .refine((text) => !text.includes('\0'), 'message holds U+0000')
+  // With the `u` flag this matches only half of a surrogate pair on its own.
+  .refine((text) => !/\p{Surrogate}/u.test(text), 'message holds a lone surrogate')
   .refine((text) => Array.from(text).length <= MAX_MESSAGE_CODE_POINTS, 'message too long');
 
 /** A repeat carries no message, recipient or route: those are copied from our own record. */

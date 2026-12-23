@@ -204,6 +204,17 @@ export const ledgerQueries = {
     FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[])
     ORDER BY claim_id, seq DESC`,
 
+  /** $1 claim ids. Whether a reserve was ever posted and whether a refund was booked. A claim with
+   * no postings has no row. */
+  claimReserveAndRefund: `SELECT t.claim_id::text AS claim_id,
+      bool_or(a.kind = 'reserved' AND e.direction = 'debit') AS has_reserve,
+      bool_or(t.kind = 'refund') AS refunded
+    FROM ledger.transactions t
+    JOIN ledger.journal_entries e ON e.txn_id = t.id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = ANY($1::uuid[])
+    GROUP BY t.claim_id`,
+
   /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
    * without a key must reach the row parser and fail, not disappear. */
   claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,

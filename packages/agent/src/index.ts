@@ -16,3 +16,15 @@ export { migrateAgent } from './infrastructure/pg/migrate.js';
 export { PgAgentStore, type PgAgentStoreOptions } from './infrastructure/pg/pg-agent-store.js';
 export { ID_PATTERN, InvalidIdentifier } from './domain/ids.js';
 export { AgentDatabaseError } from './infrastructure/pg/database.js';
+export * from './application/service.js';
+export type {
+  ApprovalRefusal,
+  ProposalReply,
+  ProposalView,
+  Receipt,
+  SweepReport,
+} from './application/proposals.js';
+export type { ResumeReport, StartOutcome } from './application/payout-starts.js';
+export type { SettingsInput } from './application/settings.js';
+export { MAX_SENDER_ID_LENGTH, PERIOD_MS, periodAt, scopeOf } from './domain/period.js';
+export { createTemporalPayoutStarter } from './infrastructure/temporal-starter.js';
