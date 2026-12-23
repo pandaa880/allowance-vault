@@ -76,9 +76,9 @@ model picked. No name, two names, another name, a word that mixes scripts, or an
 character (bidirectional overrides and zero-width characters included) means `needs_approval`.
 Every kind of combining mark counts as part of a word, spacing
 vowel signs in Indic scripts included. Control and format characters are looked for both before and
-after normalisation. Words are also compared by their lookalike form (Unicode confusables, UTS #39),
-with and without ignoring case: a word that only looks like a member's name, such as one typed in
-Cyrillic letters, also means `needs_approval`. It reads names only, never amounts.
+after normalisation. A letter in a script that no member name or alias uses, such as a Cyrillic word
+among Latin names, also means `needs_approval`. There is no confusables table, so look-alikes within
+one script ("l" and "I") are not caught. It reads names only, never amounts.
 
 **What the facts count.** Each claim once, by claim id. A claim the ledger shows as `failed` is not
 counted; that covers a refused reserve, a declined or expired hold and a failed payout. A
