@@ -47,10 +47,12 @@ id with the same content returns the stored proposal; with other content it is a
 ### The gate
 A pure function of the answer, the request, facts from our own records, the current time and a
 versioned policy. The policy hash covers the gate and name-check version, the limits, the time
-windows, the enabled routes and the confirmed rate. It collects every reason; `deny` wins over `needs_approval`. Reading the facts,
-running the gate and writing the result happen in one database transaction under the sender's lock,
-reading the ledger and the proposals from one snapshot (`REPEATABLE READ`), because the workflow does
-not take that lock. "Reserved" means the ledger's claim status says so.
+windows, the enabled routes and the confirmed rate. It collects every reason; `deny` wins over `needs_approval`. 
+**Writing a decision** is one `READ COMMITTED` transaction. It takes the sender's lock first, and
+only then reads: one statement reads the ledger and the proposals, so they share a snapshot taken
+after the lock. The workflow does not take this lock. Times come from `clock_timestamp()` read after
+the lock. The database also allows one `permitted` decision per proposal and one proposal per claim
+id, so a locking mistake fails loudly and pays once.
 
 - `deny`: not a payout request, recipient unknown, removed or `none`, route not available, no
   confirmed exchange rate for a `PARTNER` payout, over the period's unused cap, or a model failure.
@@ -69,12 +71,13 @@ model picked. No name, two names, another name, a word that mixes scripts, or an
 character (bidirectional overrides and zero-width characters included) means `needs_approval`.
 Combining marks count as part of a word. It reads names only, never amounts.
 
-**What the facts count.** Each claim once, by claim id, whether it is a `permitted` proposal or a
-claim in the ledger. A claim the ledger shows as failed or declined is not counted. A `permitted`
-proposal counts for as long as the ledger shows neither. Until the ledger has reserved it, the gate
-subtracts it from the unused cap itself, in the period stored on the proposal. A reversed payout
-gives cap back only as the ledger does (ADR 0012), still counts towards the automatic totals and the
-duplicate check, and does not count as an earlier paid payout.
+**What the facts count.** Each claim once, by claim id. A claim the ledger shows as `failed` is not
+counted; that covers a refused reserve, a declined or expired hold and a failed payout. A
+`permitted` proposal counts while the ledger does not show it `failed`. The gate subtracts it from
+the unused cap itself, in its stored period, only while the ledger has no reserve entry for its claim
+id; after that the ledger's figure already includes it. A reversed payout gives cap back only as the
+ledger does (ADR 0012), still counts towards the automatic totals and the duplicate check, and does
+not count as an earlier paid payout.
 
 ### Repeat a past payment
 The parent may pick an earlier paid, unreversed payment of their own instead of writing a message.
@@ -89,6 +92,12 @@ The parent sets one confirmed rate in settings. It is part of the policy, stored
 it becomes `permitted`, and given to the payout workflow. A quote more than 1% worse holds the claim
 and the existing reconfirm step handles it (ADR 0014); reconfirming changes that claim, not the
 setting.
+
+**Every answer is stored.** A request refused by the early checks is stored under its request id
+with a `denied` decision before the reply, under the same lock, so sending it again cannot later
+succeed. A repeat naming a payment that is missing, not this sender's, or not paid and unreversed is
+stored the same way, and reveals nothing about that payment. Renaming a member keeps the old names
+for the name check.
 
 ## States
 
@@ -110,7 +119,8 @@ stateDiagram-v2
 - **One lock per sender**, held in the database, around reading facts, deciding and writing. A late
   model answer cannot overwrite a `denied` request. A `received` request has a deadline longer
   than both model attempts together. A timer, or a retry of the same request, denies it after that;
-  a model answer arriving later is checked against the deadline and dropped.
+  the timer works from the stored rows, so a restart does not lose it. A model answer arriving later is
+  dropped and the `denied` decision is stored.
 - **A claim id exists only from `permitted`.** `permitted`, `denied` and `closed` are final.
 - **The decision is stored before the payout starts**, and only a `permitted` proposal starts one.
   Claim, amount, period and rate are read from the stored proposal. The workflow id comes from the
@@ -121,9 +131,9 @@ stateDiagram-v2
   can race a payout.
 - **Approval** names the newest decision, so it covers exactly the reasons, period, recipient,
   amount and route the parent saw. It is refused if that decision is no longer the newest, if the
-  policy changed, or 24 hours after the proposal's first decision; a later decision does not restart
+  policy or the recipient's name changed, or 24 hours after the proposal's first decision; a later decision does not restart
   that clock. Rejection and expiry are stored as decisions too. A `deny` on the re-run is stored and final. A new reason,
-  period or policy is stored as a new decision, and the parent approves that one. These are saved even
+  period, policy or name is stored as a new decision, and the parent approves that one. These are saved even
   though the call reports a refusal. A second click therefore
   cannot accept something unseen. The decision keeps the recipient's name as shown; the screen shows
   name, amount and route apart from the message, with hidden characters made visible.
@@ -151,7 +161,8 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
   out of workflow inputs. The demo family is invented.
 - Slice 2b has no login, so a receipt cannot prove who approved. The API listens on the loopback
   address only, checks Host and Origin on reads and writes, rejects a `null` origin, allows no
-  cross-origin access, accepts only JSON and escapes stored text when shown. Other programs on the
+  cross-origin access, accepts only JSON, escapes stored text when shown and forbids being framed (`frame-ancestors
+  'none'`). Approval, settings and member changes have the same guards. Other programs on the
   same machine are not stopped.
 
 ## What would change this
