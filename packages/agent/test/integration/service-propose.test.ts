@@ -29,8 +29,8 @@ describe('propose', () => {
         message: 'send Aarav money',
         amount: '222222',
         members: expect.arrayContaining([
-          { id: s.aarav, firstName: 'Aarav' },
-          { id: s.priya, firstName: 'Priya' },
+          { id: s.aarav, firstName: 'Aarav', aliases: [] },
+          { id: s.priya, firstName: 'Priya', aliases: [] },
         ]),
       },
     ]);

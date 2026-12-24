@@ -34,6 +34,7 @@ import type {
 import { invalidIdentifier, type InvalidIdentifierRejection } from './settings.js';
 
 export const DEFAULT_MODEL_TIMEOUT_MS = 20_000;
+export const MAX_MODEL_TIMEOUT_MS = 60_000;
 /** Added to both attempts' timeouts, so the deadline is longer than they are together. */
 const DEADLINE_MARGIN_MS = 5_000;
 /** How long after its first decision a proposal can still be approved. */
@@ -118,7 +119,9 @@ const modelInput = (
 ): ModelInput => ({
   message: request.message,
   amount: request.amount.toString(),
-  members: members.filter((m) => !m.removed).map(({ id, firstName }) => ({ id, firstName })),
+  members: members
+    .filter((m) => !m.removed)
+    .map(({ id, firstName, aliases }) => ({ id, firstName, aliases })),
 });
 
 /** The first lock: stores the request, and decides whatever needs no model. */
