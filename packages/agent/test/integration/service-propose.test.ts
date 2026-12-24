@@ -36,6 +36,21 @@ describe('propose', () => {
     ]);
   });
 
+  it('the model gets the other names and old names of a member, and no removed member', async () => {
+    const s = await sender();
+    const save = async (id: string, firstName: string, aliases: string[], removed: boolean) => {
+      const saved = await s.service.saveMember(s.senderId, { id, firstName, aliases, removed });
+      expect(saved.ok).toBe(true);
+    };
+    await save(s.aarav, 'Aru', ['Beta'], false);
+    await save(s.priya, 'Priya', [], true);
+    await s.submit(s.message(222_222n));
+    const [asked] = s.model.calls;
+    expect(asked?.members.map((m) => [m.id, m.firstName, m.aliases.toSorted()])).toEqual([
+      [s.aarav, 'Aru', ['Aarav', 'Beta']],
+    ]);
+  });
+
   it('S1 the decision is committed before the starter is called', async () => {
     const s = await sender();
     const claim = await s.paid();

@@ -52,6 +52,12 @@ describe('the replay model', () => {
   });
 
   const body = requestBody('deepseek-flash', input);
+
+  it('R3 the key is the hash of the body the live adapter sends', async () => {
+    const model = createReplayModel([recorded('{}', keyOfBody(body))]);
+    expect((await model.ask(input, signal)).response).toBe('{}');
+  });
+
   it.each([
     ['prompt text', body.replace('You classify', 'You sort')],
     ['model name', requestBody('deepseek-v4-pro', input)],

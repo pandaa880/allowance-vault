@@ -44,8 +44,9 @@ export function createReplayModel(
 ): ModelPort {
   const unused = new Map<string, Recording[]>();
   for (const one of recorded) {
-    const queue = unused.get(one.key) ?? [];
-    unused.set(one.key, [...queue, one]);
+    const queue = unused.get(one.key);
+    if (queue) queue.push(one);
+    else unused.set(one.key, [one]);
   }
   return {
     async ask(input) {

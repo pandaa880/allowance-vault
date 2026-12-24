@@ -66,6 +66,13 @@ describe('the service with the live adapter', () => {
     expect(s.starter.calls).toEqual([]);
   });
 
+  it('M12 an escaped NUL in the recipient is a stored denial, not a database error', async () => {
+    const { s, result, attempts } = await live(() => reply(completionJson(answerJson('x\0'))));
+    expect(result).toMatchObject({ state: 'denied', claimId: null });
+    expect(attempts).not.toEqual([]);
+    expect(s.starter.calls).toEqual([]);
+  });
+
   it.each(['{"intent":"\0"}', 'half \ud800'])(
     'M12 content Postgres cannot store is a stored model failure: %j',
     async (content) => {

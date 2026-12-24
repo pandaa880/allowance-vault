@@ -144,6 +144,13 @@ describe('the reply', () => {
     expect(written).toBeGreaterThan(MAX_REPLY_BYTES);
   });
 
+  it('M8 takes a body of exactly 64 KiB, and not one byte more', async () => {
+    const body = completionJson('{}');
+    const padding = ' '.repeat(65_536 - body.length);
+    expect((await answerOf(padding + body)).response).toBe('{}');
+    await rejection(answerOf(` ${padding}${body}`));
+  });
+
   it('M8 rejects a huge body that is otherwise a good answer', async () => {
     const failed = rejection(answerOf(completionJson(' '.repeat(MAX_REPLY_BYTES))));
     await expect(failed).resolves.toBeInstanceOf(ModelRequestFailed);
