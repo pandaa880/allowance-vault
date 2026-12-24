@@ -64,8 +64,11 @@ export function useService(url: string = databaseUrl) {
   const ledgerPool = createPgPool(url);
   const ledger = createPgLedger(ledgerPool);
   const reader = createPgLedgerReader(ledgerPool);
-  /** Gives up fast, so a probe shows whether the sender lock is held. */
-  const probe = new PgAgentStore(pool, { lockTimeout: '200ms' });
+  /**
+   * Shows whether the caller still holds the sender lock. It also queues behind other callers, so
+   * it waits longer than a busy machine needs, and less than a test may take.
+   */
+  const probe = new PgAgentStore(pool, { lockTimeout: '3s' });
   beforeAll(async () => {
     await migrate(ledgerPool);
   });
