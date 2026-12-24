@@ -17,12 +17,10 @@ enum Step {
     Disable,
     Undo,
     Apply(ChangeKind),
-    Resign,
-    CancelResignation,
     FinishResignation,
 }
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 8] = [
     Step::Tighten,
     Step::Disable,
     Step::Undo,
@@ -30,21 +28,18 @@ const STEPS: [Step; 10] = [
     Step::Apply(ChangeKind::Route),
     Step::Apply(ChangeKind::Guardian),
     Step::Apply(ChangeKind::WithdrawalWallet),
-    Step::Resign,
-    Step::CancelResignation,
     Step::FinishResignation,
 ];
 
 /// Does what has to happen before the claim, so the step itself comes after it.
 fn prepare(world: &mut World, p: &Party, step: Step) {
     match step {
-        Step::Tighten | Step::Disable | Step::Resign => {}
+        Step::Tighten | Step::Disable => {}
         Step::Undo => drop(world.tighten(p, lower_cap(CAP - 10)).unwrap()),
         Step::Apply(kind) => {
             world.queue(p, kind);
             world.advance(delay_of(kind));
         }
-        Step::CancelResignation => drop(world.resign(p).unwrap()),
         Step::FinishResignation => {
             world.resign(p).unwrap();
             world.advance(LONG_DELAY_SECONDS - 1);
@@ -67,8 +62,6 @@ fn run(world: &mut World, p: &mut Party, step: Step) {
             ));
         }
         Step::Apply(_) => drop(world.apply(p).unwrap()),
-        Step::Resign => drop(world.resign(p).unwrap()),
-        Step::CancelResignation => drop(world.cancel_resignation(p).unwrap()),
         Step::FinishResignation => {
             world.advance(1);
             drop(world.finish_resignation(p).unwrap());
@@ -122,6 +115,21 @@ fn an_approved_claim_dies_with_every_change() {
     for step in STEPS {
         claim_dies(SMALL, step);
     }
+}
+
+#[test]
+fn a_guardian_cannot_kill_claims_by_resigning_and_taking_it_back() {
+    let mut world = World::with_config();
+    let p = world.party();
+    let small = world.requested(&p, PARTNER, SMALL);
+    world.resign(&p).unwrap();
+    world.cancel_resignation(&p).unwrap();
+    world.resign(&p).unwrap();
+    world.capture(&p, small).unwrap();
+    // Still the guardian until the leave date.
+    let large = world.requested(&p, PARTNER, LARGE);
+    world.cancel_resignation(&p).unwrap();
+    world.approve(&p, large).unwrap();
 }
 
 #[test]

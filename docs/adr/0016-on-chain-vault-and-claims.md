@@ -125,6 +125,7 @@ Our indexer applies the first check too, so a fake allowance never starts a work
   may have been switched off for being compromised.
   A later tightening within those 7 days neither restarts them nor replaces what the undo restores. After they end, or after an undo, the next tightening starts fresh. Any queued change that applies ends the undo, so a new guardian cannot use one from before their time.
 - Every change, the undo included, raises the rules version. It never goes back, so a claim that became unusable stays so.
+  A resignation raises it only when the guardian actually leaves. Otherwise a guardian could stop every claim by resigning and taking it back.
 
 ### Getting money out
 - The sender can withdraw at any time, in any state, also while paused, but only to the registered withdrawal account.

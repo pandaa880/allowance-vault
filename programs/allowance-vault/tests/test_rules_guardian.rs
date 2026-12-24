@@ -24,7 +24,7 @@ fn the_guardian_leaves_after_the_notice_and_anyone_can_finish() {
     world.resign(&p).unwrap();
     let a = world.allowance(&p.f);
     assert_eq!(a.guardian_leave_at, Some(NOW + NOTICE));
-    assert_eq!(a.rules_version, 2);
+    assert_eq!(a.rules_version, 1);
     assert_vault_error(world.resign(&p), VaultError::AlreadyResigning);
     world.advance(NOTICE - 1);
     assert_vault_error(world.finish_resignation(&p), VaultError::ResignationNotDue);
@@ -32,7 +32,7 @@ fn the_guardian_leaves_after_the_notice_and_anyone_can_finish() {
     world.finish_resignation(&p).unwrap();
     let a = world.allowance(&p.f);
     assert_eq!((a.guardian, a.guardian_leave_at), (None, None));
-    assert_eq!(a.rules_version, 3);
+    assert_eq!(a.rules_version, 2);
     assert_vault_error(world.finish_resignation(&p), VaultError::NotResigning);
 }
 
@@ -44,7 +44,7 @@ fn only_the_guardian_can_take_the_notice_back() {
     world.advance(NOTICE - 1);
     world.cancel_resignation(&p).unwrap();
     let a = world.allowance(&p.f);
-    assert_eq!((a.guardian_leave_at, a.rules_version), (None, 3));
+    assert_eq!((a.guardian_leave_at, a.rules_version), (None, 1));
     assert_eq!(a.guardian, Some(p.guardian.pubkey()));
 }
 

@@ -50,8 +50,9 @@ pub fn handle_resign(ctx: Context<Resign>) -> Result<()> {
         VaultError::AlreadyResigning
     );
     let leave_at = after(now, LONG_DELAY_SECONDS)?;
+    // The rules version stays: nobody has left yet, and otherwise a guardian could kill every
+    // waiting claim, small ones too, by resigning and taking it back.
     allowance.guardian_leave_at = Some(leave_at);
-    raise_version(allowance)?;
 
     emit_cpi!(GuardianResigning {
         allowance: allowance.key(),
@@ -74,7 +75,6 @@ pub fn handle_cancel_resignation(ctx: Context<Resign>) -> Result<()> {
         VaultError::NotResigning
     );
     allowance.guardian_leave_at = None;
-    raise_version(allowance)?;
 
     emit_cpi!(ResignationCancelled {
         allowance: allowance.key(),

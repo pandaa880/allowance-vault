@@ -110,13 +110,13 @@ fn resignation_events() {
     let guardian = p.guardian.pubkey();
     let e: GuardianResigning = event(&world.resign(&p).unwrap());
     assert_eq!((e.guardian, e.leave_at), (guardian, NOW + LONG));
-    assert_eq!(e.rules_version, 2);
+    assert_eq!(e.rules_version, 1);
     let e: ResignationCancelled = event(&world.cancel_resignation(&p).unwrap());
-    assert_eq!((e.guardian, e.rules_version), (guardian, 3));
+    assert_eq!((e.guardian, e.rules_version), (guardian, 1));
     world.resign(&p).unwrap();
     world.advance(LONG);
     let e: GuardianLeft = event(&world.finish_resignation(&p).unwrap());
-    assert_eq!((e.guardian, e.rules_version), (guardian, 5));
+    assert_eq!((e.guardian, e.rules_version), (guardian, 2));
     assert_eq!(e.allowance, p.f.allowance);
 }
 

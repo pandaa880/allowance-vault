@@ -147,7 +147,7 @@ pub fn guardian_delay(allowance: &Allowance) -> i64 {
 }
 
 /// # Errors
-/// Fails if a change of this kind is not the one queued.
+/// Fails before the change is due.
 pub fn require_due(pending: &PendingChange, now: i64) -> Result<()> {
     require!(now >= pending.applies_at, VaultError::ChangeNotDue);
     Ok(())
