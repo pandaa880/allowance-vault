@@ -29,15 +29,16 @@ docker compose up -d --wait
 pnpm --filter @allowance-vault/agent drive
 ```
 
-About 20 seconds. It exits 0 and prints `DRIVE PASSED`, or names each failed check. It covers:
+About 40 seconds. It exits 0 and prints `DRIVE PASSED`, or names each failed check. It covers:
 
 1. The partner takes the money and the reply is lost: still one payout, and the books match.
 2. Approve by CLI, pay by the worker: one payout, and a second approve or start is refused.
 3. One base unit over the cap: denied, nothing paid.
+4. Above the automatic limit: waits for approval, even for someone paid before.
 
 ## 3. Exercise what you changed
 
-The drive covers only those three paths. Pick the row for your change and look at the behaviour
+The drive covers only those four paths. Pick the row for your change and look at the behaviour
 itself:
 
 | Changed | Also do |

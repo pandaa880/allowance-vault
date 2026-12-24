@@ -26,7 +26,7 @@ import { scopeOf } from '../../src/domain/period.js';
 import { migrateAgent } from '../../src/infrastructure/pg/migrate.js';
 import { PgAgentStore } from '../../src/infrastructure/pg/pg-agent-store.js';
 import { createTemporalPayoutStarter } from '../../src/infrastructure/temporal-starter.js';
-import { databaseUrl, databaseUrlFor } from '../support/db.js';
+import { assertLocalDatabase, databaseUrl, databaseUrlFor } from '../support/db.js';
 import { runCli, startWorker } from '../support/processes.js';
 import { admin } from '../support/sql.js';
 
@@ -38,6 +38,13 @@ const FUNDED = 10_000_000n;
 const AUTOMATIC_LIMIT = 1_000_000n;
 /** Longer than the worker's first poll (10 s) after a lost reply. */
 const PAID_WITHIN_MS = 60_000;
+/** A payout nobody should have started needs time to show up before we can say there is none. */
+const SETTLE_MS = 3_000;
+
+/** Ctrl-C or `kill` ends the next wait, so what was started is still cleaned up. */
+const stop = new AbortController();
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
+const pause = (ms: number) => delay(ms, undefined, { signal: stop.signal });
 
 const say = (line: string): void => void process.stdout.write(`${line}\n`);
 
@@ -63,10 +70,7 @@ type Cleanup = (work: () => Promise<unknown>) => void;
 
 /** Everything the worker and the CLI need, on this machine only. */
 async function startStack(onExit: Cleanup) {
-  const { hostname } = new URL(databaseUrl);
-  if (!['127.0.0.1', 'localhost'].includes(hostname)) {
-    throw new Error('DATABASE_URL must point at this machine');
-  }
+  assertLocalDatabase(databaseUrl);
   const name = `agent_drive_${randomUUID().replaceAll('-', '')}`;
   const url = databaseUrlFor(name);
   const server = createPgPool(databaseUrl);
@@ -98,7 +102,7 @@ async function startScenario(stack: Stack, fault: TimeoutFault, onExit: Cleanup)
     TEMPORAL_NAMESPACE: stack.temporal.namespace ?? 'default',
   };
   const worker = await startWorker(env);
-  onExit(() => worker.stop());
+  onExit(async () => check('the worker stops cleanly', await worker.stop(), 0));
 
   const senderId = `drive-${randomUUID()}`;
   const memberId = randomUUID();
@@ -169,7 +173,7 @@ async function statesUntilPaid({ cli }: Scenario, claimId: string): Promise<stri
     const state = listed.parse(JSON.parse(stdout)).find((c) => c.claimId === claimId)?.state;
     if (state !== undefined && state !== seen.at(-1)) seen.push(state);
     if (state === 'paid') break;
-    await delay(250);
+    await pause(250);
   }
   return seen;
 }
@@ -178,6 +182,12 @@ async function statesUntilPaid({ cli }: Scenario, claimId: string): Promise<stri
 async function payOnce(s: Scenario, amount: bigint): Promise<string[]> {
   const waiting = await s.propose(amount);
   check('a first payout waits for approval', waiting.state, 'awaiting_approval');
+  await pause(SETTLE_MS);
+  check(
+    'no claim exists before approval',
+    (await s.cli('claims', '--format', 'json')).stdout,
+    '[]\n',
+  );
   check('nothing is paid before approval', (await s.partner.store.listPayouts()).length, 0);
 
   const target = ['--proposal', waiting.proposalId];
@@ -189,8 +199,14 @@ async function payOnce(s: Scenario, amount: bigint): Promise<string[]> {
   say(`  states shown by the CLI: ${states.join(' -> ')}`);
   check('the claim ends paid', states.at(-1), 'paid');
 
-  check('a second approve is refused', (await s.cli('approve', ...approval)).code, 1);
-  check('a second start is refused', (await s.cli('start', ...target)).code, 1);
+  const refusal = async (...args: [string, ...string[]]) => (await s.cli(...args)).stderr.trim();
+  check(
+    'a second approve is refused',
+    await refusal('approve', ...approval),
+    'refused: NotWaiting',
+  );
+  check('a second start is refused', await refusal('start', ...target), 'refused: NotStartable');
+  await pause(SETTLE_MS);
   const payouts = await s.partner.store.listPayouts();
   check(
     'the partner paid this claim once, for this amount',
@@ -221,7 +237,7 @@ async function hold(s: Scenario): Promise<void> {
   say(`${run} receipt ${target}`);
   say(`${run} approve ${target} --decision ${waiting.decisionId}`);
   say(`\nStop with Ctrl-C or: kill ${process.pid}`);
-  await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
+  if (!stop.signal.aborted) await once(stop.signal, 'abort');
 }
 
 /** Runs `work`, then undoes what it registered, newest first. A failed undo fails the drive. */
@@ -251,17 +267,30 @@ async function main(): Promise<void> {
       const states = await payOnce(lost, 456_789n);
       check('the outcome was unknown for a while', states.includes('payout_unknown'), true);
     });
+    // An unfinished payout would be picked up by the next worker and blur what it shows.
+    if (failures > 0) return;
 
     say('\n2. Approve and pay');
     const normal = await startScenario(stack, NO_FAULT, onExit);
     await payOnce(normal, 345_678n);
 
     say('\n3. One base unit over what is left of the cap');
-    const { unused } = await normal.ledger.periodSummary(normal.scope);
+    const before = await normal.ledger.periodSummary(normal.scope);
+    const { unused } = before;
     const denied = await normal.propose(unused + 1n);
     check('it is denied', [denied.state, denied.claimId], ['denied', null]);
     check('the reason names the cap', denied.reasons.includes('over_cap'), true);
+    await pause(SETTLE_MS);
     check('the partner saw no new payout', (await normal.partner.store.listPayouts()).length, 1);
+    check('the books did not move', await normal.ledger.periodSummary(normal.scope), before);
+
+    say('\n4. Above the automatic limit, to someone paid before');
+    const large = await normal.propose(AUTOMATIC_LIMIT + 1n);
+    check(
+      'it waits for approval',
+      [large.state, large.reasons],
+      ['awaiting_approval', ['over_payout_limit']],
+    );
 
     if (values.hold && failures === 0) await hold(normal);
   });
