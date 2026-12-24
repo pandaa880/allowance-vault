@@ -41,6 +41,15 @@ The worker pays claims, and every 60 s it closes what ran out of time and retrie
 It and the CLI have no model, so there is no `propose` command yet. `claims` exits 2 when it shows a
 stuck claim. `approve` cannot record who approved: slice 2b has no login.
 
+To see it all work without setting anything up, run the drive. It needs only the test Postgres. It
+creates a database of its own, starts Temporal, the mock partner and the worker, pays claims
+through the CLI and checks the result. `--hold` keeps it running and prints the settings above.
+
+```sh
+docker compose up -d --wait
+pnpm --filter @allowance-vault/agent drive [--hold]
+```
+
 A claim is listed as stuck after 30 minutes in `requested`, `reserved` or `payout_unknown`, 30
 minutes past the end of an FX hold, or 15 minutes after being permitted if the ledger has never seen
 it.
