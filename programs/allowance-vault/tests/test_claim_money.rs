@@ -37,6 +37,10 @@ fn no_flow_creates_or_loses_usdc() {
     for (route, state) in flows {
         world.claim_in(&p, route, state);
         assert_eq!(accounted(&world, &p), total, "{route} {state:?}");
+        // The program's own count follows the vault, less what never went through `fund`.
+        let tracked = world.allowance(&p.f).tracked_funds;
+        let vault = world.token_balance(p.f.vault);
+        assert_eq!(tracked, vault - 17 * USDC, "{route} {state:?}");
     }
     world.withdraw(&p.f, 301 * USDC).unwrap();
     assert_eq!(accounted(&world, &p), total);
@@ -60,4 +64,47 @@ fn a_first_period_claim_refunded_late_leaves_exact_usage_and_funds() {
     assert_eq!(world.allowance(&p.f).period_used, 0);
     assert_eq!(world.allowance(&p.f).tracked_funds, FUNDED);
     assert_eq!(world.token_balance(ata(p.attester.pubkey(), p.f.mint)), 0);
+}
+
+#[test]
+fn a_claim_captured_in_the_next_period_still_counts_in_its_own() {
+    let mut world = World::with_config();
+    let p = world.party();
+    let boundary = p.f.args.period_anchor + 30 * DAY;
+    world.set_time(boundary - 10);
+    let old = world.requested(&p, PARTNER, 110 * USDC);
+    world.set_time(boundary + 10);
+    world.capture(&p, old).unwrap();
+    assert_eq!(world.claim(&p, old).period_index, 0);
+    assert_eq!(world.allowance(&p.f).period_index, 0);
+
+    let new = world.requested(&p, PARTNER, 45 * USDC);
+    assert_eq!(world.claim(&p, new).period_index, 1);
+    world.refund(&p, old).unwrap();
+    assert_eq!(world.allowance(&p.f).period_used, 45 * USDC);
+}
+
+#[test]
+fn a_clock_that_steps_back_over_a_boundary_does_not_reopen_the_cap() {
+    let mut world = World::with_config();
+    let p = world.party();
+    let boundary = p.f.args.period_anchor + 30 * DAY;
+    world.set_time(boundary);
+    let first = world.requested(&p, PARTNER, CAP);
+    world.approve(&p, first).unwrap();
+    world.capture(&p, first).unwrap();
+
+    world.set_time(boundary - 5);
+    assert_vault_error(
+        world.request(&p, PARTNER, 1),
+        allowance_vault::VaultError::CapExceeded,
+    );
+    world.set_time(boundary);
+    assert_vault_error(
+        world.request(&p, PARTNER, 1),
+        allowance_vault::VaultError::CapExceeded,
+    );
+    world.set_time(boundary - 5);
+    world.refund(&p, first).unwrap();
+    assert_eq!(world.allowance(&p.f).period_used, 0);
 }

@@ -8,6 +8,7 @@ use allowance_vault::{
     CLAIM_LIFETIME_SECONDS as LIFE,
 };
 use anchor_lang::{AnchorDeserialize, Discriminator};
+use solana_signer::Signer;
 use support::*;
 
 const AMOUNT: u64 = 90 * USDC;
@@ -70,8 +71,10 @@ fn a_wallet_request_up_to_the_threshold_emits_requested_and_released() {
 fn approval_and_capture_emit_their_events() {
     let (mut world, p) = scene();
     let n = world.requested(&p, PARTNER, THRESHOLD + 1);
+    world.advance(LIFE - 1);
     let sent = world.approve(&p, n).unwrap();
     let e: ClaimApproved = event(&sent);
+    assert_eq!(e.expires_at, world.now() + LIFE);
     assert_eq!(e.number, n);
     assert_eq!(e.amount, THRESHOLD + 1);
     let sent = world.capture(&p, n).unwrap();
@@ -97,6 +100,7 @@ fn every_way_a_claim_ends_emits_its_event() {
     let n = world.requested(&p, PARTNER, AMOUNT);
     let e: ClaimCancelled = event(&world.cancel(&p, n).unwrap());
     assert_eq!((e.number, e.amount), (n, AMOUNT));
+    assert_eq!(e.canceller, p.f.sender.pubkey());
 
     let n = world.requested(&p, PARTNER, AMOUNT);
     world.advance(LIFE);

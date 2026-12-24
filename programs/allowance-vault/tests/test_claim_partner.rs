@@ -160,6 +160,15 @@ fn a_refund_needs_the_attesters_signature_over_its_own_tokens() {
     accounts.source = other_source;
     let ix = refund_ix(accounts);
     assert_vault_error(
+        world.send_as(&p, ix.clone(), &p.attester),
+        VaultError::RefundSourceNotAttesters,
+    );
+    // Permission to spend someone else's tokens is not enough either.
+    world.edit_token_account(other_source, |a| {
+        a.delegate = Some(p.attester.pubkey()).into();
+        a.delegated_amount = AMOUNT;
+    });
+    assert_vault_error(
         world.send_as(&p, ix, &p.attester),
         VaultError::RefundSourceNotAttesters,
     );

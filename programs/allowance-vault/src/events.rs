@@ -207,6 +207,8 @@ pub struct ClaimCancelled {
     pub number: u64,
     /// The claim's amount.
     pub amount: u64,
+    /// Who cleared it: a claimant, or anyone once the rules had changed.
+    pub canceller: Pubkey,
     /// When it happened.
     pub time: i64,
 }

@@ -45,7 +45,7 @@ pub fn require_attester(route: &Route, signer: Pubkey) -> Result<()> {
 /// Fails if the amount does not fit what is left of the cap.
 pub fn charge_cap(allowance: &mut Allowance, amount: u64, now: i64) -> Result<u64> {
     let current = current_period(allowance, now)?;
-    if current != allowance.period_index {
+    if current > allowance.period_index {
         allowance.period_index = current;
         allowance.period_used = 0;
     }
@@ -83,11 +83,18 @@ pub fn end_pending(
     state: ClaimState,
     now: i64,
 ) -> Result<()> {
+    require!(
+        allowance.pending_claim.map(|pending| pending.number) == Some(claim.number),
+        VaultError::WrongClaimState
+    );
     claim.state = state;
     allowance.pending_claim = None;
     give_back(allowance, claim, now)
 }
 
+/// The current period, never earlier than one already used: the cluster's clock may step back a
+/// little, and returning to the last period would empty its count and allow the cap twice.
 fn current_period(allowance: &Allowance, now: i64) -> Result<u64> {
-    period_index(now, allowance.period_anchor, allowance.period_length)
+    let index = period_index(now, allowance.period_anchor, allowance.period_length)?;
+    Ok(index.max(allowance.period_index))
 }

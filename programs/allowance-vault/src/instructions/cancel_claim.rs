@@ -54,6 +54,7 @@ pub fn handle_cancel_claim(ctx: Context<CancelClaim>) -> Result<()> {
         claim: ctx.accounts.claim.key(),
         number: ctx.accounts.claim.number,
         amount: ctx.accounts.claim.amount,
+        canceller,
         time: now,
     });
     Ok(())
