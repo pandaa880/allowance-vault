@@ -61,6 +61,23 @@ fn a_direct_transfer_adds_nothing_to_tracked_funds() {
 }
 
 #[test]
+fn funding_after_a_direct_transfer_counts_only_what_was_funded() {
+    let (mut world, f) = funded(100 * USDC);
+    world.send_directly(&f, 37 * USDC);
+    world.fund(&f, 11 * USDC).unwrap();
+    assert_eq!(world.allowance(&f).tracked_funds, 111 * USDC);
+    assert_eq!(world.token_balance(f.vault), 148 * USDC);
+}
+
+#[test]
+fn a_withdrawal_can_take_direct_and_tracked_funds_together() {
+    let (mut world, f) = funded(1_000 * USDC);
+    world.send_directly(&f, 600 * USDC);
+    world.withdraw(&f, 900 * USDC).unwrap();
+    assert_eq!(world.allowance(&f).tracked_funds, 700 * USDC);
+}
+
+#[test]
 fn a_withdrawal_takes_direct_transfers_first() {
     let (mut world, f) = funded(1_000 * USDC);
     world.send_directly(&f, 600 * USDC);
@@ -102,13 +119,16 @@ fn a_withdrawal_to_any_other_token_account_is_refused() {
     let (mut world, f) = funded(10 * USDC);
     // The sender's own account and a second account of the right wallet are refused alike.
     let other = ata(f.sender.pubkey(), f.mint);
-    let mut accounts = withdraw_accounts(&f);
-    accounts.destination = other;
-    let ix = withdraw_ix(accounts, USDC);
-    assert_vault_error(
-        world.send(&[ix], &[&f.sender]),
-        VaultError::WrongWithdrawalAccount,
-    );
+    for owner in [f.sender.pubkey(), f.wallet] {
+        world.edit_token_account(other, |a| a.owner = owner);
+        let mut accounts = withdraw_accounts(&f);
+        accounts.destination = other;
+        let ix = withdraw_ix(accounts, USDC);
+        assert_vault_error(
+            world.send(&[ix], &[&f.sender]),
+            VaultError::WrongWithdrawalAccount,
+        );
+    }
 }
 
 #[test]
@@ -303,6 +323,16 @@ fn the_reserve_pays_back_exactly_what_the_sender_asks() {
     assert_eq!(world.lamports(f.sender.pubkey()), before + 3_000_000 - fee);
     world.withdraw_rent(&f, RESERVE - 3_000_000).unwrap();
     assert_eq!(world.lamports(f.reserve), 0);
+}
+
+#[test]
+fn taking_everything_works_although_a_stranger_added_a_lamport() {
+    let mut world = World::new();
+    let f = world.created();
+    world.set_lamports(f.reserve, RESERVE + 1);
+    world.withdraw_rent(&f, None).unwrap();
+    assert_eq!(world.lamports(f.reserve), 0);
+    assert_vault_error(world.withdraw_rent(&f, None), VaultError::ZeroAmount);
 }
 
 #[test]

@@ -144,13 +144,15 @@ fn the_vault_cannot_be_a_destination() {
 }
 
 #[test]
-fn another_token_account_of_the_allowance_cannot_be_a_destination() {
+fn a_token_account_of_our_own_addresses_cannot_be_a_destination() {
     let (mut world, f, _) = setup();
-    let trapped = world.create_ata(f.allowance, f.mint);
-    assert_vault_error(
-        world.add_route(&f, 0, RouteKind::Wallet, trapped, None),
-        VaultError::DestinationOwnedByAllowance,
-    );
+    for own in [f.allowance, f.vault, f.reserve] {
+        let trapped = world.create_ata(own, f.mint);
+        assert_vault_error(
+            world.add_route(&f, 0, RouteKind::Wallet, trapped, None),
+            VaultError::DestinationOwnedByAllowance,
+        );
+    }
 }
 
 #[test]

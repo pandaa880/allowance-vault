@@ -32,12 +32,16 @@ pub struct AddInitialRoute<'info> {
     /// The allowance's vault, which no route may pay into.
     #[account(seeds = [VAULT_SEED, allowance.key().as_ref()], bump = allowance.bumps.vault)]
     pub vault: Box<Account<'info, TokenAccount>>,
+    /// The allowance's rent reserve, whose address no destination may belong to.
+    #[account(seeds = [RENT_SEED, allowance.key().as_ref()], bump = allowance.bumps.rent_reserve)]
+    pub rent_reserve: SystemAccount<'info>,
     /// Classic token account the route will pay into.
     #[account(
         constraint = destination.mint == allowance.mint @ VaultError::WrongMint,
         constraint = destination.key() != vault.key() @ VaultError::DestinationIsVault,
-        // Money in any other account the allowance owns could never be moved again.
-        constraint = destination.owner != allowance.key() @ VaultError::DestinationOwnedByAllowance,
+        // Money in any other account owned by one of our addresses could never be moved again.
+        constraint = ![allowance.key(), vault.key(), rent_reserve.key()].contains(&destination.owner)
+            @ VaultError::DestinationOwnedByAllowance,
     )]
     pub destination: Box<Account<'info, TokenAccount>>,
     /// The new route.

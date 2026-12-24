@@ -332,7 +332,7 @@ impl World {
         self.send(&[ix], &[&f.sender])
     }
 
-    pub fn withdraw_rent(&mut self, f: &Fixture, amount: u64) -> Sending {
+    pub fn withdraw_rent(&mut self, f: &Fixture, amount: impl Into<Option<u64>>) -> Sending {
         let ix = withdraw_rent_ix(withdraw_rent_accounts(f), amount);
         self.send(&[ix], &[&f.sender])
     }
@@ -389,6 +389,7 @@ pub fn add_route_accounts(
         sender: f.sender.pubkey(),
         allowance: f.allowance,
         vault: f.vault,
+        rent_reserve: f.reserve,
         destination,
         route: route_address(f.allowance, number),
         system_program: system_program::ID,
@@ -449,8 +450,16 @@ pub fn withdraw_rent_accounts(f: &Fixture) -> accounts::WithdrawRent {
     }
 }
 
-pub fn withdraw_rent_ix(accounts: accounts::WithdrawRent, amount: u64) -> Instruction {
-    build(accounts, instruction::WithdrawRent { amount })
+pub fn withdraw_rent_ix(
+    accounts: accounts::WithdrawRent,
+    amount: impl Into<Option<u64>>,
+) -> Instruction {
+    build(
+        accounts,
+        instruction::WithdrawRent {
+            amount: amount.into(),
+        },
+    )
 }
 
 /// The one event of type `T`, taken from the self-call and never from the logs.

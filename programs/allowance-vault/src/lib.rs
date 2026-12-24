@@ -46,7 +46,7 @@ pub mod allowance_vault {
     }
 
     /// Returns SOL from the rent reserve to the sender.
-    pub fn withdraw_rent(ctx: Context<WithdrawRent>, amount: u64) -> Result<()> {
+    pub fn withdraw_rent(ctx: Context<WithdrawRent>, amount: Option<u64>) -> Result<()> {
         handle_withdraw_rent(ctx, amount)
     }
 }

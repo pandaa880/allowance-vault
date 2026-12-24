@@ -32,13 +32,13 @@ pub struct WithdrawRent<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Returns `amount` lamports to the sender.
-pub fn handle_withdraw_rent(ctx: Context<WithdrawRent>, amount: u64) -> Result<()> {
+/// Returns `amount` lamports to the sender, or everything for `None`. A stranger can add a lamport
+/// just before, which would make an exact full amount leave dust and fail.
+pub fn handle_withdraw_rent(ctx: Context<WithdrawRent>, amount: Option<u64>) -> Result<()> {
+    let balance = ctx.accounts.rent_reserve.lamports();
+    let amount = amount.unwrap_or(balance);
     require!(amount > 0, VaultError::ZeroAmount);
-    let remaining = ctx
-        .accounts
-        .rent_reserve
-        .lamports()
+    let remaining = balance
         .checked_sub(amount)
         .ok_or(VaultError::InsufficientReserve)?;
     reserve::require_allowed_balance(remaining)?;

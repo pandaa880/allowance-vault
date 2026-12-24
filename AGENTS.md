@@ -9,8 +9,8 @@
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
 > **Status:** slices 1, 2 and 2b (off-chain payout path, webhooks, reversals, FX quote and hold,
-> reconciliation, property tests, plain-words requests) are released as `v0.3.0`. The program still contains Anchor's
-> template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
+> reconciliation, property tests, plain-words requests) are released as `v0.3.0`. Slice 3 is replacing Anchor's
+> template with the real program. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
 ## What this project is

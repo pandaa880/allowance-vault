@@ -26,6 +26,10 @@ pub const MAX_ROUTES: u8 = 16;
 
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 
+/// Which build this is, readable from the IDL. A demo build shortens waiting times to minutes.
+#[constant]
+pub const IS_DEMO: bool = cfg!(feature = "demo");
+
 /// Shortest period. A deployed program must say which build it is (ADR 0016).
 #[cfg(not(feature = "demo"))]
 pub const MIN_PERIOD_SECONDS: i64 = 30 * SECONDS_PER_DAY;
