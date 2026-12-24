@@ -17,18 +17,32 @@ fn funded(amount: u64) -> (World, Fixture) {
 fn funding_moves_usdc_and_raises_tracked_funds() {
     let mut world = World::new();
     let f = world.created();
+    world.fund(&f, 3 * USDC).unwrap();
     let (funder, source) = world.funder(&f, 500 * USDC);
     let ix = fund_ix(fund_accounts(&f, funder.pubkey(), source), 320 * USDC);
     world.send(&[ix], &[&funder]).unwrap();
 
     assert_eq!(world.token_balance(source), 180 * USDC);
-    assert_eq!(world.token_balance(f.vault), 320 * USDC);
+    assert_eq!(world.token_balance(f.vault), 323 * USDC);
     let state = world.allowance(&f);
-    assert_eq!(state.tracked_funds, 320 * USDC);
+    assert_eq!(state.tracked_funds, 323 * USDC);
     assert!(state.ever_funded);
 
     world.fund(&f, 7 * USDC).unwrap();
-    assert_eq!(world.allowance(&f).tracked_funds, 327 * USDC);
+    assert_eq!(world.allowance(&f).tracked_funds, 330 * USDC);
+}
+
+#[test]
+fn a_stranger_cannot_make_the_first_funding() {
+    let mut world = World::new();
+    let f = world.created();
+    let (stranger, source) = world.funder(&f, USDC);
+    let ix = fund_ix(fund_accounts(&f, stranger.pubkey(), source), 1);
+    assert_vault_error(
+        world.send(&[ix], &[&stranger]),
+        VaultError::FirstFundingNotSender,
+    );
+    assert!(!world.allowance(&f).ever_funded);
 }
 
 #[test]
@@ -87,7 +101,7 @@ fn a_pause_does_not_block_withdrawal() {
 fn a_withdrawal_to_any_other_token_account_is_refused() {
     let (mut world, f) = funded(10 * USDC);
     // The sender's own account and a second account of the right wallet are refused alike.
-    let other = world.create_ata(f.sender.pubkey(), f.mint);
+    let other = ata(f.sender.pubkey(), f.mint);
     let mut accounts = withdraw_accounts(&f);
     accounts.destination = other;
     let ix = withdraw_ix(accounts, USDC);

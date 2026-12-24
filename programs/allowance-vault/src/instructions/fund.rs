@@ -5,7 +5,7 @@ use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
 
 use crate::{constants::*, error::VaultError, events::Funded, state::*};
 
-/// Accounts for funding a vault. Anyone may fund.
+/// Accounts for funding a vault. Anyone may fund once the sender has.
 #[event_cpi]
 #[derive(Accounts)]
 pub struct Fund<'info> {
@@ -38,6 +38,12 @@ pub struct Fund<'info> {
 /// Moves `amount` into the vault and counts what arrived.
 pub fn handle_fund(ctx: Context<Fund>, amount: u64) -> Result<()> {
     require!(amount > 0, VaultError::ZeroAmount);
+    // The first funding ends the undelayed adding of routes, so only the sender may trigger it.
+    let allowance = &ctx.accounts.allowance;
+    require!(
+        allowance.ever_funded || ctx.accounts.funder.key() == allowance.sender,
+        VaultError::FirstFundingNotSender
+    );
     let before = ctx.accounts.vault.amount;
     transfer_to_vault(ctx.accounts, amount)?;
     ctx.accounts.vault.reload()?;

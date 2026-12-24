@@ -55,4 +55,6 @@ pub enum VaultError {
     BeforePeriodAnchor,
     #[msg("A number went out of range")]
     MathOverflow,
+    #[msg("The sender has to fund the allowance first")]
+    FirstFundingNotSender,
 }

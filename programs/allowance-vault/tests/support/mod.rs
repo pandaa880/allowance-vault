@@ -311,10 +311,15 @@ impl World {
         (funder, source)
     }
 
+    /// Funds as the sender, who has to be the first to do it.
     pub fn fund(&mut self, f: &Fixture, amount: u64) -> Sending {
-        let (funder, source) = self.funder(f, amount);
-        let ix = fund_ix(fund_accounts(f, funder.pubkey(), source), amount);
-        self.send(&[ix], &[&funder])
+        let mut source = ata(f.sender.pubkey(), f.mint);
+        if self.svm.get_account(&source).is_none() {
+            source = self.create_ata(f.sender.pubkey(), f.mint);
+        }
+        self.mint_to(f.mint, source, amount);
+        let ix = fund_ix(fund_accounts(f, f.sender.pubkey(), source), amount);
+        self.send(&[ix], &[&f.sender])
     }
 
     /// USDC sent to the vault without `fund`.
