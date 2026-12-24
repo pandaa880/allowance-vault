@@ -58,7 +58,8 @@ describe('propose', { timeout: 30_000 }, () => {
         `pnpm --filter @allowance-vault/agent cli approve --sender='${s.senderId}' ` +
         `--proposal='${result.view.proposalId}' --decision='${result.view.decisionId}'`,
     );
-    expect(notes).toEqual([`request ${result.view.requestId}`]);
+    const id = result.view.requestId;
+    expect(notes).toEqual([`request ${id} (if this run fails, repeat it with --request ${id})`]);
     expect(notesAtCall).toEqual([1]);
     expect((await s.receiptOf(result.view.proposalId)).request).toMatchObject({
       amount: 500_000n,

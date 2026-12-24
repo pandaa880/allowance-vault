@@ -66,7 +66,9 @@ describe('parseCliArgs', () => {
     ['request', 'not-a-uuid'],
     ['route', 'WALLET'],
   ])('refuses a bad --%s without repeating it', (name, value) => {
-    expect(() => propose({ [name]: value })).toThrow(UsageError);
+    const refused = () => propose({ [name]: value });
+    expect(refused).toThrow(UsageError);
+    expect(refused).not.toThrow(value.trim() || 'blank');
   });
 
   it.each([

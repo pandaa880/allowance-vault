@@ -56,7 +56,8 @@ function nextStep(sender: string, reply: ProposalReply): Pick<Outcome, 'exitCode
       if (reply.start === 'started') return { exitCode: 0, error: 'approved and started' };
       return {
         exitCode: 0,
-        error: 'approved earlier, nothing new was started now: check it with `claims`',
+        error:
+          'approved earlier, nothing new was started now: check it with `claims`, or use `start`',
       };
     case 'closed':
       return { exitCode: 1, error: 'closed: it was rejected or it expired' };
@@ -72,7 +73,7 @@ function nextStep(sender: string, reply: ProposalReply): Pick<Outcome, 'exitCode
 async function propose(service: AgentService, args: Args<'propose'>, note: Note): Promise<Outcome> {
   const requestId = args.request ?? randomUUID();
   // Before anything is sent: a run that dies can be repeated with it and cannot pay twice.
-  note(`request ${requestId}`);
+  note(`request ${requestId} (if this run fails, repeat it with --request ${requestId})`);
   const proposed = await service.propose({
     senderId: args.sender,
     requestId,
