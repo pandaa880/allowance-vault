@@ -6,6 +6,7 @@ import type {
   ModelAttempt,
   NewDecision,
   NewProposal,
+  ProposalHistory,
   RequestMismatch,
   Snapshot,
   StoredProposal,
@@ -18,6 +19,7 @@ import { databaseOf, sanitised, type Database } from './database.js';
 import { decisionParams, escapeText, toJson } from './params.js';
 import { agentQueries, unitOfWork } from './queries.js';
 import {
+  parseHistoryRows,
   parsePolicyRows,
   parseProposalRows,
   parseSeqRows,
@@ -113,6 +115,11 @@ class PgAgentTx implements AgentTx {
   async readSnapshot(): Promise<Snapshot> {
     const { rows } = await this.db.query(agentQueries.readSnapshot, [this.senderId]);
     return parseSnapshotRows(rows);
+  }
+
+  async readHistory(proposalId: string): Promise<ProposalHistory | undefined> {
+    const { rows } = await this.db.query(agentQueries.readHistory, [proposalId, this.senderId]);
+    return parseHistoryRows(rows);
   }
 
   async saveMember(input: MemberInput): Promise<Result<void, MemberRejection>> {

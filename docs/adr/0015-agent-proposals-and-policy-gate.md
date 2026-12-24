@@ -49,9 +49,9 @@ A pure function of the answer, the request, facts from our own records, the curr
 versioned policy. The policy hash covers the gate and name-check version, the limits, the time
 windows, the enabled routes and the confirmed rate with the time it was set. It collects every reason; `deny` wins over `needs_approval`. 
 **Writing a decision** is one `READ COMMITTED` transaction. It takes the sender's lock first, and
-only then reads. One statement reads everything the gate uses: policy and settings, every member with
-old names, a copied payment, the ledger facts, the proposals and one value of `clock_timestamp()`,
-used for every time and period in that decision. So they share a snapshot taken after the lock.
+only then reads. One statement reads the agent's rows (policy and settings, every member with old names,
+a copied payment, the proposals) and one value of `clock_timestamp()`, used for every time and period in that decision; then
+one read-only ledger snapshot gives the ledger facts, and the agent rows cannot change under the lock in between.
 Member and settings changes take the same lock. The workflow does not take it. The database enforces the rules too, so a locking mistake fails loudly and pays once:
 
 - one proposal per sender and request id;
@@ -159,6 +159,7 @@ stateDiagram-v2
 - All time limits use the database clock.
 - **The period** (UTC, ADR 0005) is fixed when the proposal becomes `permitted`; the claim carries its
   scope, so the ledger reserves against that period.
+  Period `p<index>` is the number of whole 30-day steps since the database time of the sender's first policy version, its scope is `<senderId>:p<index>`, and with no policy the verdict is `deny`.
 - This approval is not the guardian co-signature of I4.
 
 The cap in the gate is an early answer only. The ledger reserve stays the authority.

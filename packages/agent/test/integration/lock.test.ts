@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createPgPool, LockTimeout } from '@allowance-vault/ledger';
 import type { PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
@@ -132,8 +133,10 @@ describe('the sender lock', () => {
     const second = store.withSenderLock(senderId, (tx) => tx.readSnapshot());
     await untilWaitingForSender(pool, senderId, second);
     const { rows } = await pool.query<{ now: string }>(inspect.nowMs);
+    // Past a millisecond tick, so a clock read taken before the wait cannot pass as equal.
+    await delay(5);
     await holder.release();
-    expect((await second).now).toBeGreaterThanOrEqual(Number(rows[0]?.now));
+    expect((await second).now).toBeGreaterThan(Number(rows[0]?.now));
   });
 
   it('L6 gives up after the lock timeout and writes nothing', async () => {

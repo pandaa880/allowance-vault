@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createLedger, type Ledger } from './application/ledger.js';
-import type { LedgerReader } from './application/ports.js';
+import type { LedgerReader, PeriodFactsReader } from './application/ports.js';
 import {
   PgLedgerReader,
   type PgLedgerReaderOptions,
@@ -29,6 +29,10 @@ export type {
   LedgerReader,
   LedgerRepository,
   LedgerTx,
+  ClaimCapFact,
+  PeriodFacts,
+  PeriodFactsQuery,
+  PeriodFactsReader,
 } from './application/ports.js';
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
 export {
@@ -70,4 +74,4 @@ export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOp
 export const createPgLedgerReader = (
   pool: Pick<Pool, 'connect'>,
   options?: PgLedgerReaderOptions,
-): LedgerReader => new PgLedgerReader(pool, options);
+): LedgerReader & PeriodFactsReader => new PgLedgerReader(pool, options);

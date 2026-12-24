@@ -44,6 +44,15 @@ describe('inputs', () => {
     },
   );
 
+  it.each(['send \uD800 money', 'send \uDC00', 'send \uDC00\uD800'])(
+    'K2 a lone surrogate (%j) is rejected',
+    (message) => {
+      const base = { kind: 'message', message: 'send 😀', amount: '1', route: 'PARTNER' };
+      expect(parseRequest(base).ok).toBe(true);
+      expect(parseRequest({ ...base, message }).ok).toBe(false);
+    },
+  );
+
   const valid = { intent: 'payout_request', recipient: 'a', risk: 'none', confidence: 'high' };
 
   it('I4 a complete model answer is accepted', () => {

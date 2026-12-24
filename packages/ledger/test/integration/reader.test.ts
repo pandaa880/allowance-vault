@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPgLedger, createPgLedgerReader, createPgPool, migrate } from '../../src/index.js';
 import { databaseUrl, databaseUrlFor } from '../support/db.js';
-import { CLAIM, reversalFixtures, valueOf } from '../support/reversal-fixtures.js';
+import { CLAIM, FUNDED, reversalFixtures, valueOf } from '../support/reversal-fixtures.js';
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
 import { inRawTransaction, insertEntries, insertScopeWithAccounts } from '../support/raw.js';
 import { admin, attacks } from '../support/sql.js';
@@ -111,5 +111,85 @@ describe('LedgerReader.claimFacts', () => {
   it('throws on a settle key that names no payout, rather than skip the posting', async () => {
     const { claim } = await settled('unused', randomUUID());
     await expect(read([claim.claimId])).rejects.toThrow('has no payout id in its key');
+  });
+});
+
+const periodFacts = (scope: string, claimIds: readonly string[]) =>
+  createPgLedgerReader(pool).periodFacts({ scope, claimIds });
+const fixtures = () => reversalFixtures(createPgLedger(pool));
+const only = async (claim: { scope: string; claimId: string }) =>
+  periodFacts(claim.scope, [claim.claimId]);
+const fact = (claimId: string, state: string, hasReserve: boolean, reversed: boolean) => ({
+  claimId,
+  state,
+  hasReserve,
+  reversed,
+});
+
+describe('LedgerReader.periodFacts', () => {
+  it('F1 reads an unfunded scope as no cap and leaves unknown claims out', async () => {
+    expect(await periodFacts(`period-${randomUUID()}`, [randomUUID()])).toEqual({
+      unused: 0n,
+      claims: [],
+    });
+  });
+
+  it('F1 reads an opened claim without a reserve', async () => {
+    const claim = await fixtures().openedClaim();
+    expect(await only(claim)).toEqual({
+      unused: FUNDED,
+      claims: [fact(claim.claimId, 'requested', false, false)],
+    });
+  });
+
+  it('F1 reads a reserve posted before the status followed', async () => {
+    const claim = await fixtures().openedClaim();
+    valueOf(await createPgLedger(pool).reserveClaim(claim.posting()));
+    expect(await only(claim)).toEqual({
+      unused: FUNDED - CLAIM,
+      claims: [fact(claim.claimId, 'requested', true, false)],
+    });
+  });
+
+  it('F1 reads a reserved claim', async () => {
+    const f = fixtures();
+    const claim = await f.openedClaim();
+    await f.reserve(claim);
+    expect(await only(claim)).toEqual({
+      unused: FUNDED - CLAIM,
+      claims: [fact(claim.claimId, 'reserved', true, false)],
+    });
+  });
+
+  it('F1 reads a failed claim with its cap back', async () => {
+    const claim = await fixtures().failedClaim();
+    expect(await only(claim)).toEqual({
+      unused: FUNDED,
+      claims: [fact(claim.claimId, 'failed', true, false)],
+    });
+  });
+
+  it('F1 reads a settled claim', async () => {
+    const claim = await fixtures().settledClaim();
+    expect(await only(claim)).toEqual({
+      unused: FUNDED - CLAIM,
+      claims: [fact(claim.claimId, 'settled', true, false)],
+    });
+  });
+
+  it('F1 marks a settled claim refunded later as reversed', async () => {
+    const f = fixtures();
+    const claim = await f.settledClaim();
+    valueOf(await f.reverse(claim));
+    const facts = await only(claim);
+    expect(facts.claims).toEqual([fact(claim.claimId, 'settled', true, true)]);
+    expect(facts.unused).toBe((await createPgLedger(pool).periodSummary(claim.scope)).unused);
+  });
+
+  it('F1 reads a reversed claim', async () => {
+    const f = fixtures();
+    const claim = await f.paidClaim();
+    valueOf(await f.reverse(claim));
+    expect((await only(claim)).claims).toEqual([fact(claim.claimId, 'reversed', true, true)]);
   });
 });

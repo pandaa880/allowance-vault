@@ -135,7 +135,7 @@ describe('policy', () => {
       expect(await tx.savePolicy(second)).toBe(2);
     });
     await unit(senderId, async (tx) => {
-      expect((await tx.readSnapshot()).policy).toEqual({ version: 2, policy: second });
+      expect((await tx.readSnapshot()).policy).toMatchObject({ version: 2, policy: second });
       expect(await tx.findPolicy(1)).toEqual(first);
       expect(await tx.findPolicy(3)).toBeUndefined();
     });

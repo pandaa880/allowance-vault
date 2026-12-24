@@ -20,6 +20,15 @@ export const unitOfWork = {
 const unixMs = (column: string): string =>
   `floor(extract(epoch FROM ${column}) * 1000)::bigint::text`;
 
+/** Decision `d` as one JSON value. */
+const decisionJson = `jsonb_build_object(
+        'decision_id', d.decision_id, 'proposal_id', d.proposal_id, 'seq', d.seq,
+        'state', d.state, 'verdict', d.verdict, 'reasons', d.reasons,
+        'recipient_id', d.recipient_id, 'recipient_name', d.recipient_name, 'route', d.route,
+        'period', d.period, 'scope', d.scope, 'policy_hash', d.policy_hash,
+        'policy_version', d.policy_version, 'rate', d.rate_paise_per_usdc::text,
+        'claim_id', d.claim_id, 'approved_decision_id', d.approved_decision_id, 'facts', d.facts, 'decided_at_ms', ${unixMs('d.decided_at')})`;
+
 /** Proposal `p` with its newest decision, as one JSON value. */
 const proposalJson = `jsonb_build_object(
     'proposal_id', p.proposal_id, 'request_id', p.request_id, 'request_hash', p.request_hash,
@@ -28,13 +37,7 @@ const proposalJson = `jsonb_build_object(
     'created_at_ms', ${unixMs('p.created_at')}, 'deadline_at_ms', ${unixMs('p.deadline_at')},
     'first_decided_at_ms', (SELECT ${unixMs('f.decided_at')}
       FROM agent.decisions f WHERE f.proposal_id = p.proposal_id AND f.seq = 1),
-    'decision', (SELECT jsonb_build_object(
-        'decision_id', d.decision_id, 'proposal_id', d.proposal_id, 'seq', d.seq,
-        'state', d.state, 'verdict', d.verdict, 'reasons', d.reasons,
-        'recipient_id', d.recipient_id, 'recipient_name', d.recipient_name, 'route', d.route,
-        'period', d.period, 'scope', d.scope, 'policy_hash', d.policy_hash,
-        'policy_version', d.policy_version, 'rate', d.rate_paise_per_usdc::text,
-        'claim_id', d.claim_id, 'approved_decision_id', d.approved_decision_id, 'facts', d.facts, 'decided_at_ms', ${unixMs('d.decided_at')})
+    'decision', (SELECT ${decisionJson}
       FROM agent.decisions d WHERE d.proposal_id = p.proposal_id ORDER BY d.seq DESC LIMIT 1))`;
 
 export const agentQueries = {
@@ -78,11 +81,23 @@ export const agentQueries = {
           'first_name', m.first_name, 'aliases', m.aliases, 'removed', m.removed)
         ORDER BY m.member_id, m.version), '[]')
       FROM agent.member_versions m WHERE m.sender_id = $1),
-    'policy', (SELECT jsonb_build_object('version', v.version, 'policy', v.policy)
+    'policy', (SELECT jsonb_build_object('version', v.version, 'policy', v.policy,
+          'first_saved_at_ms', (SELECT ${unixMs('o.created_at')}
+            FROM agent.policy_versions o WHERE o.sender_id = $1 AND o.version = 1))
       FROM agent.policy_versions v WHERE v.sender_id = $1 ORDER BY v.version DESC LIMIT 1),
     'proposals', (SELECT coalesce(jsonb_agg(${proposalJson} ORDER BY p.created_at, p.proposal_id),
         '[]')
       FROM agent.proposals p WHERE p.sender_id = $1)) AS snapshot`,
+
+  /** $1 proposal id, $2 sender. No row when it is not this sender's proposal. */
+  readHistory: `SELECT jsonb_build_object(
+      'attempts', (SELECT coalesce(jsonb_agg(jsonb_build_object('proposal_id', a.proposal_id,
+            'attempt', a.attempt, 'model_id', a.model_id, 'outcome', a.outcome,
+            'response', a.response) ORDER BY a.attempt), '[]')
+        FROM agent.model_attempts a WHERE a.proposal_id = p.proposal_id),
+      'decisions', (SELECT coalesce(jsonb_agg(${decisionJson} ORDER BY d.seq), '[]')
+        FROM agent.decisions d WHERE d.proposal_id = p.proposal_id)) AS history
+    FROM agent.proposals p WHERE p.proposal_id = $1 AND p.sender_id = $2`,
 
   /** $1 sender, $2 member id, $3 first name, $4 aliases, $5 removed. */
   insertMemberVersion: `INSERT INTO agent.member_versions

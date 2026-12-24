@@ -1,11 +1,18 @@
 import type { Pool, PoolClient } from 'pg';
-import type { ClaimFactsQuery, LedgerReader } from '../../application/ports.js';
+import type {
+  ClaimFactsQuery,
+  LedgerReader,
+  PeriodFacts,
+  PeriodFactsQuery,
+  PeriodFactsReader,
+} from '../../application/ports.js';
 import {
   INITIAL_CLAIM_VIEW,
   statusOf,
   type BookedPayout,
   type ClaimFacts,
 } from '../../domain/claims.js';
+import { summarize } from '../../domain/journal.js';
 import { asError } from './pg-errors.js';
 import { DEFAULTS, type PgLedgerOptions } from './pg-ledger-repository.js';
 import { ledgerQueries, unitOfWork } from './queries.js';
@@ -14,6 +21,9 @@ import {
   parseClaimRows,
   parseClaimTransitionRows,
   parsePayoutPostingRows,
+  parseReserveAndRefundRows,
+  parseTotalsRows,
+  totalsByKind,
 } from './rows.js';
 
 async function idsToRead(client: PoolClient, query: ClaimFactsQuery): Promise<string[]> {
@@ -52,12 +62,41 @@ async function readFacts(client: PoolClient, query: ClaimFactsQuery): Promise<Cl
   });
 }
 
+async function readPeriodFacts(
+  client: PoolClient,
+  { scope, claimIds }: PeriodFactsQuery,
+): Promise<PeriodFacts> {
+  const totals = parseTotalsRows((await client.query(ledgerQueries.scopeTotals, [scope])).rows);
+  const params = [claimIds];
+  const claims = parseClaimRows((await client.query(ledgerQueries.findClaims, params)).rows);
+  const latest = parseClaimTransitionRows(
+    (await client.query(ledgerQueries.latestClaimTransitions, params)).rows,
+  );
+  const postings = parseReserveAndRefundRows(
+    (await client.query(ledgerQueries.claimReserveAndRefund, params)).rows,
+  );
+  const states = new Map(latest.map((row) => [row.claimId, statusOf(row).state]));
+  const posted = new Map(postings.map((row) => [row.claim_id, row]));
+  return {
+    unused: summarize(totalsByKind(totals)).unused,
+    claims: claims.map(({ claimId }) => {
+      const state = states.get(claimId) ?? INITIAL_CLAIM_VIEW.status.state;
+      return {
+        claimId,
+        state,
+        hasReserve: posted.get(claimId)?.has_reserve ?? false,
+        reversed: state === 'reversed' || (posted.get(claimId)?.refunded ?? false),
+      };
+    }),
+  };
+}
+
 export type PgLedgerReaderOptions = Pick<
   PgLedgerOptions,
   'lockTimeout' | 'statementTimeout' | 'idleInTransactionTimeout'
 >;
 
-export class PgLedgerReader implements LedgerReader {
+export class PgLedgerReader implements LedgerReader, PeriodFactsReader {
   private readonly options: Required<PgLedgerReaderOptions>;
 
   constructor(
@@ -67,7 +106,15 @@ export class PgLedgerReader implements LedgerReader {
     this.options = { ...DEFAULTS, ...options };
   }
 
-  async claimFacts(query: ClaimFactsQuery): Promise<readonly ClaimFacts[]> {
+  claimFacts(query: ClaimFactsQuery): Promise<readonly ClaimFacts[]> {
+    return this.inSnapshot((client) => readFacts(client, query));
+  }
+
+  periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts> {
+    return this.inSnapshot((client) => readPeriodFacts(client, query));
+  }
+
+  private async inSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let rollbackFailure: Error | undefined;
     try {
@@ -77,7 +124,7 @@ export class PgLedgerReader implements LedgerReader {
         this.options.statementTimeout,
         this.options.idleInTransactionTimeout,
       ]);
-      const facts = await readFacts(client, query);
+      const facts = await read(client);
       await client.query(unitOfWork.commit);
       return facts;
     } catch (error) {

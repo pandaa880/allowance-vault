@@ -84,6 +84,20 @@ describe('properties', () => {
     );
   });
 
+  it('K4 only a denial carries a deny reason, and auto has no reasons', () => {
+    fc.assert(
+      fc.property(scenarios, (scenario) => {
+        const { verdict, reasons } = run(scenario);
+        const denies = reasons.filter((r) => (DENY_REASONS as readonly string[]).includes(r));
+        expect({ verdict, stray: verdict === 'deny' ? [] : denies }).toEqual({
+          verdict,
+          stray: [],
+        });
+        expect(verdict === 'auto' ? reasons : []).toEqual([]);
+      }),
+    );
+  });
+
   it("Q3 the result's amount always equals the request's amount", () => {
     fc.assert(
       fc.property(scenarios, (scenario) => {

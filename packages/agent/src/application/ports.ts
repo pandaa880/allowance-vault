@@ -1,4 +1,4 @@
-import type { Result } from '@allowance-vault/ledger';
+import type { PeriodFactsReader, Result } from '@allowance-vault/ledger';
 import type { Member } from '../domain/facts.js';
 import type { MemberInput, MemberRejection } from '../domain/member.js';
 import type { Policy } from '../domain/policy.js';
@@ -74,8 +74,21 @@ export interface Snapshot {
   /** Removed members included; aliases hold every earlier name. */
   readonly members: readonly Member[];
   /** The newest policy, or null before the first save. */
-  readonly policy: { readonly version: number; readonly policy: Policy } | null;
+  readonly policy: {
+    readonly version: number;
+    readonly policy: Policy;
+    /** Unix ms of version 1, from the database clock: where periods count from. */
+    readonly firstSavedAt: number;
+  } | null;
   readonly proposals: readonly StoredProposal[];
+}
+
+/** Everything ever stored about one proposal. */
+export interface ProposalHistory {
+  /** In attempt order. */
+  readonly attempts: readonly ModelAttempt[];
+  /** In `seq` order. */
+  readonly decisions: readonly StoredDecision[];
 }
 
 export type RequestMismatch = { readonly kind: 'RequestMismatch' };
@@ -90,6 +103,8 @@ export interface AgentTx {
   /** Numbers the decision after the proposal's newest one. */
   appendDecision(decision: NewDecision): Promise<StoredDecision['seq']>;
   readSnapshot(): Promise<Snapshot>;
+  /** Undefined when this sender has no such proposal. */
+  readHistory(proposalId: string): Promise<ProposalHistory | undefined>;
   saveMember(member: MemberInput): Promise<Result<void, MemberRejection>>;
   /** Returns the new version number. Throws on a policy `parsePolicy` rejects. */
   savePolicy(policy: Policy): Promise<number>;
@@ -102,4 +117,49 @@ export interface AgentStore {
    * resolves only after a real commit.
    */
   withSenderLock<T>(senderId: string, work: (tx: AgentTx) => Promise<T>): Promise<T>;
+}
+
+/** All the model is told: no route, no history, no ids but the members'. */
+export interface ModelInput {
+  readonly message: string;
+  /** USDC base units, as a digit string. */
+  readonly amount: string;
+  readonly members: readonly { readonly id: string; readonly firstName: string }[];
+}
+
+export interface ModelPort {
+  /**
+   * `response` is null for a refusal or a cut-off answer. `signal` aborts at the service's own
+   * timeout. An adapter must turn the SDK's retries off.
+   */
+  ask(
+    input: ModelInput,
+    signal: AbortSignal,
+  ): Promise<{ readonly modelId: string; readonly response: string | null }>;
+}
+
+export interface PayoutStart {
+  readonly claimId: string;
+  readonly scope: string;
+  readonly currency: 'USDC';
+  readonly amount: string;
+  readonly ratePaisePerUsdc: string;
+}
+
+export interface PayoutStarter {
+  /** `duplicate`: this claim id was already started, which is success. */
+  start(payout: PayoutStart): Promise<'started' | 'duplicate'>;
+}
+
+export interface AgentServiceDeps {
+  readonly store: AgentStore;
+  /**
+   * Read while the sender's lock is held, so it must not share a connection pool with `store`:
+   * callers waiting for the lock would hold every connection the lock holder needs.
+   */
+  readonly ledger: PeriodFactsReader;
+  readonly model: ModelPort;
+  readonly starter: PayoutStarter;
+  /** For each model attempt. */
+  readonly modelTimeoutMs?: number | undefined;
 }
