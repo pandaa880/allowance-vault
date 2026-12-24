@@ -3,7 +3,6 @@
 mod support;
 
 use allowance_vault::{ChangeKind, VaultError, LONG_DELAY_SECONDS, SHORT_DELAY_SECONDS};
-use anchor_lang::error::ErrorCode;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 use support::*;
@@ -241,8 +240,7 @@ fn a_change_account_that_is_not_droppable_is_left_alone_when_passed() {
     let mut world = World::with_config();
     let p = world.party();
     world.queue(&p, ChangeKind::Guardian);
-    let mut accounts = tighten_accounts(&world, &p);
-    accounts.pending_change = Some(change_address(p.f.allowance));
+    let accounts = tighten_accounts(&p);
     let ix = tighten_ix(accounts, pause());
     world.send_as(&p, ix, &p.f.sender).unwrap();
     assert_eq!(world.allowance(&p.f).queued, Some(ChangeKind::Guardian));
@@ -250,14 +248,36 @@ fn a_change_account_that_is_not_droppable_is_left_alone_when_passed() {
 }
 
 #[test]
-fn a_change_account_that_does_not_exist_cannot_be_passed() {
+fn a_strangers_lamports_on_the_change_address_change_nothing() {
     let mut world = World::with_config();
     let p = world.party();
-    let mut accounts = tighten_accounts(&world, &p);
-    accounts.pending_change = Some(change_address(p.f.allowance));
-    let ix = tighten_ix(accounts, pause());
-    assert_anchor_error(
-        world.send_as(&p, ix, &p.f.sender),
-        ErrorCode::AccountNotInitialized,
-    );
+    let address = change_address(p.f.allowance);
+    world.set_lamports(address, 2_000_000);
+    world.tighten(&p, pause()).unwrap();
+    assert!(world.allowance(&p.f).paused);
+    assert_eq!(world.lamports(address), 2_000_000);
+}
+
+#[test]
+fn only_the_current_spender_can_claim() {
+    let mut world = World::with_config();
+    let mut p = world.party();
+    let revoke = allowance_vault::TightenArgs {
+        revoke_spender: true,
+        ..Default::default()
+    };
+    world.tighten(&p, revoke).unwrap();
+    assert_vault_error(world.request(&p, PARTNER, SMALL), VaultError::NotClaimant);
+
+    let next = Keypair::new();
+    let change = allowance_vault::LimitsChange {
+        spender: Some(next.pubkey()),
+        ..no_limits()
+    };
+    world.queue_limits(&p, change).unwrap();
+    world.advance(delay_of(ChangeKind::Limits));
+    world.apply(&p).unwrap();
+    assert_vault_error(world.request(&p, PARTNER, SMALL), VaultError::NotClaimant);
+    p.spender = next;
+    world.request(&p, PARTNER, SMALL).unwrap();
 }

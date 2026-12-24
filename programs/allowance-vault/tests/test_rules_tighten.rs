@@ -109,11 +109,11 @@ fn only_the_sender_tightens_or_disables() {
     let other = world.party();
     let stranger = Keypair::new();
     for who in [&stranger, &p.spender, &p.guardian, &other.f.sender] {
-        let mut accounts = tighten_accounts(&world, &p);
+        let mut accounts = tighten_accounts(&p);
         accounts.sender = who.pubkey();
         let ix = tighten_ix(accounts, pause());
         assert_vault_error(world.send_as(&p, ix, who), VaultError::NotSender);
-        let mut accounts = disable_accounts(&world, &p, PARTNER);
+        let mut accounts = disable_accounts(&p, PARTNER);
         accounts.sender = who.pubkey();
         let ix = disable_ix(accounts);
         assert_vault_error(world.send_as(&p, ix, who), VaultError::NotSender);
@@ -135,7 +135,7 @@ fn a_disabled_route_stays_disabled() {
 fn another_allowances_route_cannot_be_disabled() {
     let (mut world, p) = scene();
     let other = world.party();
-    let mut accounts = disable_accounts(&world, &p, PARTNER);
+    let mut accounts = disable_accounts(&p, PARTNER);
     accounts.route = route_address(other.f.allowance, PARTNER);
     let ix = disable_ix(accounts);
     assert_anchor_error(
@@ -145,24 +145,34 @@ fn another_allowances_route_cannot_be_disabled() {
 }
 
 #[test]
-fn a_queued_limits_or_route_change_has_to_be_passed_to_be_dropped() {
-    for kind in [KINDS[0], KINDS[1]] {
+fn the_account_of_a_queued_change_cannot_be_swapped_to_keep_it() {
+    let (mut world, p) = scene();
+    let other = world.party();
+    world.queue(&p, KINDS[0]);
+    let mut accounts = tighten_accounts(&p);
+    accounts.pending_change = change_address(other.f.allowance);
+    let ix = tighten_ix(accounts, pause());
+    assert_anchor_error(
+        world.send_as(&p, ix, &p.f.sender),
+        ErrorCode::ConstraintSeeds,
+    );
+    let mut accounts = disable_accounts(&p, PARTNER);
+    accounts.pending_change = change_address(other.f.allowance);
+    let ix = disable_ix(accounts);
+    assert_anchor_error(
+        world.send_as(&p, ix, &p.f.sender),
+        ErrorCode::ConstraintSeeds,
+    );
+}
+
+#[test]
+fn a_change_that_just_vanished_does_not_stop_an_emergency_pause() {
+    for kind in KINDS {
         let (mut world, p) = scene();
         world.queue(&p, kind);
-        let mut accounts = tighten_accounts(&world, &p);
-        accounts.pending_change = None;
-        let ix = tighten_ix(accounts, pause());
-        assert_vault_error(
-            world.send_as(&p, ix, &p.f.sender),
-            VaultError::PendingChangeRequired,
-        );
-        let mut accounts = disable_accounts(&world, &p, PARTNER);
-        accounts.pending_change = None;
-        let ix = disable_ix(accounts);
-        assert_vault_error(
-            world.send_as(&p, ix, &p.f.sender),
-            VaultError::PendingChangeRequired,
-        );
-        assert_eq!(world.allowance(&p.f).queued, Some(kind));
+        let signed_before = tighten_ix(tighten_accounts(&p), pause());
+        world.cancel_change(&p, &p.f.sender).unwrap();
+        world.send_as(&p, signed_before, &p.f.sender).unwrap();
+        assert!(world.allowance(&p.f).paused);
     }
 }

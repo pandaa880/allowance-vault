@@ -32,19 +32,15 @@ pub struct Tighten<'info> {
         has_one = sender @ VaultError::NotSender,
     )]
     pub allowance: Box<Account<'info, Allowance>>,
-    /// The queued change; required if it is one that a tightening drops.
-    #[account(
-        mut,
-        seeds = [CHANGE_SEED, allowance.key().as_ref()],
-        bump = pending_change.bump,
-    )]
-    pub pending_change: Option<Box<Account<'info, PendingChange>>>,
+    /// CHECK: the address is fixed by the seeds. It is empty when nothing is queued, and always
+    /// asked for, so a change that was cancelled or applied a moment ago cannot make this fail.
+    #[account(mut, seeds = [CHANGE_SEED, allowance.key().as_ref()], bump)]
+    pub pending_change: UncheckedAccount<'info>,
 }
 
 /// Applies every given value, all of which have to be stricter or equal.
 pub fn handle_tighten(ctx: Context<Tighten>, args: TightenArgs) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let passed = ctx.accounts.pending_change.is_some();
     let allowance = &mut ctx.accounts.allowance;
     let limits_changed = require_stricter(allowance, &args)?;
     if limits_changed {
@@ -64,7 +60,7 @@ pub fn handle_tighten(ctx: Context<Tighten>, args: TightenArgs) -> Result<()> {
         allowance.spender = None;
     }
     raise_version(allowance)?;
-    let dropped = drop_queued(allowance, passed)?;
+    let dropped = drop_queued(allowance);
 
     emit_cpi!(RulesTightened {
         allowance: allowance.key(),
@@ -77,8 +73,8 @@ pub fn handle_tighten(ctx: Context<Tighten>, args: TightenArgs) -> Result<()> {
         time: now,
     });
     // After the event: a self-call must not run between moving lamports and returning.
-    if let (Some(_), Some(change)) = (dropped, &ctx.accounts.pending_change) {
-        change.close(ctx.accounts.sender.to_account_info())?;
+    if dropped.is_some() {
+        close_change(&ctx.accounts.pending_change, &ctx.accounts.sender)?;
     }
     Ok(())
 }

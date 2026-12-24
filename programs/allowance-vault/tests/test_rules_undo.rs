@@ -176,13 +176,13 @@ fn only_the_guardian_of_this_allowance_undoes() {
     world.tighten(&p, pause()).unwrap();
     let stranger = Keypair::new();
     for who in [&stranger, &p.spender, &p.f.sender, &other.guardian] {
-        let ix = undo_ix(undo_accounts(&world, &p, who.pubkey()));
+        let ix = undo_ix(undo_accounts(&p, who.pubkey()));
         assert_vault_error(world.send_as(&p, ix, who), VaultError::NotGuardian);
     }
 }
 
 #[test]
-fn an_undo_drops_a_queued_change_that_has_to_be_passed_in() {
+fn an_undo_drops_a_queued_change() {
     let (mut world, p) = scene();
     world.tighten(&p, lower_cap(CAP - 10)).unwrap();
     let change = LimitsChange {
@@ -190,15 +190,20 @@ fn an_undo_drops_a_queued_change_that_has_to_be_passed_in() {
         ..no_limits()
     };
     world.queue_limits(&p, change).unwrap();
-    let mut accounts = undo_accounts(&world, &p, p.guardian.pubkey());
-    accounts.pending_change = None;
-    let ix = undo_ix(accounts);
-    assert_vault_error(
-        world.send_as(&p, ix, &p.guardian),
-        VaultError::PendingChangeRequired,
-    );
     world.undo(&p).unwrap();
     assert!(world.nothing_queued(&p));
+}
+
+#[test]
+fn the_window_ends_the_same_second_for_undoing_and_for_a_new_snapshot() {
+    for (wait, restored) in [(WINDOW - 1, CAP), (WINDOW, CAP - 10)] {
+        let (mut world, p) = scene();
+        world.tighten(&p, lower_cap(CAP - 10)).unwrap();
+        world.advance(wait);
+        world.tighten(&p, lower_cap(CAP - 20)).unwrap();
+        world.undo(&p).unwrap();
+        assert_eq!(world.allowance(&p.f).cap, restored);
+    }
 }
 
 #[test]

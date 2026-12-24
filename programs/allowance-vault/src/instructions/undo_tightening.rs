@@ -25,20 +25,16 @@ pub struct UndoTightening<'info> {
     /// sender's key can reassign the wallet, which must not block anyone here.
     #[account(mut, address = allowance.sender @ VaultError::NotSender)]
     pub sender: UncheckedAccount<'info>,
-    /// The queued change; required if it is one that an undo drops.
-    #[account(
-        mut,
-        seeds = [CHANGE_SEED, allowance.key().as_ref()],
-        bump = pending_change.bump,
-    )]
-    pub pending_change: Option<Box<Account<'info, PendingChange>>>,
+    /// CHECK: the address is fixed by the seeds. It is empty when nothing is queued, and always
+    /// asked for, so a change that was cancelled or applied a moment ago cannot make this fail.
+    #[account(mut, seeds = [CHANGE_SEED, allowance.key().as_ref()], bump)]
+    pub pending_change: UncheckedAccount<'info>,
 }
 
 /// Restores the cap, threshold and pause, once. A spender or route stays switched off, since it
 /// may have been switched off for being compromised.
 pub fn handle_undo_tightening(ctx: Context<UndoTightening>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let passed = ctx.accounts.pending_change.is_some();
     let allowance = &mut ctx.accounts.allowance;
     require_guardian(allowance, ctx.accounts.guardian.key(), now)?;
     let snapshot = allowance.undo.ok_or(VaultError::NothingToUndo)?;
@@ -48,7 +44,7 @@ pub fn handle_undo_tightening(ctx: Context<UndoTightening>) -> Result<()> {
     allowance.paused = snapshot.paused;
     allowance.undo = None;
     raise_version(allowance)?;
-    let dropped = drop_queued(allowance, passed)?;
+    let dropped = drop_queued(allowance);
 
     emit_cpi!(TighteningUndone {
         allowance: allowance.key(),
@@ -59,8 +55,8 @@ pub fn handle_undo_tightening(ctx: Context<UndoTightening>) -> Result<()> {
         rules_version: allowance.rules_version,
         time: now,
     });
-    if let (Some(_), Some(change)) = (dropped, &ctx.accounts.pending_change) {
-        change.close(ctx.accounts.sender.to_account_info())?;
+    if dropped.is_some() {
+        close_change(&ctx.accounts.pending_change, &ctx.accounts.sender)?;
     }
     Ok(())
 }

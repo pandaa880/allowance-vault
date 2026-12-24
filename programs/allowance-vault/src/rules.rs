@@ -1,6 +1,6 @@
 //! Rules shared by the instructions that change rules, so each exists once.
 
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, solana_program::system_program};
 
 use crate::{constants::*, error::VaultError, state::*};
 
@@ -165,19 +165,37 @@ pub fn finish_apply(allowance: &mut Allowance) -> Result<()> {
 }
 
 /// Frees the slot if a tightening has to drop what is queued, and says what was dropped. The
-/// caller closes the account.
-///
-/// # Errors
-/// Fails if there is something to drop and its account was left out.
-pub fn drop_queued(allowance: &mut Allowance, passed: bool) -> Result<Option<ChangeKind>> {
+/// caller then closes the account with [`close_change`].
+pub fn drop_queued(allowance: &mut Allowance) -> Option<ChangeKind> {
     let dropped = allowance
         .queued
         .filter(|kind| kind.is_dropped_by_tightening());
     if dropped.is_some() {
-        require!(passed, VaultError::PendingChangeRequired);
         allowance.queued = None;
     }
-    Ok(dropped)
+    dropped
+}
+
+/// Closes a dropped change and returns its lamports to the sender. Call it last: a self-call must
+/// not run between moving lamports and returning.
+///
+/// # Errors
+/// Fails if the account does not hold a change of ours.
+pub fn close_change(change: &AccountInfo, sender: &AccountInfo) -> Result<()> {
+    require_keys_eq!(
+        *change.owner,
+        crate::ID,
+        ErrorCode::AccountOwnedByWrongProgram
+    );
+    let total = sender
+        .lamports()
+        .checked_add(change.lamports())
+        .ok_or(VaultError::MathOverflow)?;
+    **sender.try_borrow_mut_lamports()? = total;
+    **change.try_borrow_mut_lamports()? = 0;
+    change.assign(&system_program::ID);
+    change.resize(0)?;
+    Ok(())
 }
 
 /// Keeps the limits from before a tightening, unless a window is already open: a later tightening

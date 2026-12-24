@@ -26,23 +26,19 @@ pub struct DisableRoute<'info> {
         bump = route.bump,
     )]
     pub route: Box<Account<'info, Route>>,
-    /// The queued change; required if it is one that a tightening drops.
-    #[account(
-        mut,
-        seeds = [CHANGE_SEED, allowance.key().as_ref()],
-        bump = pending_change.bump,
-    )]
-    pub pending_change: Option<Box<Account<'info, PendingChange>>>,
+    /// CHECK: the address is fixed by the seeds. It is empty when nothing is queued, and always
+    /// asked for, so a change that was cancelled or applied a moment ago cannot make this fail.
+    #[account(mut, seeds = [CHANGE_SEED, allowance.key().as_ref()], bump)]
+    pub pending_change: UncheckedAccount<'info>,
 }
 
 /// No instruction sets a route active again; the sender queues a new one instead.
 pub fn handle_disable_route(ctx: Context<DisableRoute>) -> Result<()> {
     require!(ctx.accounts.route.active, VaultError::RouteInactive);
     ctx.accounts.route.active = false;
-    let passed = ctx.accounts.pending_change.is_some();
     let allowance = &mut ctx.accounts.allowance;
     raise_version(allowance)?;
-    let dropped = drop_queued(allowance, passed)?;
+    let dropped = drop_queued(allowance);
 
     emit_cpi!(RouteDisabled {
         allowance: allowance.key(),
@@ -52,8 +48,8 @@ pub fn handle_disable_route(ctx: Context<DisableRoute>) -> Result<()> {
         rules_version: allowance.rules_version,
         time: Clock::get()?.unix_timestamp,
     });
-    if let (Some(_), Some(change)) = (dropped, &ctx.accounts.pending_change) {
-        change.close(ctx.accounts.sender.to_account_info())?;
+    if dropped.is_some() {
+        close_change(&ctx.accounts.pending_change, &ctx.accounts.sender)?;
     }
     Ok(())
 }

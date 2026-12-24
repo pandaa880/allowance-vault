@@ -109,8 +109,6 @@ pub enum VaultError {
     NothingToChange,
     #[msg("Only a stricter value applies at once")]
     NotStricter,
-    #[msg("The queued change has to be passed in to be dropped")]
-    PendingChangeRequired,
     #[msg("Another change is already queued")]
     ChangeAlreadyQueued,
     #[msg("The queued change is of another kind")]

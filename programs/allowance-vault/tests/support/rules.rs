@@ -90,20 +90,11 @@ pub fn change_rent(world: &World) -> u64 {
         .minimum_balance_for_rent_exemption(8 + PendingChange::INIT_SPACE)
 }
 
-/// The change account, if a tightening or undo has to be given it.
-fn droppable(world: &World, p: &Party) -> Option<Pubkey> {
-    world
-        .allowance(&p.f)
-        .queued
-        .filter(|kind| kind.is_dropped_by_tightening())
-        .map(|_| change_address(p.f.allowance))
-}
-
-pub fn tighten_accounts(world: &World, p: &Party) -> accounts::Tighten {
+pub fn tighten_accounts(p: &Party) -> accounts::Tighten {
     accounts::Tighten {
         sender: p.f.sender.pubkey(),
         allowance: p.f.allowance,
-        pending_change: droppable(world, p),
+        pending_change: change_address(p.f.allowance),
         event_authority: event_authority(),
         program: program_id(),
     }
@@ -113,12 +104,12 @@ pub fn tighten_ix(accounts: accounts::Tighten, args: TightenArgs) -> Instruction
     build(accounts, instruction::Tighten { args })
 }
 
-pub fn disable_accounts(world: &World, p: &Party, route: u8) -> accounts::DisableRoute {
+pub fn disable_accounts(p: &Party, route: u8) -> accounts::DisableRoute {
     accounts::DisableRoute {
         sender: p.f.sender.pubkey(),
         allowance: p.f.allowance,
         route: route_address(p.f.allowance, route),
-        pending_change: droppable(world, p),
+        pending_change: change_address(p.f.allowance),
         event_authority: event_authority(),
         program: program_id(),
     }
@@ -225,12 +216,12 @@ pub fn cancel_change_ix(accounts: accounts::CancelChange) -> Instruction {
     build(accounts, instruction::CancelChange {})
 }
 
-pub fn undo_accounts(world: &World, p: &Party, guardian: Pubkey) -> accounts::UndoTightening {
+pub fn undo_accounts(p: &Party, guardian: Pubkey) -> accounts::UndoTightening {
     accounts::UndoTightening {
         guardian,
         allowance: p.f.allowance,
         sender: p.f.sender.pubkey(),
-        pending_change: droppable(world, p),
+        pending_change: change_address(p.f.allowance),
         event_authority: event_authority(),
         program: program_id(),
     }
@@ -305,12 +296,12 @@ impl World {
     }
 
     pub fn tighten(&mut self, p: &Party, args: TightenArgs) -> Sending {
-        let ix = tighten_ix(tighten_accounts(self, p), args);
+        let ix = tighten_ix(tighten_accounts(p), args);
         self.send_as(p, ix, &p.f.sender)
     }
 
     pub fn disable(&mut self, p: &Party, route: u8) -> Sending {
-        let ix = disable_ix(disable_accounts(self, p, route));
+        let ix = disable_ix(disable_accounts(p, route));
         self.send_as(p, ix, &p.f.sender)
     }
 
@@ -379,7 +370,7 @@ impl World {
     }
 
     pub fn undo(&mut self, p: &Party) -> Sending {
-        let ix = undo_ix(undo_accounts(self, p, p.guardian.pubkey()));
+        let ix = undo_ix(undo_accounts(p, p.guardian.pubkey()));
         self.send_as(p, ix, &p.guardian)
     }
 
