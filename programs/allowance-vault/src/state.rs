@@ -124,3 +124,81 @@ impl Allowance {
         ]
     }
 }
+
+/// Where a claim is in its life (ADR 0016).
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimState {
+    /// Above the threshold; waits for the guardian.
+    Requested,
+    /// The money is set aside; the partner may capture it.
+    Approved,
+    /// The USDC has left the vault.
+    Released,
+    /// The guardian said no.
+    Rejected,
+    /// Withdrawn by a claimant, or made unusable by a rules change.
+    Cancelled,
+    /// Ran out of time.
+    Expired,
+    /// The partner signed the receipt.
+    PartnerConfirmed,
+    /// The partner reported a failed payout; it still holds the USDC.
+    PayoutFailed,
+    /// The partner returned the USDC.
+    Refunded,
+}
+
+impl ClaimState {
+    /// Not yet released and not ended: the allowance's one pending claim.
+    pub fn is_pending(self) -> bool {
+        matches!(self, Self::Requested | Self::Approved)
+    }
+}
+
+/// One request for money. Its terms never change.
+#[account]
+#[derive(InitSpace, Debug)]
+pub struct Claim {
+    /// The allowance it belongs to.
+    pub allowance: Pubkey,
+    /// Position among the allowance's claims; never reused.
+    pub number: u64,
+    /// The `Route` account it pays on.
+    pub route: Pubkey,
+    /// Who asked.
+    pub requester: Pubkey,
+    /// In base units.
+    pub amount: u64,
+    /// Salted hash of the payee's details.
+    pub biller_hash: [u8; 32],
+    /// The period the amount counts against.
+    pub period_index: u64,
+    /// Unusable once the allowance's version differs.
+    pub rules_version: u64,
+    /// Where it is in its life.
+    pub state: ClaimState,
+    /// When it was asked, a Unix time.
+    pub requested_at: i64,
+    /// From this time on it cannot be approved or captured.
+    pub expires_at: i64,
+    /// When the USDC left the vault.
+    pub released_at: Option<i64>,
+    /// The partner's receipt.
+    pub receipt_hash: Option<[u8; 32]>,
+    /// Canonical bump.
+    pub bump: u8,
+}
+
+/// The program-wide level-2 pause.
+#[account]
+#[derive(InitSpace, Debug)]
+pub struct Config {
+    /// Who may set the pause.
+    pub pause_authority: Pubkey,
+    /// Claims are stopped before this Unix time.
+    pub paused_until: i64,
+    /// No new pause before this Unix time.
+    pub cooldown_end: i64,
+    /// Canonical bump.
+    pub bump: u8,
+}

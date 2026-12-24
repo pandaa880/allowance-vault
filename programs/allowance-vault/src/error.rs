@@ -57,4 +57,52 @@ pub enum VaultError {
     MathOverflow,
     #[msg("The sender has to fund the allowance first")]
     FirstFundingNotSender,
+    #[msg("Only the program's upgrade authority may do this")]
+    NotUpgradeAuthority,
+    #[msg("The sender has paused this allowance")]
+    AllowancePaused,
+    #[msg("Claims are paused for every allowance")]
+    ProgramPaused,
+    #[msg("Only the sender or the spender may do this")]
+    NotClaimant,
+    #[msg("Another claim is still pending")]
+    ClaimPending,
+    #[msg("A claim must take the next number")]
+    ClaimNumberMismatch,
+    #[msg("The route is disabled")]
+    RouteInactive,
+    #[msg("The amount is above what is left of the cap")]
+    CapExceeded,
+    #[msg("The funded amount does not cover this")]
+    InsufficientTrackedFunds,
+    #[msg("Above the threshold a guardian is needed")]
+    GuardianRequired,
+    #[msg("Only the guardian of this allowance may do this")]
+    NotGuardian,
+    #[msg("The claim is not in a state that allows this")]
+    WrongClaimState,
+    #[msg("The rules changed since the claim was made")]
+    RulesChanged,
+    #[msg("The claim has expired")]
+    ClaimExpired,
+    #[msg("The claim has not expired yet")]
+    ClaimNotExpired,
+    #[msg("The claim's terms differ from what was signed")]
+    ClaimTermsMismatch,
+    #[msg("Capture takes exactly the claim's amount")]
+    ClaimAmountMismatch,
+    #[msg("Only a partner route allows this")]
+    NotPartnerRoute,
+    #[msg("Only the route's attester may do this")]
+    NotAttester,
+    #[msg("A refund comes from the attester's own tokens")]
+    RefundSourceNotAttesters,
+    #[msg("Not the claim's route")]
+    WrongRoute,
+    #[msg("Not the route's destination")]
+    WrongDestination,
+    #[msg("The claim is of another allowance")]
+    WrongAllowance,
+    #[msg("A confirmed claim stays open for a while after release")]
+    ClaimTooRecentToClose,
 }

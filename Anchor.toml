@@ -8,7 +8,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-allowance_vault = "AJmNcddG2C9hrjU2Sz76yYtJfWGXsCPoZzYLJahMkus9"
+allowance_vault = "CQBUdQmDXbYWFPMv6PtuATqj9ACJvKpF3BiRy58fPtqp"
 
 [provider]
 cluster = "localnet"

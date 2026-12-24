@@ -1,6 +1,6 @@
 //! A LiteSVM world with one mint, and builders for every instruction. Builders return the account
 //! list as a struct, so a test can swap one account before sending.
-#![allow(dead_code)] // each test binary uses its own part
+#![allow(dead_code, unused_imports)] // each test binary uses its own part
 
 use anchor_lang::{
     prelude::{Clock, Pubkey},
@@ -85,9 +85,22 @@ pub fn ata(wallet: Pubkey, mint: Pubkey) -> Pubkey {
     get_associated_token_address_with_program_id(&wallet, &mint, &TOKEN)
 }
 
+/// The error text of an instruction refused with `code`.
+pub fn refusal(code: u32) -> Option<String> {
+    Some(format!("InstructionError(0, Custom({code}))"))
+}
+
+pub fn vault(error: VaultError) -> u32 {
+    u32::from(error)
+}
+
+pub fn anchor(error: anchor_lang::error::ErrorCode) -> u32 {
+    u32::from(error)
+}
+
 pub fn assert_code(result: Sending, code: u32) {
     let error = result.err().expect("the transaction should fail");
-    assert_eq!(error, format!("InstructionError(0, Custom({code}))"));
+    assert_eq!(Some(error), refusal(code));
 }
 
 pub fn assert_vault_error(result: Sending, error: VaultError) {
@@ -481,3 +494,6 @@ pub fn event<T: AnchorDeserialize + Discriminator>(sent: &Sent) -> T {
     assert!(data.is_empty(), "the event has unread bytes");
     event
 }
+
+mod claims;
+pub use claims::*;

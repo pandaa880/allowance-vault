@@ -15,7 +15,8 @@
 > show Squads top-ups, a hash-based approval and release before the rate check, and are wrong on those points.
 
 ## Accounts
-Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 282, `Route` 109, `Vault` 165.
+Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 282, `Route` 109, `Vault` 165, `Claim` 228,
+`Config` 57.
 
 | Account | Owner program | Seeds | Rent paid by | Closed by |
 |---|---|---|---|---|
