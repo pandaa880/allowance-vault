@@ -8,7 +8,39 @@ Created slice by slice (v2+ plan §3). Slice 1 packages are built and released i
 | `payout-workflow/` | 1 → 2 | Temporal (TypeScript) `PayoutWorkflow(claimId)`: reserve, quote and bind the FX rate, pay the partner with a stable idempotency key, poll until it answers, settle or release; a rate outside the family's band holds the claim until re-confirmed, declined or expired (ADR 0014). `ReversalWorkflow(payoutId)` books a partner reversal. Webhook receiver: verifies the partner's signed webhooks, passes `paid` and `failed` to the payout workflow and starts reversals. `paid` makes the workflow check with the partner; it does not settle by itself. |
 | `mock-partner/`    | 1 → 2 | Mock licensed partner with HMAC-signed webhooks. Strong mode (keys honoured, the assumed real behaviour, ADR 0011 addendum) and weak mode (dedupe by reference, lagging lookup; built in slice 1, frozen). Faults: debit then time out (slice 1); duplicate, out-of-order and badly signed webhooks, reversal (slice 2); FX quotes with expiry and a payout statement (slice 2).                                                                                                                                                                             |
 | `reconciliation/`  | 2     | Report: compares the ledger with the partner's statement and lists mismatches (JSON and markdown). Read-only unless run with `--apply`, which marks verified matches as settled (no ledger posting) and starts missed reversals.                                                                                                                                                                                                                                                                                                                             |
-| `agent/`           | 2b    | Policy gate for plain-words payout requests (ADR 0015): input schemas, name check, policy hash, gate and approval rules. Pure: no I/O and no model calls.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `agent/`           | 2b    | Plain-words payout requests (ADR 0015): policy gate, proposal store and service, claim list, worker and operator CLI. No model adapter yet.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1, replaced by the finalized-event indexer in slice 3.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault`, generated from the IDL and committed.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `ui/`              | 4     | Shared React components (amounts in base units, money formatting, light/dark tokens), if the app needs them.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+## Running it
+
+The agent has two processes: a worker and an operator CLI. Both read their settings from
+environment variables and never from a file.
+
+| Variable             | Needed by   | Default          |
+| -------------------- | ----------- | ---------------- |
+| `DATABASE_URL`       | worker, CLI |                  |
+| `PARTNER_URL`        | worker      |                  |
+| `TEMPORAL_ADDRESS`   | worker, CLI | `localhost:7233` |
+| `TEMPORAL_NAMESPACE` | worker, CLI | `default`        |
+
+Postgres, a Temporal dev server and the mock partner must be running, and the database must already
+hold the ledger and agent migrations (`migrate` and `migrateAgent`; there is no command for that yet).
+
+```sh
+pnpm --filter @allowance-vault/agent worker
+pnpm --filter @allowance-vault/agent cli claims --sender <id> [--stuck] [--format json]
+pnpm --filter @allowance-vault/agent cli receipt --sender <id> --proposal <id>
+pnpm --filter @allowance-vault/agent cli approve --sender <id> --proposal <id> --decision <id>
+pnpm --filter @allowance-vault/agent cli reject --sender <id> --proposal <id>
+pnpm --filter @allowance-vault/agent cli start --sender <id> --proposal <id>
+```
+
+The worker pays claims, and every 60 s it closes what ran out of time and retries failed starts.
+It and the CLI have no model, so there is no `propose` command yet. `claims` exits 2 when it shows a
+stuck claim. `approve` cannot record who approved: slice 2b has no login.
+
+A claim is listed as stuck after 30 minutes in `requested`, `reserved` or `payout_unknown`, 30
+minutes past the end of an FX hold, or 15 minutes after being permitted if the ledger has never seen
+it.

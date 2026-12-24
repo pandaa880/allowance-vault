@@ -28,3 +28,19 @@ export type { ResumeReport, StartOutcome } from './application/payout-starts.js'
 export type { SettingsInput } from './application/settings.js';
 export { MAX_SENDER_ID_LENGTH, PERIOD_MS, periodAt, scopeOf } from './domain/period.js';
 export { createTemporalPayoutStarter } from './infrastructure/temporal-starter.js';
+export type { ListedClaim } from './application/claim-list.js';
+export { currentScopeFor } from './application/current-scope.js';
+export {
+  MAINTENANCE_INTERVAL_MS,
+  runEvery,
+  runMaintenance,
+  type MaintenanceReport,
+} from './application/maintenance.js';
+export {
+  claimHealth,
+  HOLD_GRACE_MS,
+  RESUME_WINDOW_MS,
+  STUCK_AFTER_MS,
+  type ClaimHealth,
+  type ListedState,
+} from './domain/claim-health.js';

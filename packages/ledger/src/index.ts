@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createLedger, type Ledger } from './application/ledger.js';
-import type { LedgerReader, PeriodFactsReader } from './application/ports.js';
+import type { ClaimTimesReader, LedgerReader, PeriodFactsReader } from './application/ports.js';
 import {
   PgLedgerReader,
   type PgLedgerReaderOptions,
@@ -30,6 +30,9 @@ export type {
   LedgerRepository,
   LedgerTx,
   ClaimCapFact,
+  ClaimTime,
+  ClaimTimes,
+  ClaimTimesReader,
   PeriodFacts,
   PeriodFactsQuery,
   PeriodFactsReader,
@@ -74,4 +77,4 @@ export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOp
 export const createPgLedgerReader = (
   pool: Pick<Pool, 'connect'>,
   options?: PgLedgerReaderOptions,
-): LedgerReader & PeriodFactsReader => new PgLedgerReader(pool, options);
+): LedgerReader & PeriodFactsReader & ClaimTimesReader => new PgLedgerReader(pool, options);

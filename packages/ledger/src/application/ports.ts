@@ -139,6 +139,27 @@ export interface PeriodFactsReader {
   periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts>;
 }
 
+export interface ClaimTime {
+  readonly claimId: string;
+  readonly state: ClaimState;
+  /** When the unbroken run in `state` began, unix ms; the claim's creation before any move. */
+  readonly sinceMs: number;
+  /** In `fx_hold`: the FIRST hold plus the claim's own TTL, as the payout workflow counts it. */
+  readonly holdEndsAtMs: number | null;
+}
+
+export interface ClaimTimes {
+  /** The database clock, read in the same snapshot as the claims. */
+  readonly nowMs: number;
+  /** Ids the ledger never opened are left out. */
+  readonly claims: readonly ClaimTime[];
+}
+
+/** Read-only: how long each claim has been where it is. */
+export interface ClaimTimesReader {
+  claimTimes(query: { readonly claimIds: readonly string[] }): Promise<ClaimTimes>;
+}
+
 /** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */
 export interface LedgerReader {
   /** All claims come from one database snapshot. */

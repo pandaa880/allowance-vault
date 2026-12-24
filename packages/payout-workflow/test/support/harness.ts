@@ -27,7 +27,7 @@ import {
 
 /** The throwaway test Postgres from docker compose (same default as the ledger's tests). */
 export const databaseUrl: string =
-  process.env['DATABASE_URL'] ?? 'postgres://vault:vault@localhost:54329/vault_test';
+  process.env['DATABASE_URL'] ?? 'postgres://vault:vault@127.0.0.1:54329/vault_test';
 
 /**
  * A local Temporal dev server. Uses `TEMPORAL_CLI_PATH` when set (a local install), otherwise the

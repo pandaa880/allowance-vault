@@ -22,6 +22,7 @@ import {
   parseHistoryRows,
   parsePolicyRows,
   parseProposalRows,
+  parseSenderIdRows,
   parseSeqRows,
   parseSnapshotRows,
   parseVersionRows,
@@ -169,6 +170,16 @@ export class PgAgentStore implements AgentStore {
       idleInTransactionTimeout:
         options.idleInTransactionTimeout ?? DEFAULTS.idleInTransactionTimeout,
     };
+  }
+
+  async senderIds(): Promise<string[]> {
+    const client = await sanitised(() => this.pool.connect());
+    try {
+      const { rows } = await databaseOf(client).query(agentQueries.listSenderIds);
+      return parseSenderIdRows(rows);
+    } finally {
+      client.release();
+    }
   }
 
   async withSenderLock<T>(senderId: string, work: (tx: AgentTx) => Promise<T>): Promise<T> {

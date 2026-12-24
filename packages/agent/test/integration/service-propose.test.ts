@@ -135,6 +135,8 @@ describe('propose', () => {
 
   it('S6 ten concurrent submits give one model call, one claim, one start', async () => {
     const s = await sender();
+    // The fake model waits its turn behind the other nine.
+    Object.assign(s.deps, { modelTimeoutMs: 4_000 });
     await s.paid();
     const requestId = randomUUID();
     const replies = await Promise.all(

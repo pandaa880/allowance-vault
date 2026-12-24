@@ -1,6 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import type {
   ClaimFactsQuery,
+  ClaimTimes,
+  ClaimTimesReader,
   LedgerReader,
   PeriodFacts,
   PeriodFactsQuery,
@@ -19,6 +21,8 @@ import { ledgerQueries, unitOfWork } from './queries.js';
 import {
   parseClaimIdRows,
   parseClaimRows,
+  parseClaimTimeRows,
+  parseClockRows,
   parseClaimTransitionRows,
   parsePayoutPostingRows,
   parseReserveAndRefundRows,
@@ -91,12 +95,24 @@ async function readPeriodFacts(
   };
 }
 
+async function readClaimTimes(
+  client: PoolClient,
+  claimIds: readonly string[],
+): Promise<ClaimTimes> {
+  const claims = parseClaimTimeRows(
+    (await client.query(ledgerQueries.claimTimes, [claimIds])).rows,
+  );
+  // Read last, so no time in the answer is later than "now".
+  const clock = parseClockRows((await client.query(ledgerQueries.readClock)).rows);
+  return { nowMs: Number(clock.now_ms), claims };
+}
+
 export type PgLedgerReaderOptions = Pick<
   PgLedgerOptions,
   'lockTimeout' | 'statementTimeout' | 'idleInTransactionTimeout'
 >;
 
-export class PgLedgerReader implements LedgerReader, PeriodFactsReader {
+export class PgLedgerReader implements LedgerReader, PeriodFactsReader, ClaimTimesReader {
   private readonly options: Required<PgLedgerReaderOptions>;
 
   constructor(
@@ -112,6 +128,10 @@ export class PgLedgerReader implements LedgerReader, PeriodFactsReader {
 
   periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts> {
     return this.inSnapshot((client) => readPeriodFacts(client, query));
+  }
+
+  claimTimes({ claimIds }: { readonly claimIds: readonly string[] }): Promise<ClaimTimes> {
+    return this.inSnapshot((client) => readClaimTimes(client, claimIds));
   }
 
   private async inSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {

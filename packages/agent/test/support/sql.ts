@@ -28,6 +28,16 @@ export const inspect = {
         WHERE p.sender_id = $1)::int AS decisions,
       (SELECT count(*) FROM agent.model_attempts a JOIN agent.proposals p USING (proposal_id)
         WHERE p.sender_id = $1)::int AS attempts`,
+  /** $1 sender id: everything a read of the claim list could have written, both schemas. */
+  senderWrites: `SELECT
+      (SELECT count(*) FROM agent.proposals WHERE sender_id = $1)::int AS proposals,
+      (SELECT count(*) FROM agent.decisions d JOIN agent.proposals p USING (proposal_id)
+        WHERE p.sender_id = $1)::int AS decisions,
+      (SELECT count(*) FROM ledger.claims WHERE scope LIKE $1 || ':%')::int AS claims,
+      (SELECT count(*) FROM ledger.claim_transitions t JOIN ledger.claims c USING (claim_id)
+        WHERE c.scope LIKE $1 || ':%')::int AS transitions,
+      (SELECT count(*) FROM ledger.transactions t JOIN ledger.claims c USING (claim_id)
+        WHERE c.scope LIKE $1 || ':%')::int AS postings`,
   /** $1 constraint name in schema agent. */
   constraintDef: `SELECT pg_get_constraintdef(c.oid) AS def
     FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace

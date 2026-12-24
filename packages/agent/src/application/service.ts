@@ -1,4 +1,5 @@
 import type { MemberInput } from '../domain/member.js';
+import { listClaims } from './claim-list.js';
 import { resume, startByHand } from './payout-starts.js';
 import type { AgentServiceDeps } from './ports.js';
 import { approve, propose, receipt, reject, sweep } from './proposals.js';
@@ -17,6 +18,7 @@ export function createAgentService(deps: AgentServiceDeps) {
       saveSettings(deps, senderId, settings),
     saveMember: (senderId: string, member: MemberInput) => saveMember(deps, senderId, member),
     receipt: (senderId: string, proposalId: string) => receipt(deps, senderId, proposalId),
+    listClaims: (senderId: string) => listClaims(deps, senderId),
   };
 }
 
