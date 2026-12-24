@@ -1,6 +1,6 @@
 # 0007 — Rule changes: versioned, queued, timelocked (D6, scenario B tension 3)
 
-- **Status:** proposed
+- **Status:** accepted 2026-12-25, as changed by [0016](0016-on-chain-vault-and-claims.md)
 - **Date:** 2026-11-11
 
 ## Context

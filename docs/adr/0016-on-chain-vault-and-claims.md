@@ -1,0 +1,146 @@
+# 0016 — The on-chain program: vault, claims and how a payout is captured
+
+- **Status:** accepted
+- **Date:** 2026-12-25
+
+## Context
+ADRs 0001 to 0010 were written before the off-chain side existed. Building it settled some points and
+contradicted others. This ADR fixes the program that slice 3 builds. Where it differs from an
+earlier ADR, it wins; the last section lists the differences.
+
+The hardest conflict was the exchange rate. Off-chain, a claim whose rate moved too far is held, and the
+family can decline (ADR 0014). If the program had already sent the USDC to the partner by then,
+declining could not give it back.
+
+## Options
+**Where funds sit**
+1. **A vault owned by our program** (ADR 0002, option 3).
+2. Squads policies with our program as a hook (option 5). Funds never enter our program, but it needs
+   an SDK that was not published when we checked, and a proof that each hook call belongs to the right account.
+
+**When a partner claim's USDC leaves the vault**
+1. When the claim is approved. Simple, but it comes before the rate is agreed.
+2. When our server says so. Our server would then hold a key that moves funds (I1).
+3. **When the partner takes it, with the key registered on the route.**
+
+## Decision
+**Our own vault, and the partner captures.** An approved claim works like a card authorisation: it
+sets money aside, and the partner captures it once the rate is agreed.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Requested: request, above the threshold
+  [*] --> Approved: request, partner route, up to the threshold
+  [*] --> Released: request, wallet route, up to the threshold
+  Requested --> Approved: guardian approves, partner route
+  Requested --> Released: guardian approves, wallet route
+  Requested --> Rejected: guardian rejects
+  Approved --> Released: partner captures
+  Requested --> Cancelled: sender or spender cancels, or the rules changed
+  Approved --> Cancelled: sender or spender cancels, or the rules changed
+  Requested --> Expired: 24 h passed
+  Approved --> Expired: 24 h passed
+  Released --> PartnerConfirmed: partner signs the receipt
+  Released --> PayoutFailed: partner reports a failure
+  Released --> Refunded: partner returns the USDC
+  PayoutFailed --> Refunded: partner returns the USDC
+  PartnerConfirmed --> Refunded: a later reversal
+```
+
+### Accounts
+One allowance has one sender, one spender, one mint and one vault.
+
+| Account | Holds |
+|---|---|
+| `Allowance` | sender, spender, guardian, mint, withdrawal account, rules and their version, period anchor and length, amount used this period, tracked funds, next claim number, the one pending claim |
+| `Vault` | the USDC. Its authority is the allowance's address |
+| `Route` | kind, destination token account, attester key (partner routes), active or not. **Never edited:** a change is a new route |
+| `Claim` | number, route, amount, period, rules version, biller hash, state, expiry. Its terms never change |
+| `PendingChange` | at most one queued loosening, with the time it may apply |
+| `RentReserve` | SOL from the sender, which pays for claim accounts |
+| `Config` | the level-2 pause and who may set it |
+
+- The sender is any address that can sign. It can be a Squads vault, but nothing needs Squads, and slice 3 does not test it.
+- The claim's on-chain address is the claim id for the ledger and the partner.
+- The mint is fixed at creation and must belong to the classic Token program. Token-2022 is refused.
+
+### Claims
+- **Who asks:** the spender or the sender, under the same rules.
+- **At request:** the program is not paused, the route is active, nothing else is pending, the amount is
+  above zero, fits what is left of the cap, and is covered by the vault's tracked funds. The amount
+  counts against the cap from this moment.
+- **The period** is the one at request, even if capture comes later. A claim that ends unpaid, or is
+  refunded, gives its amount back only while that period is still the current one.
+- **Above the threshold** the guardian must approve. With no guardian, such claims are refused.
+- **Approval** is stored in the claim itself. A claim's terms and routes never change and a number is never reused, so
+  the approval cannot be moved to anything else. The guardian also signs the amount and route they
+  were shown, and the program compares them.
+- **A rules change makes a pending claim unusable at once:** approve and capture compare the version. Anyone can then mark it
+  `Cancelled`. Expiry works the same way.
+- **Wallet route:** the USDC moves in the same instruction that passes the last check.
+- **Partner route:** only the route's attester key can capture, only the exact amount, and only to
+  the route's destination. The partner captures when our workflow asks it to pay, which is after the rate check.
+- **Refund:** the partner's key returns the exact amount to the vault, once.
+
+### Rules and delays
+
+| Change | When it applies |
+|---|---|
+| Lower cap, lower threshold, disable a route, revoke the spender, pause, add a guardian where there is none | at once |
+| Raise cap, raise threshold, add a route, set a new spender, resume | after 1 day |
+| Remove or replace the guardian, guardian resigns, change the withdrawal account | after 7 days |
+
+- A change that mixes classes takes the longest delay. The sender and the guardian can each cancel a queued change.
+  The exception: the guardian cannot cancel their own removal or replacement, or they could never be removed.
+- **Period length and anchor never change.** A shorter period with the same cap pays out more, not less, so it
+  is not a tightening. A sender who wants another length creates a new allowance.
+- **Guardian undo:** within 7 days of the first tightening the guardian can restore the cap, threshold and
+  pause state from before it, and nothing beyond that. It does not restore a revoked spender key or a disabled route, because those
+  may have been switched off for being compromised.
+- Each applied change raises the rules version.
+
+### Getting money out
+- The sender can withdraw at any time, in any state, also while paused, but only to the registered withdrawal account.
+  A pending claim does not block it; that claim then cannot be captured.
+- Withdrawal may take everything in the vault, including tokens sent to it directly. Those never raise what claims may use.
+- **Level-2 pause** lasts at most 3 days and cannot be set again until 1 day after it ends.
+
+### Rent and closing
+- Claim accounts are paid from the sender's `RentReserve` and return their rent to it. The fee payer pays fees only.
+- Someone can send a little SOL to a future claim address to make its creation fail. The program must accept an address that already holds SOL.
+- Anyone can close a claim that is rejected, expired, cancelled or refunded, or a released wallet claim. A partner-confirmed claim
+  can be closed 30 days after release, so a reversal can still be booked. A released or failed partner claim stays open until it is confirmed or refunded.
+- Closing never frees the number.
+
+### Limits and events
+- Every parameter is bounded when written. A `demo` build feature lowers the minimum period and the delays to minutes; nothing else
+  differs, and a deployed program states which build it is.
+- Every transition emits an event through a self-call, not only a log line, because logs can be cut off.
+
+## Consequences
+- **If our server is taken over,** it can delay payouts and nothing more. It holds no key the program accepts.
+- **If the partner's key is stolen,** it can capture claims that are already approved, for their exact
+  amount, to the partner's own registered account. The rate check can be skipped that way.
+- **If the spender's key is stolen,** it can spend up to the cap through the registered routes, with the guardian above the threshold.
+- **If the sender's key is stolen,** it can freeze the allowance or withdraw to the registered account. Anything looser waits
+  and can be cancelled by the guardian. The exception is a change to the guardian: only the sender can cancel that, so the 7 days are the protection.
+- **A program bug is our risk now:** the vault holds funds until release. So the upgrade authority is a named multisig and withdrawal never pauses.
+- The payout workflow starts from `ClaimApproved`, and the mock partner captures on chain before it pays INR.
+
+## Not in slice 3
+- Squads policies and top-ups, and the elder-guardian scenario (its expiring veto, OQ-15).
+- Plain-words requests (ADR 0015) stay off chain: a claim needs the sender's or spender's signature, and the wallet screens come in slice 4.
+
+## What this changes in earlier ADRs
+
+| ADR | Change |
+|---|---|
+| 0002 | Option 3 is chosen. No Squads top-up in slice 3 |
+| 0004 | Replacing a guardian waits 7 days, not 48 h. Only the final veto is built |
+| 0006 | Partner claims stop at `Approved` until captured. `Refunded` is new. One claim counter per allowance |
+| 0007 | Period length is fixed. The withdrawal account waits 7 days. The undo has a time limit and leaves out keys and routes |
+| 0010 | The attester key also captures. Replacing it means adding a new route |
+| 0011, 0014 | The workflow starts from the approval. A declined or expired hold cancels a claim whose USDC never left |
+
+## What would change this
+A partner that cannot sign Solana transactions (then a capture key per route with its own limits), or legal advice against holding funds in a program.

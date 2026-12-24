@@ -2,6 +2,10 @@
 
 > **Scope v2 (2026-11-17):** slices per `../../colosseum/PLAN-roles-projects-prep-2026-11.md` §3. Slice 1 is off-chain (ledger, payout workflow, mock partner); program code starts in slice 3. Kora and SF `subscriptions` are backlog, so the trust-model lines that mention them describe the pre-v2 design until an ADR updates them. The invariants still apply. **v2+ (2026-11-20):** two payout routes under the same rules: wallet route (USDC straight to the family wallet, hosted devnet demo) and partner route (INR via the mock partner, local demo); FX quotes + reversals in slice 2; transaction landing + devnet setup in slice 3; hosted demo + fault panel in slice 4. Slice 1 is unchanged.
 
+> **Slice 3 (2026-12-25):** [ADR 0016](docs/adr/0016-on-chain-vault-and-claims.md) decides the program: our own vault,
+> no Squads integration, and partners capture approved claims. Where a line below differs, ADR 0016 and
+> `docs/05-invariants.md` win.
+
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
 > **Status:** slices 1, 2 and 2b (off-chain payout path, webhooks, reversals, FX quote and hold,
