@@ -21,8 +21,11 @@ build/
 **/*.pem
 **/*.key
 
-# AI tooling — local, per-developer (AGENTS.md / CLAUDE.md stay committed)
-.claude/
+# AI tooling — local, per-developer (AGENTS.md / CLAUDE.md and shared skills stay committed)
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify/
 CLAUDE.local.md
 .codegraph/
 
