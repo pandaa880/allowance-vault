@@ -204,6 +204,44 @@ export const ledgerQueries = {
     FROM ledger.claim_transitions WHERE claim_id = ANY($1::uuid[])
     ORDER BY claim_id, seq DESC`,
 
+  /** The database clock, unix ms. */
+  readClock: 'SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text AS now_ms',
+
+  /** $1 claim ids. `to_state` is null before the first move. `since_ms` is the start of the unbroken
+   * run in the newest state, so a repeated row cannot make an old claim look fresh. A hold counts
+   * from the first one, and only a claim in `fx_hold` with FX terms has an end. */
+  claimTimes: `SELECT c.claim_id::text AS claim_id, latest.to_state,
+      floor(extract(epoch FROM coalesce(run.since, c.created_at)) * 1000)::bigint::text AS since_ms,
+      CASE WHEN latest.to_state = 'fx_hold' THEN (
+        SELECT (floor(extract(epoch FROM min(h.created_at)) * 1000)::bigint + f.hold_ttl_ms)::text
+        FROM ledger.claim_transitions h
+        WHERE h.claim_id = c.claim_id AND h.to_state = 'fx_hold'
+      ) END AS hold_ends_at_ms
+    FROM ledger.claims c
+    LEFT JOIN ledger.claim_fx_terms f ON f.claim_id = c.claim_id
+    LEFT JOIN LATERAL (
+      SELECT t.to_state FROM ledger.claim_transitions t
+      WHERE t.claim_id = c.claim_id ORDER BY t.seq DESC LIMIT 1
+    ) AS latest ON true
+    LEFT JOIN LATERAL (
+      SELECT min(r.created_at) AS since FROM ledger.claim_transitions r
+      WHERE r.claim_id = c.claim_id AND r.seq > coalesce((
+        SELECT max(o.seq) FROM ledger.claim_transitions o
+        WHERE o.claim_id = c.claim_id AND o.to_state <> latest.to_state), 0)
+    ) AS run ON true
+    WHERE c.claim_id = ANY($1::uuid[]) ORDER BY c.claim_id`,
+
+  /** $1 claim ids. Whether a reserve was ever posted and whether a refund was booked. A claim with
+   * no postings has no row. */
+  claimReserveAndRefund: `SELECT t.claim_id::text AS claim_id,
+      bool_or(a.kind = 'reserved' AND e.direction = 'debit') AS has_reserve,
+      bool_or(t.kind = 'refund') AS refunded
+    FROM ledger.transactions t
+    JOIN ledger.journal_entries e ON e.txn_id = t.id
+    JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE t.claim_id = ANY($1::uuid[])
+    GROUP BY t.claim_id`,
+
   /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
    * without a key must reach the row parser and fail, not disappear. */
   claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,

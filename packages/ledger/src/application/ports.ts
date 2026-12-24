@@ -4,6 +4,7 @@ import type {
   ClaimTransitionRow,
   PostSettlementAdjustment,
 } from '../domain/claims.js';
+import type { ClaimState } from '../domain/claim-lifecycle.js';
 import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../domain/fx.js';
 import type { AccountKind, Currency, EntryInput, Totals } from '../domain/journal.js';
 
@@ -110,6 +111,53 @@ export interface ClaimFactsQuery {
   /** Also read every claim with a payout booked in `[bookedFrom, bookedTo)`, unix ms. */
   readonly bookedFrom: number;
   readonly bookedTo: number;
+}
+
+export interface PeriodFactsQuery {
+  /** The period scope whose unused cap is wanted. */
+  readonly scope: string;
+  /** Claims to read; ids the ledger never opened are left out of the answer. */
+  readonly claimIds: readonly string[];
+}
+
+export interface ClaimCapFact {
+  readonly claimId: string;
+  readonly state: ClaimState;
+  /** A reserve was posted, so the scope's unused cap already accounts for this claim. */
+  readonly hasReserve: boolean;
+  /** Money came back: a `reversed` claim, or a refund booked on a `settled` one. */
+  readonly reversed: boolean;
+}
+
+export interface PeriodFacts {
+  readonly unused: bigint;
+  readonly claims: readonly ClaimCapFact[];
+}
+
+/** Read-only: what a caller deciding on a new claim needs, from one database snapshot. */
+export interface PeriodFactsReader {
+  periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts>;
+}
+
+export interface ClaimTime {
+  readonly claimId: string;
+  readonly state: ClaimState;
+  /** When the unbroken run in `state` began, unix ms; the claim's creation before any move. */
+  readonly sinceMs: number;
+  /** In `fx_hold`: the FIRST hold plus the claim's own TTL, as the payout workflow counts it. */
+  readonly holdEndsAtMs: number | null;
+}
+
+export interface ClaimTimes {
+  /** The database clock, read in the same snapshot as the claims. */
+  readonly nowMs: number;
+  /** Ids the ledger never opened are left out. */
+  readonly claims: readonly ClaimTime[];
+}
+
+/** Read-only: how long each claim has been where it is. */
+export interface ClaimTimesReader {
+  claimTimes(query: { readonly claimIds: readonly string[] }): Promise<ClaimTimes>;
 }
 
 /** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */

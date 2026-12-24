@@ -4,11 +4,11 @@ Send a monthly USDC allowance to family, with rules they can see and you can tru
 spending categories, time-locked releases, a guardian for large claims, and receipts on Solana.
 Family members don't need SOL to claim.
 
-> **Status (Dec 2026):** slice 1 released as `v0.1.0`: the off-chain payout path (ledger, payout
-> workflow, mock partner) is built and tested. Slice 2 (webhooks, reversals, FX quote and hold,
-> reconciliation, property tests) is built and tested but not yet released. The Solana program is
-> still Anchor's template. Devnet and test tokens only. The INR payout partner is a mock; nothing
-> here moves real money.
+> **Status (Dec 2026):** slices 1 and 2 are released (`v0.2.0`): the off-chain payout path, with
+> webhooks, reversals, FX quote and hold, reconciliation and property tests, is built and tested.
+> Slice 2b, payouts asked for in plain words, is built and not released yet.
+> The Solana program is still Anchor's template. Devnet and test tokens only. The INR payout
+> partner is a mock; nothing here moves real money.
 
 ## How it works
 A claim names one of two payout routes, under the same caps, periods and guardian:
@@ -144,8 +144,8 @@ cd packages/reconciliation && pnpm demo
 
 **What is mock or not proven:**
 - **The partner is a mock,** and so are its rates. There is no UI for the family to confirm a rate.
-- **No worker or server entry point.** The workflows and the webhook receiver are libraries that
-  the tests wire up. `--apply` needs a running worker to book a reversal.
+- **No server for the webhooks.** The receiver is a library that the tests wire up. Slice 2b adds a
+  worker process, which `--apply` needs to book a reversal.
 - **`--apply` has not been run against a deployed Temporal server.** Its tests use a local
   Temporal test server.
 - **A partner must report a spent quote as used,** never as expired. "Expired" is read as proof
@@ -155,9 +155,55 @@ cd packages/reconciliation && pnpm demo
 - **The statement has a lookback** (24 hours by default). A payout that stays pending longer than
   that is seen on the statement by no run with the default lookback.
 
+## Slice 2b: ask in plain words
+A parent types "send Aarav money for books" and an amount. A language model (DeepSeek) reads the
+message. It never decides, and it never touches the money: code does both
+([ADR 0015](docs/adr/0015-agent-proposals-and-policy-gate.md)).
+
+```mermaid
+flowchart LR
+  M[Message and typed amount] --> A[Model: what is asked, for whom, any risk, how sure]
+  A --> G{Policy gate, plain code}
+  M -- amount --> G
+  G -- deny --> X[Nothing is paid]
+  G -- needs approval --> H[Parent approves] --> P[PayoutWorkflow, once per claim]
+  G -- auto --> P
+```
+
+- **The model answers four closed questions.** The amount is always the one the parent typed. A
+  refusal, a timeout or an answer in the wrong shape is a denial.
+- **The gate is a pure function.** A first payout, a large or repeated amount, any doubt from the
+  model, or a message that does not name exactly the chosen person needs approval.
+- **One request pays at most once,** also after a double submit, a double approval or a crash.
+
+**See it:** a [recorded run](docs/recorded-run.md) with the real model. The worker is killed after
+the partner has paid and the reply was lost. A new worker finishes the job: one payout.
+
+**Measured** on 49 messages we wrote, five times each, with `deepseek-flash`
+([report](packages/agent/evals/reports/deepseek-flash.md)):
+
+| | With the model | Without it: name matching, same gate |
+|---|---|---|
+| Right answer, first try | 48 of 49 | 31 of 49 |
+| Messages where money would wrongly leave without approval | 0 | 17 |
+
+These are our own cases and few, so they show the design at work, not an error rate. CI replays the
+recorded answers on every change.
+
+**Try it** without a key (a canned model, local only):
+```sh
+docker compose up -d --wait
+pnpm --filter @allowance-vault/agent drive
+```
+Commands and settings are in [`packages/README.md`](packages/README.md).
+
+**Not covered:** there is no login, so a receipt cannot prove who approved. There is no screen, only
+a command line. The message, first names and aliases go to DeepSeek, so use invented ones.
+
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
-2. **Webhooks, FX, reversals and reconciliation** (off-chain). Built; not yet released.
+2. **Webhooks, FX, reversals and reconciliation** (off-chain). Released as `v0.2.0`.
+   Then 2b, **payouts asked for in plain words**: built, not released yet.
 3. **Real chain:** Anchor program, wallet route, indexer.
 4. **Product and hosted demo** on devnet.
 
@@ -167,6 +213,7 @@ packages/ledger/            double-entry Postgres ledger, claim status history, 
 packages/payout-workflow/   Temporal payout and reversal workflows, webhook receiver
 packages/mock-partner/      mock licensed payout partner: quotes, statements, signed webhooks, faults
 packages/reconciliation/    ledger-vs-statement report, apply mode, demo
+packages/agent/             plain-words requests: policy gate, model adapter, evals, worker, CLI
 packages/events/            ClaimReleased contract and a fake source (the indexer replaces it in slice 3)
 programs/allowance-vault/   Anchor program (template until slice 3)
 app/                        web app (slice 4)

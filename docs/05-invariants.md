@@ -37,9 +37,20 @@ faults (L1's workflow rules are covered by Temporal integration tests instead). 
 | L1 | Booked at most once: the ledger settles (books as paid) at most one payout per claim id, whatever the retries, crashes or duplicate events; any attempt to settle a second payout is refused. The workflow never pays again on an unknown outcome: only on "not found" after the waiting window, when no payout was ever named, with the same reference and key, and at most 3 pay calls in total, the first included. A partner paying twice on its own is caught by this check, not prevented; finding such payouts is reconciliation (FR-27 in slice 2, L6 in slice 3). Workflow rules are tested by Temporal integration tests (reworded 2026-12-07, OQ-12) | 1 |
 | L2 | Every ledger transaction balances (debits = credits) and entries are append-only | 1 |
 | L3 | An idempotency key replayed with a different request hash is rejected | 1 |
-| L4 | Money is conserved as flows, per claim (reserved ends in exactly one of released or refunded) and per period (authorized = unused + reserved + released + refunded + fx_adjustment − restored, where `restored` gives the cap back after a refund that settles in the claim's own period, `refunded` never decreases, and unused ≤ authorized; requests keep unused ≥ 0, only a post-start `fx_adjustment` may push it below and then new reserves in that period are refused: ADR 0012 addendum 2026-12-09); no wording depends on where funds sit (ADR 0012) | 2 |
-| L5 | A payout starts only on an unexpired quote no more than 1% worse for the family than the rate the family confirmed; an expired quote is re-quoted; outside the band the claim is held until re-confirmed, declined or the hold TTL ends (then the reserve is released). After the payout starts the partner honours the quote; any USDC difference is an `fx_adjustment` charged to the sender (ADR 0014, accepted 2026-12-09) | 2 |
+| L4 | Money is conserved as flows, per claim (reserved ends in exactly one of released (booked as paid), or returned to the period's unused cap when no payout happens (failed, declined or hold expired); a refund later moves a released amount to refunded) and per period (authorized = unused + reserved + released + refunded + fx_adjustment − restored, where `restored` gives the cap back after a refund that settles in the claim's own period, `refunded` never decreases, and unused ≤ authorized; requests keep unused ≥ 0, only a post-start `fx_adjustment` may push it below and then new reserves in that period are refused: ADR 0012 addendum 2026-12-09); no wording depends on where funds sit (ADR 0012) | 2 |
+| L5 | A payout starts only on an unexpired quote no more than 1% worse for the family than the rate the family confirmed; an expired quote is re-quoted; a quote more than 1% worse holds the claim until re-confirmed, declined or the hold TTL ends (on decline or TTL the reserve returns to the unused cap). After the payout starts the partner honours the quote; any USDC difference is an `fx_adjustment` charged to the sender (ADR 0014, accepted 2026-12-09) | 2 |
 | L6 | Chain, ledger and partner statement agree, or the reconciliation report names the mismatch | 3 |
+
+### Agent invariants (slice 2b, proposed: ADR 0015)
+
+| # | Invariant | Slice |
+|---|---|---|
+| L7 | A payout amount comes only from the parent's confirmed input, never from a model answer | 2b |
+| L8 | A `deny`, including every model failure, never creates a claim | 2b |
+| L9 | One request id of one sender creates at most one proposal and at most one claim, whatever the double submits, double approvals or restarts; the same id with other content is an error | 2b |
+| L10 | Every proposal, refusals included, stores a decision; no payout starts until the `auto` or approved decision that permits it is stored | 2b |
+| L11 | Approval names the newest decision of a waiting proposal and re-runs the gate; it permits only what that decision showed. A `deny` is final, and a new reason or period needs a new approval | 2b |
+| L12 | `auto` only when the message names exactly the one member the model picked, or the parent picked a past paid and unreversed payment; the model never picks the route | 2b |
 
 **L3 exception (decided 2026-12-22).** A reversal is identified by claim and partner payout id. A
 retry with another reason or another current period is answered as a replay and books nothing.

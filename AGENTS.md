@@ -4,9 +4,8 @@
 
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status:** slice 1 (off-chain payout path) is released as `v0.1.0`; slice 2 (webhooks,
-> reversals, FX quotes and hold, reconciliation, property tests) is built on `develop` and not yet
-> released. The program still contains Anchor's
+> **Status:** slices 1 and 2 (off-chain payout path, webhooks, reversals, FX quote and hold,
+> reconciliation, property tests) are released as `v0.2.0`. The program still contains Anchor's
 > template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
@@ -159,3 +158,4 @@ docs/                       design docs, ADRs, threat model, invariants.
 - **TypeScript tests** live in a mirrored `test/` tree per package (not colocated): they need a real Postgres and shared helpers, and the layers (`domain`, `application`, `infrastructure`) are tested at different levels. This is the recorded exception to the global "colocate tests" rule.
 - **SQL conventions** (from the PR 1 database review): every statement is a named constant in `infrastructure/pg/queries.ts` (tests reuse those, and keep test-only inspection and attack SQL in `test/support/sql.ts`; a scan test fails on inline SQL anywhere else); tables are always schema-qualified (`ledger.`); every PL/pgSQL function pins `SET search_path = pg_catalog, pg_temp`; every constraint has an explicit name; an app-level invariant ("X never mixes Y") must also be a database constraint, or the code says why it cannot be; rows read back are parsed with zod, never trusted through `query<T>()`; the TypeScript value lists and the SQL CHECK lists are tied together by a test.
 - **Gates** before any PR: `pnpm run gates` (typecheck, type-aware lint, format check, tests; needs `docker compose up -d --wait`). For Rust changes also `cargo fmt --all --check` and `cargo clippy --workspace --lib -- -D warnings`.
+- **End to end:** after changing how a payout behaves, also run `pnpm --filter @allowance-vault/agent drive` (real worker and CLI, mock partner). How to use it: `.claude/skills/verify/SKILL.md`.

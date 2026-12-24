@@ -8,6 +8,16 @@
 
 /** Reads the tests make to check an outcome. */
 export const inspect = {
+  /** $1 claim id. When the claim and each of its moves were written, unix ms, oldest first. */
+  claimTimeline: `SELECT 'created' AS to_state,
+      floor(extract(epoch FROM created_at) * 1000)::bigint::text AS at, 0 AS seq
+    FROM ledger.claims WHERE claim_id = $1
+    UNION ALL SELECT to_state, floor(extract(epoch FROM created_at) * 1000)::bigint::text, seq
+    FROM ledger.claim_transitions WHERE claim_id = $1 ORDER BY seq`,
+  /** $1 claim id. A second `payout_unknown` row, which `transition()` itself never writes. */
+  repeatUnknown: `INSERT INTO ledger.claim_transitions (claim_id, seq, from_state, event, to_state)
+    SELECT claim_id, max(seq) + 1, 'payout_unknown', 'submit_unknown', 'payout_unknown'
+    FROM ledger.claim_transitions WHERE claim_id = $1 GROUP BY claim_id`,
   /** $1 scope. */
   journalRowsInScope: `SELECT count(*)::int AS n
     FROM ledger.journal_entries e JOIN ledger.accounts a ON a.id = e.account_id

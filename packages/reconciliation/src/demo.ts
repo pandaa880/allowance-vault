@@ -5,7 +5,7 @@ import { runDemo } from './demo-scenario.js';
 import { toMarkdown } from './domain/render.js';
 
 const serverUrl =
-  process.env['DATABASE_URL'] ?? 'postgres://vault:vault@localhost:54329/vault_test';
+  process.env['DATABASE_URL'] ?? 'postgres://vault:vault@127.0.0.1:54329/vault_test';
 
 const { matching, mismatched, before, applied } = await withThrowawayDatabase(
   serverUrl,

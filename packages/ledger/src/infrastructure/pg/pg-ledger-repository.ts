@@ -29,6 +29,7 @@ import {
   parseLockKeyRows,
   parsePostSettlementAdjustmentRows,
   parseTotalsRows,
+  totalsByKind,
 } from './rows.js';
 
 /**
@@ -122,13 +123,7 @@ class PgLedgerTx implements LedgerTx {
 
   async scopeTotals(scope: string): Promise<Partial<Record<AccountKind, Totals>>> {
     const { rows } = await this.client.query(ledgerQueries.scopeTotals, [scope]);
-    const totals: Partial<Record<AccountKind, Totals>> = {};
-    for (const row of parseTotalsRows(rows)) {
-      const entry = (totals[row.kind] ??= { debits: 0n, credits: 0n });
-      if (row.direction === 'debit') entry.debits = BigInt(row.total);
-      else entry.credits = BigInt(row.total);
-    }
-    return totals;
+    return totalsByKind(parseTotalsRows(rows));
   }
 
   async lockClaim(claimId: string): Promise<void> {

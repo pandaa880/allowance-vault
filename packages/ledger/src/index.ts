@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createLedger, type Ledger } from './application/ledger.js';
-import type { LedgerReader } from './application/ports.js';
+import type { ClaimTimesReader, LedgerReader, PeriodFactsReader } from './application/ports.js';
 import {
   PgLedgerReader,
   type PgLedgerReaderOptions,
@@ -29,6 +29,13 @@ export type {
   LedgerReader,
   LedgerRepository,
   LedgerTx,
+  ClaimCapFact,
+  ClaimTime,
+  ClaimTimes,
+  ClaimTimesReader,
+  PeriodFacts,
+  PeriodFactsQuery,
+  PeriodFactsReader,
 } from './application/ports.js';
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
 export {
@@ -57,7 +64,7 @@ export type { BoundQuote, ClaimFx, ConfirmedRate, FxTerms } from './domain/fx.js
 export * from './domain/journal.js';
 export * from './domain/result.js';
 export type { PgLedgerReaderOptions } from './infrastructure/pg/pg-ledger-reader.js';
-export { migrate } from './infrastructure/pg/migrate.js';
+export { migrate, type MigrateOptions } from './infrastructure/pg/migrate.js';
 export {
   createPgPool,
   PgLedgerRepository,
@@ -70,4 +77,4 @@ export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOp
 export const createPgLedgerReader = (
   pool: Pick<Pool, 'connect'>,
   options?: PgLedgerReaderOptions,
-): LedgerReader => new PgLedgerReader(pool, options);
+): LedgerReader & PeriodFactsReader & ClaimTimesReader => new PgLedgerReader(pool, options);

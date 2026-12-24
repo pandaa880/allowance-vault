@@ -21,10 +21,19 @@ build/
 **/*.pem
 **/*.key
 
-# AI tooling — local, per-developer (AGENTS.md / CLAUDE.md stay committed)
-.claude/
+# AI tooling — local, per-developer (AGENTS.md / CLAUDE.md and shared skills stay committed)
+**/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/verify/
 CLAUDE.local.md
 .codegraph/
 
 # OS
 .DS_Store
+
+# Model evals: the live run's spend total, lock, quick checks and half-written files stay local
+packages/agent/evals/.spend.json
+packages/agent/evals/.spend.lock
+packages/agent/evals/quick/
+packages/agent/evals/**/*.tmp
