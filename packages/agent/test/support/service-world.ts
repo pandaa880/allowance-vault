@@ -34,6 +34,7 @@ export const answerJson = (recipient: string, extra: Record<string, unknown> = {
 
 /** `store` with a database clock that a test can move forward. */
 const clocked = (store: AgentStore, clock: { offset: number }): AgentStore => ({
+  senderIds: () => store.senderIds(),
   withSenderLock: (senderId, work) =>
     store.withSenderLock(senderId, (tx) => {
       const moved: AgentTx = Object.create(tx);
@@ -57,10 +58,10 @@ const messageOf = (amount: bigint, text = 'send Aarav money') => ({
   route: 'PARTNER',
 });
 
-export function useService() {
-  const { pool, store } = useStore();
+export function useService(url: string = databaseUrl) {
+  const { pool, store } = useStore(url);
   // A pool of its own: see `AgentServiceDeps.ledger`.
-  const ledgerPool = createPgPool(databaseUrl);
+  const ledgerPool = createPgPool(url);
   const ledger = createPgLedger(ledgerPool);
   const reader = createPgLedgerReader(ledgerPool);
   /** Gives up fast, so a probe shows whether the sender lock is held. */

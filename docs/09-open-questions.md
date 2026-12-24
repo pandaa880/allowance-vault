@@ -383,6 +383,10 @@ if a claim sits in "submitting" past an expected time, a human must be told. Wor
 2. Who is told when it's exceeded, and how?
 3. Does the Audit view show stuck claims to the sender?
 
+**For permitted agent claims (slice 2b):** the rule behind the operator's claim list is
+`claimHealth` in `packages/agent/src/domain/claim-health.ts`; see "Running it" in
+`packages/README.md`.
+
 
 ---
 

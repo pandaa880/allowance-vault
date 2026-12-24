@@ -74,6 +74,9 @@ export const agentQueries = {
       timestamptz 'epoch' + $18::bigint * interval '1 millisecond', $19::uuid
     FROM agent.proposals p WHERE p.proposal_id = $1 AND p.sender_id = $2`,
 
+  listSenderIds: `SELECT sender_id FROM agent.proposals
+    UNION SELECT sender_id FROM agent.policy_versions ORDER BY sender_id`,
+
   /** $1 sender. One statement, so everything shares one snapshot and one clock reading. */
   readSnapshot: `SELECT jsonb_build_object(
     'now', ${unixMs('clock_timestamp()')},

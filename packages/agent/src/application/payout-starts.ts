@@ -1,13 +1,11 @@
 /** Starting payouts for `permitted` proposals. Nothing here runs under the sender lock. */
 import { err, ok, type Result } from '@allowance-vault/ledger';
+import { RESUME_WINDOW_MS } from '../domain/claim-health.js';
 import { isSenderId } from '../domain/period.js';
 import { invalidIdentifier, type InvalidIdentifierRejection } from './settings.js';
 import type { AgentServiceDeps, PayoutStarter, StoredProposal } from './ports.js';
 
 export type StartOutcome = 'started' | 'failed';
-
-/** How long `resume` retries on its own; after that a person starts it. */
-export const RESUME_WINDOW_MS = 15 * 60_000;
 
 /**
  * Claim, amount, scope and rate come from the stored proposal and decision, never from the current

@@ -200,3 +200,9 @@ export const parsePolicyRows = (rows: unknown): Policy | undefined => {
   const [row] = z.array(z.object({ policy: z.unknown() })).parse(rows);
   return row && parseStoredPolicy(row.policy);
 };
+
+export const parseSenderIdRows = (rows: unknown): string[] =>
+  z
+    .array(z.object({ sender_id: z.string() }))
+    .parse(rows)
+    .map((row) => row.sender_id);

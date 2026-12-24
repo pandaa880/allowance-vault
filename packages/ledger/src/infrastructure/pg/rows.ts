@@ -5,7 +5,7 @@ import type {
   ClaimTransitionRow,
   PostSettlementAdjustment,
 } from '../../domain/claims.js';
-import { ADJUSTMENT_REASONS } from '../../domain/claims.js';
+import { ADJUSTMENT_REASONS, INITIAL_CLAIM_VIEW } from '../../domain/claims.js';
 import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import {
   ACCOUNT_KINDS,
@@ -134,6 +134,25 @@ const reserveAndRefundRow = z.object({
   has_reserve: z.boolean(),
   refunded: z.boolean(),
 });
+
+const clockRow = z.object({ now_ms: integerText });
+
+const claimTimeRow = z
+  .object({
+    claim_id: z.string(),
+    to_state: z.enum(CLAIM_STATES).nullable(),
+    since_ms: integerText,
+    hold_ends_at_ms: integerText.nullable(),
+  })
+  .transform((r) => ({
+    claimId: r.claim_id,
+    state: r.to_state ?? INITIAL_CLAIM_VIEW.status.state,
+    sinceMs: Number(r.since_ms),
+    holdEndsAtMs: r.hold_ends_at_ms === null ? null : Number(r.hold_ends_at_ms),
+  }));
+
+export const parseClockRows = (rows: unknown) => z.tuple([clockRow]).parse(rows)[0];
+export const parseClaimTimeRows = (rows: unknown) => z.array(claimTimeRow).parse(rows);
 
 export const parseReserveAndRefundRows = (rows: unknown) =>
   z.array(reserveAndRefundRow).parse(rows);

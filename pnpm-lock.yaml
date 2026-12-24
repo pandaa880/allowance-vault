@@ -181,12 +181,18 @@ importers:
       '@allowance-vault/ledger':
         specifier: workspace:*
         version: link:../ledger
+      '@allowance-vault/mock-partner':
+        specifier: workspace:*
+        version: link:../mock-partner
       '@allowance-vault/payout-workflow':
         specifier: workspace:*
         version: link:../payout-workflow
       '@temporalio/client':
         specifier: 1.26.0
         version: 1.26.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/worker':
+        specifier: 1.26.0
+        version: 1.26.0(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.33)(protobufjs@8.8.1)
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -194,13 +200,7 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@allowance-vault/mock-partner':
-        specifier: workspace:*
-        version: link:../mock-partner
       '@temporalio/testing':
-        specifier: 1.26.0
-        version: 1.26.0(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.33)(protobufjs@8.8.1)
-      '@temporalio/worker':
         specifier: 1.26.0
         version: 1.26.0(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.33)(protobufjs@8.8.1)
       '@types/node':

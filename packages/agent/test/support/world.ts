@@ -18,8 +18,8 @@ import { databaseUrl } from './db.js';
 import { inspect } from './sql.js';
 
 /** A migrated pool and a store, opened and closed around the test file. */
-export function useStore() {
-  const pool = createPgPool(databaseUrl);
+export function useStore(url: string = databaseUrl) {
+  const pool = createPgPool(url);
   const store = new PgAgentStore(pool);
   beforeAll(async () => {
     await migrateAgent(pool);

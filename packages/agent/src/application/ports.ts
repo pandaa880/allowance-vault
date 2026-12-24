@@ -1,4 +1,4 @@
-import type { PeriodFactsReader, Result } from '@allowance-vault/ledger';
+import type { ClaimTimesReader, PeriodFactsReader, Result } from '@allowance-vault/ledger';
 import type { Member } from '../domain/facts.js';
 import type { MemberInput, MemberRejection } from '../domain/member.js';
 import type { Policy } from '../domain/policy.js';
@@ -112,6 +112,8 @@ export interface AgentTx {
 }
 
 export interface AgentStore {
+  /** Every sender with a proposal or a policy, sorted. Read without a lock. */
+  senderIds(): Promise<readonly string[]>;
   /**
    * Runs `work` atomically while holding this sender's lock. It never runs `work` twice. It
    * resolves only after a real commit.
@@ -157,7 +159,7 @@ export interface AgentServiceDeps {
    * Read while the sender's lock is held, so it must not share a connection pool with `store`:
    * callers waiting for the lock would hold every connection the lock holder needs.
    */
-  readonly ledger: PeriodFactsReader;
+  readonly ledger: PeriodFactsReader & ClaimTimesReader;
   readonly model: ModelPort;
   readonly starter: PayoutStarter;
   /** For each model attempt. */
