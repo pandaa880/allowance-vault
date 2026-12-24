@@ -4,10 +4,12 @@ pub mod claim_rules;
 pub mod constants;
 pub mod error;
 pub mod events;
+pub mod guardian;
 pub mod instructions;
 pub mod period;
 pub mod release;
 pub mod reserve;
+pub mod rules;
 pub mod state;
 
 use anchor_lang::prelude::*;
@@ -115,5 +117,90 @@ pub mod allowance_vault {
     /// Closes a finished claim.
     pub fn close_claim(ctx: Context<CloseClaim>) -> Result<()> {
         handle_close_claim(ctx)
+    }
+
+    /// Makes the rules stricter at once.
+    pub fn tighten(ctx: Context<Tighten>, args: TightenArgs) -> Result<()> {
+        handle_tighten(ctx, args)
+    }
+
+    /// Switches a route off for good.
+    pub fn disable_route(ctx: Context<DisableRoute>) -> Result<()> {
+        handle_disable_route(ctx)
+    }
+
+    /// Queues looser, or mixed, limits.
+    pub fn queue_limits(ctx: Context<QueueChange>, change: LimitsChange) -> Result<()> {
+        handle_queue_limits(ctx, change)
+    }
+
+    /// Queues a new route.
+    pub fn queue_route(ctx: Context<QueueRoute>, args: AddRouteArgs) -> Result<()> {
+        handle_queue_route(ctx, args)
+    }
+
+    /// Queues a guardian change.
+    pub fn queue_guardian(ctx: Context<QueueChange>, guardian: Option<Pubkey>) -> Result<()> {
+        handle_queue_guardian(ctx, guardian)
+    }
+
+    /// Queues a new withdrawal wallet.
+    pub fn queue_withdrawal_wallet(ctx: Context<QueueChange>, wallet: Pubkey) -> Result<()> {
+        handle_queue_withdrawal_wallet(ctx, wallet)
+    }
+
+    /// Applies queued limits.
+    pub fn apply_limits(ctx: Context<ApplyChange>) -> Result<()> {
+        handle_apply_limits(ctx)
+    }
+
+    /// Adds a queued route.
+    pub fn apply_route(ctx: Context<ApplyRoute>) -> Result<()> {
+        handle_apply_route(ctx)
+    }
+
+    /// Applies a queued guardian change.
+    pub fn apply_guardian(ctx: Context<ApplyChange>) -> Result<()> {
+        handle_apply_guardian(ctx)
+    }
+
+    /// Applies a queued withdrawal wallet.
+    pub fn apply_withdrawal_wallet(ctx: Context<ApplyChange>) -> Result<()> {
+        handle_apply_withdrawal_wallet(ctx)
+    }
+
+    /// Drops a queued change.
+    pub fn cancel_change(ctx: Context<CancelChange>) -> Result<()> {
+        handle_cancel_change(ctx)
+    }
+
+    /// Restores the limits from before a tightening.
+    pub fn undo_tightening(ctx: Context<UndoTightening>) -> Result<()> {
+        handle_undo_tightening(ctx)
+    }
+
+    /// Gives the guardian's notice.
+    pub fn resign(ctx: Context<Resign>) -> Result<()> {
+        handle_resign(ctx)
+    }
+
+    /// Takes the notice back.
+    pub fn cancel_resignation(ctx: Context<Resign>) -> Result<()> {
+        handle_cancel_resignation(ctx)
+    }
+
+    /// Removes a guardian whose notice ended.
+    pub fn finish_resignation(ctx: Context<FinishResignation>) -> Result<()> {
+        handle_finish_resignation(ctx)
+    }
+
+    /// Stops claims for every allowance, for a while.
+    pub fn set_program_pause(ctx: Context<ProgramPause>, seconds: i64) -> Result<()> {
+        handle_set_program_pause(ctx, seconds)
+    }
+
+    /// Ends that pause early.
+    pub fn lift_program_pause(ctx: Context<ProgramPause>) -> Result<()> {
+        handle_lift_program_pause(ctx)
     }
 }

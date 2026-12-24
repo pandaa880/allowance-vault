@@ -22,6 +22,10 @@ pub const CLAIM_SEED: &[u8] = b"claim";
 #[constant]
 pub const CONFIG_SEED: &[u8] = b"config";
 
+/// Seed of the one `PendingChange`, followed by the allowance.
+#[constant]
+pub const CHANGE_SEED: &[u8] = b"change";
+
 /// Decimals the mint must have, as USDC does.
 pub const MINT_DECIMALS: u8 = 6;
 /// Largest cap per period: 1,000,000 USDC in base units.
@@ -58,3 +62,38 @@ pub const CLOSE_DELAY_SECONDS: i64 = 30 * SECONDS_PER_DAY;
 /// Close delay in the demo build.
 #[cfg(feature = "demo")]
 pub const CLOSE_DELAY_SECONDS: i64 = 10 * 60;
+
+/// Wait for a queued change of limits or routes, and for adding a guardian.
+#[cfg(not(feature = "demo"))]
+pub const SHORT_DELAY_SECONDS: i64 = SECONDS_PER_DAY;
+/// The demo build's `SHORT_DELAY_SECONDS`.
+#[cfg(feature = "demo")]
+pub const SHORT_DELAY_SECONDS: i64 = 2 * 60;
+
+/// Wait for removing or replacing the guardian, for a new withdrawal wallet and for a resignation.
+#[cfg(not(feature = "demo"))]
+pub const LONG_DELAY_SECONDS: i64 = 7 * SECONDS_PER_DAY;
+/// The demo build's `LONG_DELAY_SECONDS`.
+#[cfg(feature = "demo")]
+pub const LONG_DELAY_SECONDS: i64 = 5 * 60;
+
+/// How long after the first tightening the guardian can undo it.
+#[cfg(not(feature = "demo"))]
+pub const UNDO_WINDOW_SECONDS: i64 = 7 * SECONDS_PER_DAY;
+/// The demo build's `UNDO_WINDOW_SECONDS`.
+#[cfg(feature = "demo")]
+pub const UNDO_WINDOW_SECONDS: i64 = 5 * 60;
+
+/// Longest level-2 pause.
+#[cfg(not(feature = "demo"))]
+pub const MAX_PROGRAM_PAUSE_SECONDS: i64 = 3 * SECONDS_PER_DAY;
+/// The demo build's `MAX_PROGRAM_PAUSE_SECONDS`.
+#[cfg(feature = "demo")]
+pub const MAX_PROGRAM_PAUSE_SECONDS: i64 = 10 * 60;
+
+/// Time after a level-2 pause ended before the next one can be set.
+#[cfg(not(feature = "demo"))]
+pub const PROGRAM_PAUSE_GAP_SECONDS: i64 = SECONDS_PER_DAY;
+/// The demo build's `PROGRAM_PAUSE_GAP_SECONDS`.
+#[cfg(feature = "demo")]
+pub const PROGRAM_PAUSE_GAP_SECONDS: i64 = 2 * 60;

@@ -11,6 +11,7 @@ use crate::{
     constants::*,
     error::VaultError,
     events::{ClaimApproved, ClaimRequested},
+    guardian::current_guardian,
     release::{release, Release},
     reserve,
     state::*,
@@ -98,7 +99,7 @@ pub fn handle_request_claim(
     );
     let needs_guardian = amount > allowance.threshold;
     require!(
-        !needs_guardian || allowance.guardian.is_some(),
+        !needs_guardian || current_guardian(allowance, now).is_some(),
         VaultError::GuardianRequired
     );
     require!(

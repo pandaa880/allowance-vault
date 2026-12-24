@@ -49,8 +49,108 @@ pub struct Allowance {
     pub pending_claim: Option<PendingClaim>,
     /// When a resigning guardian leaves, a Unix time.
     pub guardian_leave_at: Option<i64>,
+    /// What the one `PendingChange` holds, so an instruction that has to drop it cannot be given
+    /// none.
+    pub queued: Option<ChangeKind>,
+    /// What the guardian can restore after a tightening.
+    pub undo: Option<UndoSnapshot>,
     /// Canonical bumps, so later instructions do not search for them.
     pub bumps: AllowanceBumps,
+}
+
+/// The limits from before the first tightening of a window.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UndoSnapshot {
+    /// Cap per period.
+    pub cap: u64,
+    /// Guardian threshold.
+    pub threshold: u64,
+    /// Level-1 pause.
+    pub paused: bool,
+    /// When that first tightening happened; the window is counted from here.
+    pub taken_at: i64,
+}
+
+/// What a queued change is about.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// Cap, threshold, resuming or a new spender.
+    Limits,
+    /// A new route.
+    Route,
+    /// Adding, removing or replacing the guardian.
+    Guardian,
+    /// A new withdrawal wallet.
+    WithdrawalWallet,
+}
+
+impl ChangeKind {
+    /// A tightening drops these, so an old loosening cannot undo a later cut. The guardian and
+    /// withdrawal wallet changes stay, since a stolen sender key must not be able to hide them.
+    pub fn is_dropped_by_tightening(self) -> bool {
+        matches!(self, Self::Limits | Self::Route)
+    }
+}
+
+/// New limits. An absent value stays as it is.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LimitsChange {
+    /// New cap per period.
+    pub cap: Option<u64>,
+    /// New guardian threshold.
+    pub threshold: Option<u64>,
+    /// Ends the level-1 pause.
+    pub resume: bool,
+    /// New spender. Revoking one is a tightening, so there is no way to say "none" here.
+    pub spender: Option<Pubkey>,
+}
+
+/// A queued change with its new values.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Looser, or mixed, limits.
+    Limits(LimitsChange),
+    /// A route to add.
+    Route {
+        /// How money leaves on it.
+        kind: RouteKind,
+        /// The token account it pays.
+        destination: Pubkey,
+        /// The partner's key, on partner routes.
+        attester: Option<Pubkey>,
+    },
+    /// Who guards from then on.
+    Guardian(Option<Pubkey>),
+    /// Where withdrawals go from then on.
+    WithdrawalWallet(Pubkey),
+}
+
+impl Change {
+    /// The kind recorded on the allowance.
+    pub fn kind(&self) -> ChangeKind {
+        match self {
+            Self::Limits(_) => ChangeKind::Limits,
+            Self::Route { .. } => ChangeKind::Route,
+            Self::Guardian(_) => ChangeKind::Guardian,
+            Self::WithdrawalWallet(_) => ChangeKind::WithdrawalWallet,
+        }
+    }
+}
+
+/// The one queued change of an allowance.
+#[account]
+#[derive(InitSpace, Debug)]
+pub struct PendingChange {
+    /// The allowance it would change.
+    pub allowance: Pubkey,
+    /// What it would do.
+    pub change: Change,
+    /// When it was queued, a Unix time.
+    pub queued_at: i64,
+    /// From this time on anyone can apply it.
+    pub applies_at: i64,
+    /// Canonical bump.
+    pub bump: u8,
 }
 
 /// What the allowance needs to know about its pending claim.

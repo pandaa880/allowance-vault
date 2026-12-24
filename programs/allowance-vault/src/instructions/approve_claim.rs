@@ -8,6 +8,7 @@ use crate::{
     constants::*,
     error::VaultError,
     events::ClaimApproved,
+    guardian::require_guardian,
     release::{release, Release},
     state::*,
 };
@@ -67,10 +68,7 @@ pub fn handle_approve_claim(
     let accounts = &ctx.accounts;
     let claim = &accounts.claim;
     require_not_paused(&accounts.allowance, &accounts.config, now)?;
-    require!(
-        accounts.allowance.guardian == Some(accounts.guardian.key()),
-        VaultError::NotGuardian
-    );
+    require_guardian(&accounts.allowance, accounts.guardian.key(), now)?;
     require!(
         claim.state == ClaimState::Requested,
         VaultError::WrongClaimState

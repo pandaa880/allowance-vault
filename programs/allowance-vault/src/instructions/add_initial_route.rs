@@ -3,7 +3,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::TokenAccount;
 
-use crate::{constants::*, error::VaultError, events::RouteAdded, state::*};
+use crate::{constants::*, error::VaultError, events::RouteAdded, rules::*, state::*};
 
 /// What a new route is.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -36,13 +36,6 @@ pub struct AddInitialRoute<'info> {
     #[account(seeds = [RENT_SEED, allowance.key().as_ref()], bump = allowance.bumps.rent_reserve)]
     pub rent_reserve: SystemAccount<'info>,
     /// Classic token account the route will pay into.
-    #[account(
-        constraint = destination.mint == allowance.mint @ VaultError::WrongMint,
-        constraint = destination.key() != vault.key() @ VaultError::DestinationIsVault,
-        // Money in any other account owned by one of our addresses could never be moved again.
-        constraint = ![allowance.key(), vault.key(), rent_reserve.key()].contains(&destination.owner)
-            @ VaultError::DestinationOwnedByAllowance,
-    )]
     pub destination: Box<Account<'info, TokenAccount>>,
     /// The new route.
     #[account(
@@ -64,8 +57,15 @@ pub fn handle_add_initial_route(ctx: Context<AddInitialRoute>, args: AddRouteArg
         !allowance.ever_funded && allowance.next_claim == 0,
         VaultError::AllowanceAlreadyUsed
     );
-    require!(allowance.next_route < MAX_ROUTES, VaultError::TooManyRoutes);
-    check_attester(&args)?;
+    let destination = &ctx.accounts.destination;
+    check_new_route(
+        allowance,
+        destination.key(),
+        destination.mint,
+        destination.owner,
+        args.kind,
+        args.attester,
+    )?;
 
     let number = allowance.next_route;
     let route = Route {
@@ -89,18 +89,5 @@ pub fn handle_add_initial_route(ctx: Context<AddInitialRoute>, args: AddRouteArg
         attester: args.attester,
         time: Clock::get()?.unix_timestamp,
     });
-    Ok(())
-}
-
-fn check_attester(args: &AddRouteArgs) -> Result<()> {
-    require!(
-        args.attester != Some(Pubkey::default()),
-        VaultError::DefaultAddress
-    );
-    if args.kind.is_partner() {
-        require!(args.attester.is_some(), VaultError::AttesterRequired);
-    } else {
-        require!(args.attester.is_none(), VaultError::AttesterNotAllowed);
-    }
     Ok(())
 }

@@ -6,7 +6,7 @@ use anchor_spl::{
     token::{self, Mint, Token, TokenAccount, TransferChecked},
 };
 
-use crate::{constants::*, error::VaultError, events::Withdrawn, state::*};
+use crate::{constants::*, error::VaultError, events::Withdrawn, rules::raise_version, state::*};
 
 /// Accounts for taking USDC out. Nothing here depends on the guardian, the spender or a pause.
 #[event_cpi]
@@ -145,10 +145,7 @@ fn settle_tracked_funds(allowance: &mut Allowance, vault_balance: u64) -> Result
         .pending_claim
         .is_some_and(|claim| claim.amount > allowance.tracked_funds);
     if unaffordable {
-        allowance.rules_version = allowance
-            .rules_version
-            .checked_add(1)
-            .ok_or(VaultError::MathOverflow)?;
+        raise_version(allowance)?;
     }
     Ok(())
 }
