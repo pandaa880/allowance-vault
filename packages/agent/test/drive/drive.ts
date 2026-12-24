@@ -199,13 +199,14 @@ async function payOnce(s: Scenario, amount: bigint): Promise<string[]> {
   say(`  states shown by the CLI: ${states.join(' -> ')}`);
   check('the claim ends paid', states.at(-1), 'paid');
 
-  const refusal = async (...args: [string, ...string[]]) => (await s.cli(...args)).stderr.trim();
-  check(
-    'a second approve is refused',
-    await refusal('approve', ...approval),
-    'refused: NotWaiting',
-  );
-  check('a second start is refused', await refusal('start', ...target), 'refused: NotStartable');
+  const refusal = async (...args: [string, ...string[]]) => {
+    const { code, stderr } = await s.cli(...args);
+    return [code, stderr.trim()];
+  };
+  const approvedAgain = await refusal('approve', ...approval);
+  check('a second approve is refused', approvedAgain, [1, 'refused: NotWaiting']);
+  const startedAgain = await refusal('start', ...target);
+  check('a second start is refused', startedAgain, [1, 'refused: NotStartable']);
   await pause(SETTLE_MS);
   const payouts = await s.partner.store.listPayouts();
   check(
@@ -291,6 +292,11 @@ async function main(): Promise<void> {
       [large.state, large.reasons],
       ['awaiting_approval', ['over_payout_limit']],
     );
+    await pause(SETTLE_MS);
+    check('nothing more was paid', (await normal.partner.store.listPayouts()).length, 1);
+    check('the books still did not move', await normal.ledger.periodSummary(normal.scope), before);
+    // Stopped after the last wait: an interrupted drive must not report a pass.
+    stop.signal.throwIfAborted();
 
     if (values.hold && failures === 0) await hold(normal);
   });
