@@ -16,6 +16,26 @@ const completion = z.object({
   choices: z.tuple([choice], z.unknown()),
 });
 
+const tokens = z.int().nonnegative();
+const withUsage = z.object({
+  usage: z.object({ prompt_tokens: tokens, completion_tokens: tokens }),
+});
+
+export interface TokenUsage {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+}
+
+/** Null, never a throw, when the body has no well-formed token counts. */
+export function parseUsage(body: string): TokenUsage | null {
+  try {
+    const { usage } = withUsage.parse(JSON.parse(body));
+    return { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens };
+  } catch {
+    return null;
+  }
+}
+
 const printable = (value: unknown): string =>
   typeof value === 'string' ? value.replaceAll(/[^\x20-\x7e]/g, '').trim() : '';
 

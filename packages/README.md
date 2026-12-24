@@ -38,10 +38,25 @@ pnpm --filter @allowance-vault/agent cli start --sender <id> --proposal <id>
 ```
 
 The worker pays claims, and every 60 s it closes what ran out of time and retries failed starts.
-It and the CLI have no model, so there is no `propose` command yet and nothing runs the DeepSeek
-adapter. Its settings are `DEEPSEEK_API_KEY` and `DEEPSEEK_MODEL` (`deepseek-flash` by default, or
+It and the CLI have no model, so there is no `propose` command yet and only the evals run the
+DeepSeek adapter. Its settings are `DEEPSEEK_API_KEY` and `DEEPSEEK_MODEL` (`deepseek-flash` by default, or
 `deepseek-v4-pro`). `claims` exits 2 when it shows a stuck claim. `approve` cannot record who
 approved: slice 2b has no login.
+
+**Model evals** (`agent/evals/`): 49 hand-written messages with the answers expected of the model and
+the gate (`cases.json`). CI replays each committed recording with no network and fails on a payout
+sent without approval that a case does not allow, or on a report that no longer matches. There is no
+recording yet, so that test shows as skipped. Recording one is a hand-run command that calls the real
+model and costs money:
+
+```sh
+pnpm --filter @allowance-vault/agent evals:live [--model deepseek-v4-pro] [--max-usd 0.25] [--samples 1]
+```
+
+It needs `DEEPSEEK_API_KEY`, writes `evals/recordings/<model>.json` and `evals/reports/<model>.md`,
+and reserves each call's worst case before making it: at most `--max-usd` per run (default 1) and
+USD 5 over all runs, counted in `evals/.spend.json` (gitignored, so per checkout). `--samples 1` is a
+quick check that writes to the gitignored `evals/quick/` only.
 
 To see it all work without setting anything up, run the drive. It needs only the test Postgres. It
 creates a database of its own, starts Temporal, the mock partner and the worker, pays claims

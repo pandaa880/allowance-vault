@@ -31,3 +31,9 @@ CLAUDE.local.md
 
 # OS
 .DS_Store
+
+# Model evals: the live run's spend total, lock, quick checks and half-written files stay local
+packages/agent/evals/.spend.json
+packages/agent/evals/.spend.lock
+packages/agent/evals/quick/
+packages/agent/evals/**/*.tmp
