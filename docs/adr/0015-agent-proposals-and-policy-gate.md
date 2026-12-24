@@ -188,5 +188,6 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
 ## What would change this
 - The evals show wrong recipients reaching `auto`: remove `auto` or tighten it.
 - Self-reported confidence does not track accuracy (compared with agreement over repeated samples in
-  the evals): replace or drop that rule.
+  the [evals](../../packages/agent/evals/cases.json), see [packages/README.md](../../packages/README.md)):
+  replace or drop that rule.
 - A hosted version: needs login, rate limits and a spend limit first.
