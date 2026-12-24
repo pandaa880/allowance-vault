@@ -54,7 +54,8 @@ Options 1 and 3b together; after the payout starts, the partner honours the boun
     back to `fx_hold` (the hold TTL keeps running from the first hold).
   - `decline` signal, or the hold TTL ends (**24 h** default, per route, seconds in tests): the
     reserve is released (`reserved → source`, cap back) and the claim ends `failed` with reason
-    `fx_declined` or `fx_hold_expired`. The workflow ends; no workflow waits longer than the TTL.
+    `fx_declined` or `fx_hold_expired`. From slice 3 the reserve is
+    released only after the on-chain claim is finalized as cancelled or expired; its USDC never left the vault (ADR 0016). The workflow ends; no workflow waits longer than the TTL.
 - **Quote expiring in flight.** The quote can expire between our check and the partner's pay call.
   A definite pre-debit rejection from the partner (`quote_expired`) loops back to re-quote. A
   timeout or 5xx is an unknown outcome and goes to `payout_unknown` as in ADR 0011; we never

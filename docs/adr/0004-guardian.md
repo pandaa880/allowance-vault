@@ -1,6 +1,6 @@
 # 0004 — Guardian co-sign, binding and limits (D3, scenario B tension 2)
 
-- **Status:** proposed
+- **Status:** accepted 2026-12-25, as changed by [0016](0016-on-chain-vault-and-claims.md)
 - **Date:** 2026-11-11
 
 ## Context
@@ -22,7 +22,7 @@ Option 2.
 - **Veto mode (per policy):** `Final` for scenario A (protects the sender's money; the sender can
   still withdraw, so I11 holds). `Expiring` for scenario B: the owner may resubmit after a longer
   delay without the guardian, so a hostile guardian can't freeze the owner forever.
-  `[YOU: delay length for B]`
+
 - **Rotation:** owner rotates the guardian through the rule-change queue (0007, 48h). Guardian may
   resign after a delay but never names their own replacement.
 

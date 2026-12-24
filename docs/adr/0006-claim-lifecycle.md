@@ -1,6 +1,6 @@
 # 0006 — Claim lifecycle and one spender role (D5, scenario B tension 4)
 
-- **Status:** proposed
+- **Status:** accepted 2026-12-25, as changed by [0016](0016-on-chain-vault-and-claims.md)
 - **Date:** 2026-11-11
 
 ## Context
@@ -21,7 +21,7 @@ Option 2.
   closed claim id is never reused (I3, I13).
 - **Events:** every transition emits one, with an opaque claim id and no PII (I8, I10).
 - **PayoutFailed:** USDC already sits with the partner. v1 records the failure; refund to the vault
-  needs a partner-signed return. `[YOU: in scope for v1?]`
+  needs a partner-signed return.
 
 ## Consequences
 - The diagram in `../04-accounts.md` needs a `stateDiagram-v2` from this list.
