@@ -7,12 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import {
-  createPgLedger,
-  createPgLedgerReader,
-  createPgPool,
-  migrate,
-} from '@allowance-vault/ledger';
+import { createPgLedger, createPgLedgerReader } from '@allowance-vault/ledger';
 import {
   createMockPartner,
   serveMockPartner,
@@ -20,15 +15,13 @@ import {
   type TimeoutFault,
 } from '@allowance-vault/mock-partner';
 import { z } from 'zod';
-import { CONFIRMED_RATE, startTemporal } from '../../../payout-workflow/test/support/harness.js';
+import { CONFIRMED_RATE } from '../../../payout-workflow/test/support/harness.js';
 import { createAgentService } from '../../src/application/service.js';
 import { scopeOf } from '../../src/domain/period.js';
-import { migrateAgent } from '../../src/infrastructure/pg/migrate.js';
 import { PgAgentStore } from '../../src/infrastructure/pg/pg-agent-store.js';
 import { createTemporalPayoutStarter } from '../../src/infrastructure/temporal-starter.js';
-import { assertLocalDatabase, databaseUrl, databaseUrlFor } from '../support/db.js';
 import { runCli, startWorker } from '../support/processes.js';
-import { admin } from '../support/sql.js';
+import { startStack, type Cleanup, type Stack } from './stack.js';
 
 // By position, because the scan for inline SQL reads the second one's name as a statement.
 const [NO_FAULT, LOSE_REPLY] = TIMEOUT_FAULTS;
@@ -65,30 +58,6 @@ function check(what: string, actual: unknown, expected: unknown): void {
 
 const listed = z.array(z.object({ claimId: z.string(), state: z.string() }));
 const receipt = z.object({ decisions: z.array(z.object({ claimId: z.string().nullable() })) });
-
-type Cleanup = (work: () => Promise<unknown>) => void;
-
-/** Everything the worker and the CLI need, on this machine only. */
-async function startStack(onExit: Cleanup) {
-  assertLocalDatabase(databaseUrl);
-  const name = `agent_drive_${randomUUID().replaceAll('-', '')}`;
-  const url = databaseUrlFor(name);
-  const server = createPgPool(databaseUrl);
-  onExit(() => server.end());
-  await server.query(admin.createDatabase(name));
-  onExit(() => server.query(admin.dropDatabase(name)));
-  const storePool = createPgPool(url);
-  onExit(() => storePool.end());
-  const ledgerPool = createPgPool(url);
-  onExit(() => ledgerPool.end());
-  await migrate(ledgerPool);
-  await migrateAgent(storePool);
-  const temporal = await startTemporal();
-  onExit(() => temporal.teardown());
-  return { url, storePool, ledgerPool, temporal };
-}
-
-type Stack = Awaited<ReturnType<typeof startStack>>;
 
 /** One funded sender with one member, and a partner and worker of its own. */
 async function startScenario(stack: Stack, fault: TimeoutFault, onExit: Cleanup) {

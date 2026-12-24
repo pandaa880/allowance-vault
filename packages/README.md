@@ -78,6 +78,9 @@ docker compose up -d --wait
 pnpm --filter @allowance-vault/agent drive [--hold]
 ```
 
+[`docs/recorded-run.md`](../docs/recorded-run.md) is the same flow with the real model and a killed
+worker. `pnpm --filter @allowance-vault/agent record` writes it again; it needs `DEEPSEEK_API_KEY`.
+
 A claim is listed as stuck after 30 minutes in `requested`, `reserved` or `payout_unknown`, 30
 minutes past the end of an FX hold, or 15 minutes after being permitted if the ledger has never seen
 it.
