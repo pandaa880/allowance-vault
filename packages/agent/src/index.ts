@@ -44,3 +44,14 @@ export {
   type ClaimHealth,
   type ListedState,
 } from './domain/claim-health.js';
+export { InvalidSettings, readModelSettings } from './env.js';
+export { createDeepSeekModel, ModelRequestFailed } from './infrastructure/model/deepseek-model.js';
+export type { DeepSeekOptions } from './infrastructure/model/deepseek-model.js';
+export { DEEPSEEK_MODELS, type DeepSeekModel } from './infrastructure/model/deepseek-request.js';
+export {
+  createReplayModel,
+  InvalidRecordings,
+  loadRecordings,
+  recordingKey,
+  type Recording,
+} from './infrastructure/model/replay-model.js';

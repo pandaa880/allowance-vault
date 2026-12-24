@@ -126,13 +126,17 @@ export interface ModelInput {
   readonly message: string;
   /** USDC base units, as a digit string. */
   readonly amount: string;
-  readonly members: readonly { readonly id: string; readonly firstName: string }[];
+  readonly members: readonly {
+    readonly id: string;
+    readonly firstName: string;
+    readonly aliases: readonly string[];
+  }[];
 }
 
 export interface ModelPort {
   /**
    * `response` is null for a refusal or a cut-off answer. `signal` aborts at the service's own
-   * timeout. An adapter must turn the SDK's retries off.
+   * timeout. An adapter must not retry.
    */
   ask(
     input: ModelInput,
@@ -162,6 +166,6 @@ export interface AgentServiceDeps {
   readonly ledger: PeriodFactsReader & ClaimTimesReader;
   readonly model: ModelPort;
   readonly starter: PayoutStarter;
-  /** For each model attempt. */
+  /** For each model attempt: a whole number of milliseconds, 1 to 60000. */
   readonly modelTimeoutMs?: number | undefined;
 }

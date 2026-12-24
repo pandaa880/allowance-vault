@@ -32,7 +32,7 @@ decides `auto`, `needs_approval` or `deny`, and only code starts a payout.
 | | confidence: `low \| medium \| high` |
 
 The answer is validated against a strict schema that rejects extra fields. A refusal, a cut-off
-answer or a timeout is a failure and is not retried, so the SDK's own retries are turned off. A
+answer or a timeout is a failure and is not retried, so the model adapter never retries by itself. A
 complete but invalid answer is asked for once more. A failure is a `deny`. The model may see the
 amount, to flag a conflict with the message (`other`); nothing it returns can change it.
 
@@ -176,7 +176,7 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
 - Members have no payout destination yet. When they do, changing one must count as a first payout.
 - Every proposal leaves a receipt: the request, every model attempt, the facts, verdict, reasons,
   policy hash, rate, model id, period, claim id, approval or repeat details and times.
-- The message, the members' first names and their aliases go to the model provider, so a parent can
+- The message, the members' first names and their aliases go to the model provider, DeepSeek, so a parent can
   send personal data by typing it. Keys, messages, names and model output are kept out of logs and
   out of workflow inputs. The demo family is invented.
 - Slice 2b has no login, so a receipt cannot prove who approved. The API listens on the loopback
