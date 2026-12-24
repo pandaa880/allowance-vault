@@ -1,5 +1,5 @@
 /** The live run against the local stand-in, with a fake key. No real call is ever made. */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -153,6 +153,26 @@ describe('the spend limit', () => {
     expect(exitCode).toBe(1);
     expect(requests.length).toBeLessThanOrEqual(7);
     expect(await spent()).toBeLessThanOrEqual(runLimit);
+    expect(await spent()).toBe(BigInt(requests.length) * costOf(many));
+  });
+
+  it('is on disk before the call is made', async () => {
+    const seen: string[] = [];
+    const { baseUrl } = await standIn(one, () => (response, call) => {
+      seen.push(JSON.parse(readFileSync(join(folder, SPEND_FILE), 'utf8')).reservedPicoUsd);
+      reply(answerBody('{}'))(response, call);
+    });
+    await live(one, baseUrl, { samples: 1 });
+    // Two calls: an invalid answer is asked for once more.
+    expect(seen).toEqual([String(costOf(one)), String(2n * costOf(one))]);
+  });
+
+  // 31 bytes: the two Devanagari letters are three bytes each.
+  it.each([
+    ['deepseek-flash', 31n * 300_000n + 200n * 1_200_000n],
+    ['deepseek-v4-pro', 31n * 1_320_000n + 200n * 3_960_000n],
+  ] as const)('counts bytes and all of max_tokens for %s', (model, pico) => {
+    expect(worstCasePico(model, '{"max_tokens":200,"a":"आर"}')).toBe(pico);
   });
 });
 

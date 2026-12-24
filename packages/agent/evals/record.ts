@@ -50,8 +50,10 @@ export function createRecorder(
       try {
         const reply = await live.ask(input, AbortSignal.any([signal, interrupted]));
         // A reply after the timeout was not used, so it is not recorded either.
-        if (!signal.aborted) into[at] = { key, ...reply };
-        failures = 0;
+        if (!signal.aborted) {
+          into[at] = { key, ...reply };
+          failures = 0;
+        }
         return reply;
       } catch (error) {
         failed(error);

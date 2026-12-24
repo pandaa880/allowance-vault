@@ -45,9 +45,9 @@ approved: slice 2b has no login.
 
 **Model evals** (`agent/evals/`): 49 hand-written messages with the answers expected of the model and
 the gate (`cases.json`). CI replays each committed recording with no network and fails on a payout
-sent without approval that a case does not allow, or on a report that no longer matches. There is no
-recording yet, so that test shows as skipped. Recording one is a hand-run command that calls the real
-model and costs money:
+sent without approval that a case does not allow, or on a report that no longer matches. Changing
+the prompt or the request options makes a recording stale: record it again. That is a hand-run
+command that calls the real model and costs money:
 
 ```sh
 pnpm --filter @allowance-vault/agent evals:live [--model deepseek-v4-pro] [--max-usd 0.25] [--samples 1]
