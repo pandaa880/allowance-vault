@@ -39,17 +39,17 @@ describe('worker process', { timeout: 90_000 }, () => {
   });
 
   it('C7 runs a claim whose start failed, exactly once, when started by hand', async () => {
-    // Its first tick runs at once, before this claim exists; the next is a minute away.
+    const s = await sender();
+    s.starter.reply = 'throw';
+    const claim = await s.permitted(444_444n);
+    const claims = () => runCli(['claims', '--sender', s.senderId], settings());
+    expect((await claims()).stdout).toMatch(new RegExp(`not_started.*${claim.claimId}`));
+    const args = ['start', '--sender', s.senderId, '--proposal', claim.proposalId];
+    expect((await runCli(args, settings())).code).toBe(0);
+
+    // Only now, or its first tick could start the claim. That tick may try again: still one payout.
     const worker = await startWorker(settings());
     try {
-      const s = await sender();
-      s.starter.reply = 'throw';
-      const claim = await s.permitted(444_444n);
-      const claims = () => runCli(['claims', '--sender', s.senderId], settings());
-      expect((await claims()).stdout).toMatch(new RegExp(`not_started.*${claim.claimId}`));
-
-      const args = ['start', '--sender', s.senderId, '--proposal', claim.proposalId];
-      expect((await runCli(args, settings())).code).toBe(0);
       await env.client.workflow.getHandle(payoutWorkflowId(claim.claimId)).result();
 
       expect(await partner.store.listPayoutsByReference(claim.claimId)).toHaveLength(1);

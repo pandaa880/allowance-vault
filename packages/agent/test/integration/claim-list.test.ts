@@ -62,7 +62,8 @@ describe('listClaims', () => {
     const active = await reserved(s);
     const hold = await held(s);
     const done = await past(s);
-    const fresh = await permittedAt(s, 20);
+    // Past the 30 minutes on the agent's clock: the ledger's claims must be aged by its own.
+    const fresh = await permittedAt(s, 40);
     const listed = await listOf(s);
     const seen = Object.fromEntries(listed.map((c) => [c.claimId, [c.health, c.state]]));
     expect(seen).toEqual({

@@ -55,6 +55,11 @@ async function start(service: AgentService, args: Args<'start'>): Promise<Outcom
   if (started.value === 'failed') {
     return { exitCode: 1, error: 'the payout could not be started' };
   }
+  if (started.value === 'duplicate') {
+    const error =
+      'nothing new was started: this payout has a workflow already, check it in Temporal';
+    return { exitCode: 1, error };
+  }
   return done({ proposalId: args.proposal, start: started.value });
 }
 
@@ -70,11 +75,14 @@ export async function runCommand(service: AgentService, args: CliArgs): Promise<
       const found = await service.receipt(args.sender, args.proposal);
       return found.ok ? done(found.value) : refused(found.error);
     }
-    case 'reject':
-    // Also the default, so every path visibly returns.
-    default: {
+    case 'reject': {
       const rejected = await service.reject(args.sender, args.proposal);
       return rejected.ok ? done(rejected.value) : refused(rejected.error);
+    }
+    default: {
+      // A new command does not compile until it has a case of its own.
+      const unhandled: never = args;
+      throw new Error(`unhandled command: ${typeof unhandled}`);
     }
   }
 }

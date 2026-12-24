@@ -13,15 +13,27 @@ export type StartOutcome = 'started' | 'failed';
  */
 export async function startPayout(
   starter: PayoutStarter,
-  { request, decision }: StoredProposal,
+  proposal: StoredProposal,
 ): Promise<StartOutcome> {
+  return (await tryStart(starter, proposal)) === 'failed' ? 'failed' : 'started';
+}
+
+async function tryStart(
+  starter: PayoutStarter,
+  { request, decision }: StoredProposal,
+): Promise<StartOutcome | 'duplicate'> {
   const { state, claimId, scope, route, rate } = decision ?? {};
   // Only the partner route has a payout workflow: nothing else is ever turned into one.
   if (state !== 'permitted' || route !== 'PARTNER' || !claimId || !scope || !rate) return 'failed';
   const amount = request.amount.toString();
   try {
-    await starter.start({ claimId, scope, currency: 'USDC', amount, ratePaisePerUsdc: rate });
-    return 'started';
+    return await starter.start({
+      claimId,
+      scope,
+      currency: 'USDC',
+      amount,
+      ratePaisePerUsdc: rate,
+    });
   } catch {
     // The error is dropped, not logged: it can carry anything the adapter saw.
     return 'failed';
@@ -66,14 +78,17 @@ export async function resume(
   return ok(report);
 }
 
+/** `duplicate`: a workflow was started before and may have died, so nothing new is running. */
 export async function startByHand(
   deps: AgentServiceDeps,
   senderId: string,
   proposalId: string,
-): Promise<Result<StartOutcome, InvalidIdentifierRejection | { readonly kind: 'NotStartable' }>> {
+): Promise<
+  Result<StartOutcome | 'duplicate', InvalidIdentifierRejection | { readonly kind: 'NotStartable' }>
+> {
   if (!isSenderId(senderId)) return invalidIdentifier;
   const { pending } = await unknownToLedger(deps, senderId);
   const proposal = pending.find((p) => p.proposalId === proposalId);
   if (!proposal) return err({ kind: 'NotStartable' });
-  return ok(await startPayout(deps.starter, proposal));
+  return ok(await tryStart(deps.starter, proposal));
 }

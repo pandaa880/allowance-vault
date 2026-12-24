@@ -34,9 +34,8 @@ async function run(args: CliArgs): Promise<Outcome> {
     });
     return await runCommand(service, args);
   } finally {
-    await connection?.close();
-    await storePool.end();
-    await ledgerPool.end();
+    // A close that fails must not replace the answer of a command that has already run.
+    await Promise.allSettled([connection?.close(), storePool.end(), ledgerPool.end()]);
   }
 }
 

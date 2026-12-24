@@ -115,6 +115,10 @@ describe('CLI', { timeout: 60_000 }, () => {
     expect(first).toMatchObject({ code: 0, stderr: '' });
     expect(await started(claim.claimId)).toBe(true);
 
+    const again = await cli('start', ...target(s, claim.proposalId));
+    expect(again).toMatchObject({ code: 1, stdout: '' });
+    expect(again.stderr).toContain('nothing new was started');
+
     await claim.ledger.open();
     const known = await cli('start', ...target(s, claim.proposalId));
     expect(known).toMatchObject({ code: 1, stderr: 'refused: NotStartable\n' });

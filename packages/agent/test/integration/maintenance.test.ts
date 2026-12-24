@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { currentScopeFor } from '../../src/application/current-scope.js';
+import { describeFailure } from '../../src/application/failures.js';
 import { runEvery, runMaintenance } from '../../src/application/maintenance.js';
 import type { AgentServiceDeps, PayoutStart } from '../../src/application/ports.js';
 import { PERIOD_MS } from '../../src/domain/period.js';
@@ -128,6 +129,40 @@ describe('runMaintenance', () => {
     expect(await runMaintenance(only(s, [s.senderId]), () => {})).toEqual({ failures: 0 });
     expect(s.model.calls).toEqual([]);
     expect(await stateOf(s, proposal.proposalId)).toBe('denied');
+  });
+});
+
+describe('runMaintenance, stopped or failing', () => {
+  it('W5c an abort during one sender leaves the next one alone', async () => {
+    const [a, b] = [await sender(), await sender()];
+    const first = await unstarted(a);
+    await unstarted(b);
+    const stop = new AbortController();
+    const calls: string[] = [];
+    const starter = {
+      async start({ claimId }: PayoutStart) {
+        calls.push(claimId);
+        stop.abort();
+        return 'started' as const;
+      },
+    };
+    const deps = { ...only(a, [a.senderId, b.senderId]), starter };
+    await runMaintenance(deps, () => {}, stop.signal);
+    expect(calls).toEqual([first.claimId]);
+  });
+
+  it('counts the starts that failed again, by sender', async () => {
+    const s = await sender();
+    await unstarted(s);
+    const lines: string[] = [];
+    await runMaintenance(only(s, [s.senderId]), (line) => lines.push(line));
+    expect(lines).toEqual([`maintenance: sender ${s.senderId}: 1 payout starts failed`]);
+  });
+
+  it('never logs an unsafe error name, even beside a safe code', () => {
+    const error = Object.assign(new Error('x'), { name: 'postgres://u:secret@h', code: '08006' });
+    expect(describeFailure(error)).toBe('unknown error');
+    expect(describeFailure(Object.assign(new Error('x'), { code: '08006' }))).toBe('Error 08006');
   });
 });
 

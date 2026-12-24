@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     });
     for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => stop.abort());
     process.stdout.write('ready\n');
-    const tick = () => runMaintenance(deps, log);
+    const tick = () => runMaintenance(deps, log, stop.signal);
     const maintaining = runEvery(tick, MAINTENANCE_INTERVAL_MS, stop.signal);
     try {
       await running;
@@ -63,10 +63,8 @@ async function main(): Promise<void> {
       await maintaining;
     }
   } finally {
-    await connection.close();
-    await native.close();
-    await storePool.end();
-    await ledgerPool.end();
+    await Promise.allSettled([connection.close(), native.close()]);
+    await Promise.allSettled([storePool.end(), ledgerPool.end()]);
   }
 }
 

@@ -26,6 +26,7 @@ async function maintain(deps: AgentServiceDeps, senderId: string): Promise<numbe
 export async function runMaintenance(
   deps: AgentServiceDeps,
   log: (line: string) => void,
+  signal?: AbortSignal,
 ): Promise<MaintenanceReport> {
   let senderIds: readonly string[];
   try {
@@ -36,6 +37,8 @@ export async function runMaintenance(
   }
   let failures = 0;
   for (const senderId of senderIds) {
+    // Whatever is left waits for the next tick, or the next worker.
+    if (signal?.aborted) break;
     try {
       const unstarted = await maintain(deps, senderId);
       if (unstarted > 0) log(`maintenance: sender ${senderId}: ${unstarted} payout starts failed`);
