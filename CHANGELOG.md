@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/pandaa880/allowance-vault/compare/v0.2.0...v0.3.0) (2026-12-24)
+
+
+### Features
+
+* add storage for agent proposals ([#39](https://github.com/pandaa880/allowance-vault/issues/39)) ([9b3de2d](https://github.com/pandaa880/allowance-vault/commit/9b3de2d281f7fc3a98204909d08d42dea7e5d1cd))
+* add the agent policy gate ([#38](https://github.com/pandaa880/allowance-vault/issues/38)) ([30cdc24](https://github.com/pandaa880/allowance-vault/commit/30cdc24d88ccf5865cd35c1e8d8014c43a641a04))
+* add the agent proposal service ([#40](https://github.com/pandaa880/allowance-vault/issues/40)) ([e0920c2](https://github.com/pandaa880/allowance-vault/commit/e0920c2c30cbfbc2675847ec2ff919976c3de5da))
+* add the claim list, worker and operator CLI ([#41](https://github.com/pandaa880/allowance-vault/issues/41)) ([052f3d5](https://github.com/pandaa880/allowance-vault/commit/052f3d57a5af2f7fa3686663d04be767ecb79f8f))
+* add the DeepSeek and replay model adapters ([#43](https://github.com/pandaa880/allowance-vault/issues/43)) ([d712608](https://github.com/pandaa880/allowance-vault/commit/d712608cac0b89a7814b04d977a8515ad77eb2b8))
+* add the model evals ([#45](https://github.com/pandaa880/allowance-vault/issues/45)) ([d9419a4](https://github.com/pandaa880/allowance-vault/commit/d9419a448b1ade9db109f0333f603d6893e02e17))
+* add the propose and migrate commands ([#46](https://github.com/pandaa880/allowance-vault/issues/46)) ([c4b90f1](https://github.com/pandaa880/allowance-vault/commit/c4b90f1f0acd804cdf1f9d7777d5e5b07ba026fb))
+
+
+### Bug Fixes
+
+* make the payout drive stricter ([#44](https://github.com/pandaa880/allowance-vault/issues/44)) ([a0c1027](https://github.com/pandaa880/allowance-vault/commit/a0c1027d01596212a0c13d9fb6bb52a845f31ce1))
+
 ## [0.2.0](https://github.com/pandaa880/allowance-vault/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
