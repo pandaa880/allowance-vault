@@ -67,6 +67,7 @@ One allowance has one sender, one spender, one mint and one vault.
 - Neither the withdrawal account nor a route's destination can be the vault itself.
 - The biller hash covers the payee's details and a random salt made for that claim. Without the salt, a phone or account number could be guessed from the hash.
 - The mint is fixed at creation and must belong to the classic Token program. Token-2022 is refused.
+- The first routes are added without a delay, but only until the first funding. Only the sender can make that first funding, so a stranger cannot end the setup early.
 
 ### Claims
 - **Who asks:** the spender or the sender, under the same rules.

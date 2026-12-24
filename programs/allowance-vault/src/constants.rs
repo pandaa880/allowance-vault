@@ -1,10 +1,40 @@
+//! Seeds and bounds. Every parameter is bounded where it is written.
+
 use anchor_lang::prelude::*;
 
+/// Seed of an `Allowance`, followed by the sender and the id.
 #[constant]
-pub const COUNTER_SEED: &[u8] = b"counter";
+pub const ALLOWANCE_SEED: &[u8] = b"allowance";
+/// Seed of the vault token account, followed by the allowance.
+#[constant]
+pub const VAULT_SEED: &[u8] = b"vault";
+/// Seed of the rent reserve, followed by the allowance.
+#[constant]
+pub const RENT_SEED: &[u8] = b"rent";
+/// Seed of a `Route`, followed by the allowance and the route number.
+#[constant]
+pub const ROUTE_SEED: &[u8] = b"route";
 
+/// Decimals the mint must have, as USDC does.
+pub const MINT_DECIMALS: u8 = 6;
+/// Largest cap per period: 1,000,000 USDC in base units.
 #[constant]
-pub const HELLO_WORLD_LAMPORTS: u64 = 1;
+pub const MAX_CAP: u64 = 1_000_000_000_000_u64;
+/// Most routes one allowance can ever have.
+#[constant]
+pub const MAX_ROUTES: u8 = 16;
 
+const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
+
+/// Which build this is, readable from the IDL. A demo build shortens waiting times to minutes.
 #[constant]
-pub const MAX_COUNT: u64 = 10;
+pub const IS_DEMO: bool = cfg!(feature = "demo");
+
+/// Shortest period. A deployed program must say which build it is (ADR 0016).
+#[cfg(not(feature = "demo"))]
+pub const MIN_PERIOD_SECONDS: i64 = 30 * SECONDS_PER_DAY;
+/// Shortest period in the demo build.
+#[cfg(feature = "demo")]
+pub const MIN_PERIOD_SECONDS: i64 = 2 * 60;
+/// Longest period.
+pub const MAX_PERIOD_SECONDS: i64 = 366 * SECONDS_PER_DAY;

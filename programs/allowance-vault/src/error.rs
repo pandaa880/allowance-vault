@@ -1,9 +1,60 @@
+//! The program's one error enum.
+
 use anchor_lang::prelude::*;
 
+/// Every rule this program can refuse on. Codes are positional: only append.
 #[error_code]
-pub enum ErrorCode {
-    #[msg("Only the counter authority can update this counter")]
-    Unauthorized,
-    #[msg("Counter has reached the maximum value")]
-    CounterOverflow,
+pub enum VaultError {
+    #[msg("The guardian must not be the sender or the spender")]
+    GuardianNotIndependent,
+    #[msg("The default address cannot hold a role")]
+    DefaultAddress,
+    #[msg("The withdrawal wallet cannot be an account of this allowance")]
+    WithdrawalWalletIsOwnAccount,
+    #[msg("The period anchor cannot be in the future")]
+    AnchorInFuture,
+    #[msg("The period length is outside the allowed bounds")]
+    PeriodLengthOutOfBounds,
+    #[msg("The cap must be above zero and at most 1,000,000 USDC")]
+    CapOutOfBounds,
+    #[msg("The threshold cannot be above the cap")]
+    ThresholdAboveCap,
+    #[msg("The mint must have 6 decimals")]
+    MintDecimals,
+    #[msg("The rent reserve must end empty or rent-exempt")]
+    ReserveNotRentExempt,
+    #[msg("Only the sender of this allowance may do this")]
+    NotSender,
+    #[msg("Initial routes are only allowed before any funding or claim")]
+    AllowanceAlreadyUsed,
+    #[msg("An allowance has at most 16 routes")]
+    TooManyRoutes,
+    #[msg("The token account is for another mint")]
+    WrongMint,
+    #[msg("A route cannot pay into the vault")]
+    DestinationIsVault,
+    #[msg("A route cannot pay into an account the allowance owns")]
+    DestinationOwnedByAllowance,
+    #[msg("A partner route needs an attester")]
+    AttesterRequired,
+    #[msg("A wallet route cannot have an attester")]
+    AttesterNotAllowed,
+    #[msg("The amount must be above zero")]
+    ZeroAmount,
+    #[msg("The vault does not hold that much")]
+    InsufficientVaultBalance,
+    #[msg("Not the recorded withdrawal wallet")]
+    WrongWithdrawalWallet,
+    #[msg("Not the associated token account of the withdrawal wallet")]
+    WrongWithdrawalAccount,
+    #[msg("The withdrawal token account no longer belongs to the withdrawal wallet")]
+    WithdrawalAccountReassigned,
+    #[msg("The rent reserve does not hold that much")]
+    InsufficientReserve,
+    #[msg("The time is before the period anchor")]
+    BeforePeriodAnchor,
+    #[msg("A number went out of range")]
+    MathOverflow,
+    #[msg("The sender has to fund the allowance first")]
+    FirstFundingNotSender,
 }
