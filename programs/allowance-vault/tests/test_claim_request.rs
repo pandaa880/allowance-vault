@@ -129,7 +129,7 @@ fn the_reserve_pays_the_claims_rent_and_the_fee_payer_only_the_fee() {
 }
 
 #[test]
-fn a_reserve_short_of_the_rent_is_refused_and_an_exact_one_is_not() {
+fn a_reserve_needs_the_rent_and_never_keeps_dust() {
     let (mut world, p) = scene();
     let rent = claim_rent(&world);
     world.set_lamports(p.f.reserve, rent - 1);
@@ -137,14 +137,19 @@ fn a_reserve_short_of_the_rent_is_refused_and_an_exact_one_is_not() {
         world.request(&p, PARTNER, USDC),
         VaultError::InsufficientReserve,
     );
-    world.set_lamports(p.f.reserve, rent + 1);
-    assert_vault_error(
-        world.request(&p, PARTNER, USDC),
-        VaultError::ReserveNotRentExempt,
-    );
-    world.set_lamports(p.f.reserve, rent);
-    world.request(&p, PARTNER, USDC).unwrap();
-    assert_eq!(world.lamports(p.f.reserve), 0);
+    let minimum = world.svm.minimum_balance_for_rent_exemption(0);
+    for (extra, stays) in [(0, 0), (1, 0), (minimum - 1, 0), (minimum, minimum)] {
+        let (mut world, p) = scene();
+        world.set_lamports(p.f.reserve, rent + extra);
+        world.request(&p, PARTNER, USDC).unwrap();
+        assert_eq!(world.lamports(p.f.reserve), stays);
+        let claim = claim_address(p.f.allowance, 0);
+        assert_eq!(world.lamports(claim), rent + extra - stays);
+
+        world.cancel(&p, 0).unwrap();
+        world.close(&p, 0).unwrap();
+        assert_eq!(world.lamports(p.f.reserve), rent + extra);
+    }
 }
 
 #[test]

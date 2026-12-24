@@ -17,7 +17,7 @@ pub use error::VaultError;
 pub use instructions::*;
 pub use state::*;
 
-declare_id!("AJmNcddG2C9hrjU2Sz76yYtJfWGXsCPoZzYLJahMkus9");
+declare_id!("CQBUdQmDXbYWFPMv6PtuATqj9ACJvKpF3BiRy58fPtqp");
 
 /// Instruction entry points. The rules live in `instructions/`.
 #[program]

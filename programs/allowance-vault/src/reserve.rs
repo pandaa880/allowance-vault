@@ -1,4 +1,4 @@
-//! The one rule for how many lamports the rent reserve may hold.
+//! The rules for how many lamports the rent reserve may hold.
 
 use anchor_lang::prelude::*;
 
@@ -14,4 +14,18 @@ pub fn require_allowed_balance(lamports: u64) -> Result<()> {
         VaultError::ReserveNotRentExempt
     );
     Ok(())
+}
+
+/// Lamports to take from the reserve so that `due` is covered. A remainder too small to stay behind
+/// goes along and comes back when the claim closes; otherwise one lamport from a stranger could
+/// block the next claim.
+///
+/// # Errors
+/// Fails if the reserve holds less than `due`.
+pub fn amount_to_take(reserve: u64, due: u64) -> Result<u64> {
+    let remaining = reserve
+        .checked_sub(due)
+        .ok_or(VaultError::InsufficientReserve)?;
+    let can_stay = remaining >= Rent::get()?.minimum_balance(0);
+    Ok(if can_stay { due } else { reserve })
 }

@@ -188,13 +188,7 @@ fn create_claim_account(accounts: &RequestClaim, number: u64, claim_bump: u8) ->
     let space = Claim::DISCRIMINATOR.len() + Claim::INIT_SPACE;
     let rent = Rent::get()?.minimum_balance(space);
     let held = accounts.claim.lamports();
-    let due = rent.saturating_sub(held);
-    let remaining = accounts
-        .rent_reserve
-        .lamports()
-        .checked_sub(due)
-        .ok_or(VaultError::InsufficientReserve)?;
-    reserve::require_allowed_balance(remaining)?;
+    let due = reserve::amount_to_take(accounts.rent_reserve.lamports(), rent.saturating_sub(held))?;
 
     let allowance = accounts.allowance.key();
     let reserve_bump = [accounts.allowance.bumps.rent_reserve];
@@ -212,7 +206,7 @@ fn create_claim_account(accounts: &RequestClaim, number: u64, claim_bump: u8) ->
         let create = CreateAccount { from, to: claim };
         return system_program::create_account(
             CpiContext::new_with_signer(program, create, &signers),
-            rent,
+            due,
             space,
             &crate::ID,
         );
