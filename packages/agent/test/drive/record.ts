@@ -3,7 +3,7 @@
  * (four calls at most), so it needs `DEEPSEEK_API_KEY` and costs a fraction of a cent. The rest is
  * local and the partner is a mock. Nothing is written unless every check holds.
  */
-import { deepStrictEqual } from 'node:assert/strict';
+import { deepStrictEqual, match, ok } from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -33,9 +33,11 @@ const proposal = z.object({
   proposalId: z.string(),
   decisionId: z.string().nullable(),
   state: z.string(),
+  reasons: z.array(z.string()),
+  recipient: z.object({ name: z.string() }).nullable(),
 });
 const claims = z.array(z.object({ claimId: z.string(), state: z.string() }));
-const attempts = z.object({ attempts: z.array(z.object({ modelId: z.string() })) });
+const attempts = z.object({ attempts: z.array(z.object({ modelId: z.string() })).min(1) });
 
 const page: string[] = [];
 const write = (text: string): void => {
@@ -121,10 +123,15 @@ async function record(onExit: Cleanup): Promise<void> {
   write('## 1. A question is not a payout');
   const question = await propose('Did Aarav get his book money last month?', '25');
   deepStrictEqual(question.state, 'denied');
+  // Not just any denial: a failed model call is one too.
+  ok(question.reasons.includes('not_a_payout_request'));
 
   write('## 2. A request in plain words');
   const asked = await propose('send Aarav money for books', '25');
-  deepStrictEqual(asked.state, 'awaiting_approval');
+  deepStrictEqual(
+    [asked.state, asked.recipient?.name, asked.reasons],
+    ['awaiting_approval', 'Aarav', ['no_earlier_payout']],
+  );
   const target = ['--proposal', asked.proposalId];
   const { stdout } = await runCli(['receipt', '--sender', SENDER, ...target], env);
   const served = attempts.parse(JSON.parse(stdout)).attempts.map((a) => a.modelId);
@@ -141,14 +148,14 @@ async function record(onExit: Cleanup): Promise<void> {
   deepStrictEqual(await paidOut(), [[claimId, `${AMOUNT}`, 'paid']]);
   write('The mock partner has paid, but its reply was lost, and then the worker got `SIGKILL`.');
   write('Our side does not know whether the money left:');
-  await show('claims');
+  match((await show('claims')).stdout, /payout_unknown/);
 
   write('## 5. A new worker finishes the job');
   const second = await startWorker(env);
   onExit(() => second.stop());
   deepStrictEqual(await reaches('paid'), claimId);
   await show('claims');
-  deepStrictEqual((await show('approve', ...approval)).code, 1);
+  match((await show('approve', ...approval)).stderr, /^refused: NotWaiting$/m);
 
   deepStrictEqual(await paidOut(), [[claimId, `${AMOUNT}`, 'paid']]);
   const { released, reserved, unused } = await ledger.periodSummary(SCOPE);

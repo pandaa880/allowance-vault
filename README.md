@@ -182,9 +182,9 @@ the partner has paid and the reply was lost. A new worker finishes the job: one 
 **Measured** on 49 messages we wrote, five times each, with `deepseek-flash`
 ([report](packages/agent/evals/reports/deepseek-flash.md)):
 
-| | Model and gate | Gate with name matching only |
+| | With the model | Without it: name matching, same gate |
 |---|---|---|
-| Right answer | 48 of 49 | 31 of 49 |
+| Right answer, first try | 48 of 49 | 31 of 49 |
 | Messages where money would wrongly leave without approval | 0 | 17 |
 
 These are our own cases and few, so they show the design at work, not an error rate. CI replays the
