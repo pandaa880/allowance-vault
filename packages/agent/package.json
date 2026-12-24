@@ -9,6 +9,7 @@
     "cli": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs src/main.ts",
     "evals:live": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs evals/live-cli.ts",
     "drive": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs test/drive/drive.ts",
+    "record": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs test/drive/record.ts",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc -p .",
     "worker": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs src/worker.ts"

@@ -67,6 +67,11 @@ export async function startWorker(env: Record<string, string>) {
   });
   return {
     stderr: () => stderr,
+    /** SIGKILL: no shutdown and no cleanup, as in a crash. */
+    async crash(): Promise<void> {
+      child.kill('SIGKILL');
+      await exited;
+    },
     /** SIGTERM, then the exit code; null if it had to be killed. */
     async stop(withinMs = 10_000): Promise<number | null> {
       if (child.exitCode !== null) return child.exitCode;
