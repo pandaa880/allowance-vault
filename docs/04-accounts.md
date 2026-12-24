@@ -24,7 +24,7 @@ Seeds, payers and closing (ADR 0016). Sizes are added with the code.
 | `Vault` | Token | `vault`, allowance | sender | not in slice 3 |
 | `Route` | ours | `route`, allowance, number | sender | not in slice 3: a claim may still refer to it |
 | `Claim` | ours | `claim`, allowance, number | `RentReserve` | anyone, once final (timing in ADR 0016); rent returns to the reserve |
-| `PendingChange` | ours | `change`, allowance | sender | apply or cancel; rent returns to the sender |
+| `PendingChange` | ours | `change`, allowance | sender | apply, cancel, or a tightening or undo that drops it; rent returns to the sender |
 | `RentReserve` | System | `rent`, allowance | sender | sender withdraws the SOL at any time |
 
 ## Who signs what

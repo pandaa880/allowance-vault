@@ -63,6 +63,9 @@ One allowance has one sender, one spender, one mint and one vault.
 - The sender is any address that can sign. It can be a Squads vault, but nothing needs Squads, and slice 3 does not test it.
 - The claim's on-chain address is the claim id for the ledger and the partner.
 - The guardian is never the spender or the sender. Every instruction that sets one of the three checks this.
+- The withdrawal account is recorded as a wallet, and USDC goes to that wallet's associated token account. If it was closed, anyone can create it again.
+- Neither the withdrawal account nor a route's destination can be the vault itself.
+- The biller hash covers the payee's details and a random salt made for that claim. Without the salt, a phone or account number could be guessed from the hash.
 - The mint is fixed at creation and must belong to the classic Token program. Token-2022 is refused.
 
 ### Claims
@@ -76,7 +79,7 @@ One allowance has one sender, one spender, one mint and one vault.
 - **Expiry:** 24 h after the request. The guardian's approval starts a new 24 h, so the partner always has time.
 - **Above the threshold** the guardian must approve. With no guardian, such claims are refused.
 - **Approval** is stored in the claim itself. A claim's terms and routes never change and a number is never reused, so
-  the approval cannot be moved to anything else. The guardian also signs the amount and route they
+  the approval cannot be moved to anything else. The guardian also signs the amount, route and biller hash they
   were shown, and the program compares them.
 - **A rules change makes a pending claim unusable at once:** approve and capture compare the version, and also check
   both pauses, the expiry and that the route is active. Anyone can then mark it
@@ -89,11 +92,14 @@ One allowance has one sender, one spender, one mint and one vault.
 
 ### What the partner must check
 Anyone can create an allowance and write any destination and any attester key into a route. The program
-cannot know which account is really the partner's. So the partner, using only its own configuration:
-1. Captures only for our program, for a mint it accepts, and into **its own** settlement account.
+cannot know which account is really the partner's. Our server could also lie about whom to pay. So the partner trusts only its own configuration and the claim it reads
+from the chain at finalized commitment:
+1. Captures only for our program, for a mint it accepts, with its own attester key, and into **its own** settlement account.
 2. Pays INR only after its capture is finalized, never on a confirmed one.
 3. Never answers "quote expired" once a capture was sent and might still land: our workflow reads that as "nothing was taken".
 4. After a timeout, looks up its own earlier capture before trying again.
+5. Pays only the payee whose details and salt match the claim's biller hash, for a quote whose USDC amount equals the claim's amount,
+   and at most once per claim address.
 
 Our indexer applies the first check too, so a fake allowance never starts a workflow.
 
@@ -104,7 +110,7 @@ Our indexer applies the first check too, so a fake allowance never starts a work
 | Lower cap, lower threshold, disable a route, revoke the spender, pause | at once |
 | Raise cap, raise threshold, add a route, set a new spender, resume, add a guardian where there is none | after 1 day |
 | Remove or replace the guardian, change the withdrawal account | after 7 days, each queued alone |
-| Guardian resigns | after 7 days, kept outside the queue; only the guardian can take it back |
+| Guardian resigns | after 7 days, kept outside the queue; only the guardian can take it back; dropped if the guardian is removed or replaced first |
 
 - The sender and the guardian can each cancel a queued change. The exception: the guardian cannot cancel their own removal or
   replacement, or they could never be removed. That is why such a change is always alone: nothing else
@@ -116,7 +122,7 @@ Our indexer applies the first check too, so a fake allowance never starts a work
 - **Guardian undo:** once, within 7 days of the first tightening the guardian can restore the cap, threshold and
   pause state from before it, and nothing beyond that. It does not restore a revoked spender key or a disabled route, because those
   may have been switched off for being compromised.
-  A later tightening does not restart the 7 days. Any queued change that applies ends the undo, so a new guardian cannot use one from before their time.
+  A later tightening within those 7 days neither restarts them nor replaces what the undo restores. After they end, or after an undo, the next tightening starts fresh. Any queued change that applies ends the undo, so a new guardian cannot use one from before their time.
 - Every change, the undo included, raises the rules version. It never goes back, so a claim that became unusable stays so.
 
 ### Getting money out
@@ -124,10 +130,11 @@ Our indexer applies the first check too, so a fake allowance never starts a work
   A pending claim does not block it; if too little is left for that claim, the rules version goes up and the claim is dead for good.
 - Withdrawal may take everything in the vault, including tokens sent to it directly. Those never raise what claims may use, and a withdrawal
   takes them first: afterwards tracked funds are the smaller of what they were and what the vault holds.
-- **Level-2 pause** stops request, approve and capture, nothing else. Only the program's upgrade authority can create `Config`. The pause lasts at most 3 days and cannot be set again until 1 day after it ends.
+- **Level-2 pause** stops request, approve and capture, nothing else. Only the program's upgrade authority can create `Config`, and without `Config` those three fail. The pause lasts at most 3 days and cannot be set again until 1 day after it ends.
 
 ### Rent and closing
 - Claim accounts are paid from the sender's `RentReserve` and return their rent to it. The fee payer pays fees only.
+- Queuing a new route also collects that route's rent, so whoever applies it pays only the fee.
 - Someone can send a little SOL to a future address of ours to make its creation fail. Every account we create must accept an address that already holds SOL.
 - Anyone can close a claim that is rejected, expired, cancelled or refunded, or a released wallet claim. A partner-confirmed claim
   can be closed 30 days after release, so a reversal can still be booked. A later reversal is paid in as ordinary funding. A released or failed partner claim stays open until it is confirmed or refunded.
@@ -139,14 +146,15 @@ Our indexer applies the first check too, so a fake allowance never starts a work
 - Every transition, funding, withdrawal and rule change emits an event through a self-call, not only a log line, because logs can be cut off.
 
 ## Consequences
-- **If our server is taken over,** it can delay payouts and nothing more. It holds no key the program accepts.
+- **If our server is taken over,** it can delay payouts, and it can ask the partner to pay at a rate the family has not agreed to. It cannot change
+  who is paid, the USDC amount or how often. It holds no key the program accepts.
 - **If the partner's key is stolen,** it can capture claims that are already approved, for their exact
   amount, to the partner's own registered account. The rate check can be skipped that way.
 - **If the spender's key is stolen,** it can spend up to the cap through the registered routes, with the guardian above the threshold.
 - **If the sender's key is stolen,** it can freeze the allowance or withdraw to the registered account. Anything looser waits
   and can be cancelled by the guardian. The exception is a change to the guardian: only the sender can cancel that, so the 7 days are the protection.
 - **A program bug is our risk now:** the vault holds funds until release. So the upgrade authority is a named multisig and withdrawal never pauses.
-- **The partner's four checks are part of the safety, not of the program.** A partner that skips the first can be cheated by a stranger; our users' vaults are not affected.
+- **The partner's five checks are part of the safety, not of the program.** A partner that skips the first can be cheated by a stranger. One that skips the fifth can be made to pay the wrong person by whoever controls our server.
 - After a declined rate our server cannot cancel the claim itself; the sender or spender signs that, or it expires. The ledger returns the money to the allowance only after a finalized `Cancelled` or `Expired`. A capture that wins the race is booked as released.
 - The payout workflow starts from `ClaimApproved`, and the mock partner captures on chain before it pays INR.
 
@@ -162,7 +170,7 @@ Our indexer applies the first check too, so a fake allowance never starts a work
 | 0004 | Replacing a guardian waits 7 days, not 48 h. Approval is stored in the claim instead of a hash. Only the final veto is built |
 | 0006 | Partner claims stop at `Approved` until captured. `Refunded` is new. One claim counter per allowance |
 | 0007 | Period length is fixed. The withdrawal account waits 7 days. The undo has a time limit and leaves out keys and routes |
-| 0010 | The attester key also captures, under the four partner checks. Replacing it means adding a new route |
+| 0010 | The attester key also captures, under the five partner checks, and the partner acts on `ClaimApproved` instead of `ClaimReleased`. Replacing it means adding a new route |
 | 0011, 0014 | The workflow starts from the approval. The USDC has not left the vault while a rate is held. The hold ends no later than the claim's expiry |
 
 ## What would change this

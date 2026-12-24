@@ -22,7 +22,7 @@ Option 2.
 - **Veto mode (per policy):** `Final` for scenario A (protects the sender's money; the sender can
   still withdraw, so I11 holds). `Expiring` for scenario B: the owner may resubmit after a longer
   delay without the guardian, so a hostile guardian can't freeze the owner forever.
-  `[YOU: delay length for B]`
+
 - **Rotation:** owner rotates the guardian through the rule-change queue (0007, 48h). Guardian may
   resign after a delay but never names their own replacement.
 

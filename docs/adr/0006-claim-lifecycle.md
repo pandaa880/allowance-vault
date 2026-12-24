@@ -21,7 +21,7 @@ Option 2.
   closed claim id is never reused (I3, I13).
 - **Events:** every transition emits one, with an opaque claim id and no PII (I8, I10).
 - **PayoutFailed:** USDC already sits with the partner. v1 records the failure; refund to the vault
-  needs a partner-signed return. `[YOU: in scope for v1?]`
+  needs a partner-signed return.
 
 ## Consequences
 - The diagram in `../04-accounts.md` needs a `stateDiagram-v2` from this list.

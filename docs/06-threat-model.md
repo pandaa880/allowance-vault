@@ -9,7 +9,7 @@
 | Sender key lost | whole treasury | funds stuck | Squads multi-signer recovery `[ ]` | ADR |
 | Over-claim via repeated requests | treasury | drain beyond cap | per-period accounting, idempotent claim ids | I2, I3 |
 | Replay of an approved claim | treasury | double release | claim id consumed on release | I3 |
-| Our server taken over | vault | payouts delayed | the program accepts no key of ours | I1 |
+| Our server taken over | vault, INR payout | payouts delayed, or paid at a rate the family did not agree to | the program accepts no key of ours; the partner checks payee and amount against the claim itself. The rate check stays our server's | I1, I14 |
 | Partner's attester key stolen | approved claims | captured early, skipping the rate check | exact amount, partner's own registered account only; sender disables the route at once | I14, ADR 0016 |
 | Stranger makes an allowance that names the real partner's key but their own account or a worthless mint | the partner's INR | partner pays INR and receives nothing | partner checks program, mint and destination against its own configuration; indexer checks too | I14, ADR 0016 |
 | Partner captures and never pays INR | one claim's amount | USDC with the partner, family unpaid | claim stays visibly unconfirmed; reconciliation reports it. The loss itself is not prevented | ADR 0016 |

@@ -23,7 +23,7 @@ sender must stay in control; we must hold no key that moves funds (I1).
    binding check, more transactions on the guardian path.
 
 ## Decision
-`[YOU: choose 3 or 5 after devnet falsification tests 1–4 in the spike note]`
+Option 3 (ADR 0016).
 
 Draft as written before the spike — option 3. The sender's Squads account tops up the vault (within a Squads spending limit or by
 proposal). The vault's token account authority is a program PDA. USDC leaves the vault only to a
@@ -31,7 +31,7 @@ route's settlement account (0001). In the India configuration **the spender neve
 their key only authorises claims. SF Subscriptions is not used in v1.
 
 Squads product (v4 multisig `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` vs the smart-account
-program) is pinned after falsification test 1. `[YOU: pick after the test]`
+program) is pinned after falsification test 1.
 
 ## Consequences
 - Funds sit in program custody between top-up and release → upgrade authority in a named multisig
