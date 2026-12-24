@@ -15,6 +15,13 @@ pub const RENT_SEED: &[u8] = b"rent";
 #[constant]
 pub const ROUTE_SEED: &[u8] = b"route";
 
+/// Seed of a `Claim`, followed by the allowance and the claim number.
+#[constant]
+pub const CLAIM_SEED: &[u8] = b"claim";
+/// Seed of the one `Config`.
+#[constant]
+pub const CONFIG_SEED: &[u8] = b"config";
+
 /// Decimals the mint must have, as USDC does.
 pub const MINT_DECIMALS: u8 = 6;
 /// Largest cap per period: 1,000,000 USDC in base units.
@@ -38,3 +45,16 @@ pub const MIN_PERIOD_SECONDS: i64 = 30 * SECONDS_PER_DAY;
 pub const MIN_PERIOD_SECONDS: i64 = 2 * 60;
 /// Longest period.
 pub const MAX_PERIOD_SECONDS: i64 = 366 * SECONDS_PER_DAY;
+
+/// How long a claim can be approved or captured; the guardian's approval starts it again.
+#[cfg(not(feature = "demo"))]
+pub const CLAIM_LIFETIME_SECONDS: i64 = SECONDS_PER_DAY;
+/// Claim lifetime in the demo build.
+#[cfg(feature = "demo")]
+pub const CLAIM_LIFETIME_SECONDS: i64 = 10 * 60;
+/// How long after release a confirmed claim stays open, so a reversal can still be booked.
+#[cfg(not(feature = "demo"))]
+pub const CLOSE_DELAY_SECONDS: i64 = 30 * SECONDS_PER_DAY;
+/// Close delay in the demo build.
+#[cfg(feature = "demo")]
+pub const CLOSE_DELAY_SECONDS: i64 = 10 * 60;

@@ -98,3 +98,192 @@ pub struct RentWithdrawn {
     /// When it happened.
     pub time: i64,
 }
+
+/// The level-2 pause was set up.
+#[event]
+pub struct ConfigCreated {
+    /// The config account.
+    pub config: Pubkey,
+    /// Who may set the pause.
+    pub pause_authority: Pubkey,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A claim was made.
+#[event]
+pub struct ClaimRequested {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// Its route.
+    pub route: Pubkey,
+    /// Who asked.
+    pub requester: Pubkey,
+    /// How much.
+    pub amount: u64,
+    /// Salted hash of the payee.
+    pub biller_hash: [u8; 32],
+    /// The period it counts against.
+    pub period_index: u64,
+    /// The rules it was made under.
+    pub rules_version: u64,
+    /// When it lapses.
+    pub expires_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A claim may now be captured by the partner.
+#[event]
+pub struct ClaimApproved {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// Its route.
+    pub route: Pubkey,
+    /// The claim's amount.
+    pub amount: u64,
+    /// Salted hash of the payee.
+    pub biller_hash: [u8; 32],
+    /// The rules it was made under.
+    pub rules_version: u64,
+    /// When it lapses.
+    pub expires_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A claim's USDC left the vault.
+#[event]
+pub struct ClaimReleased {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// Its route.
+    pub route: Pubkey,
+    /// The token account paid.
+    pub destination: Pubkey,
+    /// The claim's amount.
+    pub amount: u64,
+    /// Tracked funds afterwards.
+    pub tracked_funds: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The guardian refused a claim.
+#[event]
+pub struct ClaimRejected {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// The claim's amount.
+    pub amount: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A pending claim was cancelled.
+#[event]
+pub struct ClaimCancelled {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// The claim's amount.
+    pub amount: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A pending claim ran out of time.
+#[event]
+pub struct ClaimExpired {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// The claim's amount.
+    pub amount: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The partner paid and signed the receipt.
+#[event]
+pub struct PayoutConfirmed {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// Hash of the receipt.
+    pub receipt_hash: [u8; 32],
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The partner could not pay; it still holds the USDC.
+#[event]
+pub struct PayoutFailed {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// The partner's reason code.
+    pub reason: u16,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The partner returned the USDC.
+#[event]
+pub struct ClaimRefunded {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// The claim's amount.
+    pub amount: u64,
+    /// Tracked funds afterwards.
+    pub tracked_funds: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A finished claim account was closed.
+#[event]
+pub struct ClaimClosed {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The claim account.
+    pub claim: Pubkey,
+    /// Its number.
+    pub number: u64,
+    /// Rent returned to the reserve.
+    pub lamports: u64,
+    /// When it happened.
+    pub time: i64,
+}
