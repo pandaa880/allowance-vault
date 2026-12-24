@@ -15,18 +15,22 @@
 > show Squads top-ups, a hash-based approval and release before the rate check, and are wrong on those points.
 
 ## Accounts
-Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 282, `Route` 109, `Vault` 165, `Claim` 228,
-`Config` 57.
+Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 310, `Route` 109, `Vault` 165, `Claim` 228,
+`Config` 57, `PendingChange` 124.
 
 | Account | Owner program | Seeds | Rent paid by | Closed by |
 |---|---|---|---|---|
 | `Config` | ours | `config` | deployer | never |
 | `Allowance` | ours | `allowance`, sender, id | sender | not in slice 3 |
 | `Vault` | Token | `vault`, allowance | sender | not in slice 3 |
-| `Route` | ours | `route`, allowance, number | sender | not in slice 3: a claim may still refer to it |
+| `Route` | ours | `route`, allowance, number | sender (for a queued route: when it is queued) | not in slice 3: a claim may still refer to it |
 | `Claim` | ours | `claim`, allowance, number | `RentReserve` | anyone, once final (timing in ADR 0016); rent returns to the reserve |
-| `PendingChange` | ours | `change`, allowance | sender | apply, cancel, or a tightening or undo that drops it; rent returns to the sender |
+| `PendingChange` | ours | `change`, allowance | sender; for a route it also holds the new route's rent | apply, cancel, or a tightening or undo that drops it; rent returns to the sender |
 | `RentReserve` | System | `rent`, allowance | sender | sender withdraws the SOL at any time |
+
+`Allowance` also records the kind of the queued change, so an instruction that has to drop it cannot
+be given none, and the undo snapshot (cap, threshold, paused and the time of the first tightening).
+`PendingChange` holds the kind with its new values, `queued_at` and `applies_at`.
 
 ## Who signs what
 The fee payer also signs every transaction and has no rights in the program.
@@ -49,7 +53,8 @@ The fee payer also signs every transaction and has no rights in the program.
 | cancel a change | sender or guardian; only the sender for a guardian change | no |
 | undo a tightening | guardian | no |
 | resign, take it back | guardian | no |
-| level-2 pause | the multisig in `Config` | no |
+| finish a resignation | anyone, after the delay | no |
+| set or lift the level-2 pause | the pause authority in `Config` (a multisig) | no |
 
 ## Diagram v1 — architecture
 

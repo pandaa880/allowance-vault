@@ -105,4 +105,34 @@ pub enum VaultError {
     WrongAllowance,
     #[msg("A confirmed claim stays open for a while after release")]
     ClaimTooRecentToClose,
+    #[msg("This would change nothing")]
+    NothingToChange,
+    #[msg("Only a stricter value applies at once")]
+    NotStricter,
+    #[msg("The queued change has to be passed in to be dropped")]
+    PendingChangeRequired,
+    #[msg("Another change is already queued")]
+    ChangeAlreadyQueued,
+    #[msg("The queued change is of another kind")]
+    WrongChangeKind,
+    #[msg("The queued change cannot apply yet")]
+    ChangeNotDue,
+    #[msg("Only the sender or the guardian may do this")]
+    NotCanceller,
+    #[msg("There is no tightening left to undo")]
+    NothingToUndo,
+    #[msg("The guardian is already resigning")]
+    AlreadyResigning,
+    #[msg("The guardian is not resigning")]
+    NotResigning,
+    #[msg("The resignation is not due yet")]
+    ResignationNotDue,
+    #[msg("A pause lasts above zero and at most the maximum")]
+    PauseLengthOutOfBounds,
+    #[msg("The next pause cannot be set yet")]
+    PauseTooSoon,
+    #[msg("No pause is running")]
+    ProgramNotPaused,
+    #[msg("Only the pause authority may do this")]
+    NotPauseAuthority,
 }

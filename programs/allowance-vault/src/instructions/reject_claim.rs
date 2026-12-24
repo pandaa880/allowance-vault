@@ -3,7 +3,8 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    claim_rules::end_pending, constants::*, error::VaultError, events::ClaimRejected, state::*,
+    claim_rules::end_pending, constants::*, error::VaultError, events::ClaimRejected,
+    guardian::require_guardian, state::*,
 };
 
 /// Accounts for rejecting a claim.
@@ -32,10 +33,7 @@ pub struct RejectClaim<'info> {
 /// Refuses a waiting claim. A pause does not stop it, since it only keeps money in.
 pub fn handle_reject_claim(ctx: Context<RejectClaim>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    require!(
-        ctx.accounts.allowance.guardian == Some(ctx.accounts.guardian.key()),
-        VaultError::NotGuardian
-    );
+    require_guardian(&ctx.accounts.allowance, ctx.accounts.guardian.key(), now)?;
     require!(
         ctx.accounts.claim.state == ClaimState::Requested,
         VaultError::WrongClaimState

@@ -8,7 +8,7 @@ use anchor_spl::token::{Mint, Token, TokenAccount};
 
 use crate::{
     constants::*, error::VaultError, events::AllowanceCreated, period::period_index, reserve,
-    state::*,
+    rules::*, state::*,
 };
 
 /// Terms chosen by the sender when creating an allowance.
@@ -82,15 +82,12 @@ pub fn handle_create_allowance(
     let now = Clock::get()?.unix_timestamp;
     let accounts = &ctx.accounts;
     check_roles(&args, accounts.sender.key())?;
-    check_withdrawal_wallet(
-        args.withdrawal_wallet,
-        [
-            accounts.allowance.key(),
-            accounts.vault.key(),
-            accounts.rent_reserve.key(),
-        ],
-    )?;
-    check_limits(&args)?;
+    check_withdrawal_wallet(args.withdrawal_wallet, accounts.allowance.key())?;
+    check_limits(args.cap, args.threshold)?;
+    require!(
+        (MIN_PERIOD_SECONDS..=MAX_PERIOD_SECONDS).contains(&args.period_length),
+        VaultError::PeriodLengthOutOfBounds
+    );
     require!(args.period_anchor <= now, VaultError::AnchorInFuture);
     let index = period_index(now, args.period_anchor, args.period_length)?;
     fund_reserve(accounts, args.rent_lamports)?;
@@ -131,36 +128,7 @@ fn check_roles(args: &CreateAllowanceArgs, sender: Pubkey) -> Result<()> {
             && args.withdrawal_wallet != nobody,
         VaultError::DefaultAddress
     );
-    // A guardian who is also the one asking, or the one setting the rules, guards nothing.
-    if let Some(guardian) = args.guardian {
-        require!(
-            guardian != sender && args.spender != Some(guardian),
-            VaultError::GuardianNotIndependent
-        );
-    }
-    Ok(())
-}
-
-/// USDC sent to a token account of one of the allowance's own addresses could never leave it.
-fn check_withdrawal_wallet(wallet: Pubkey, own_accounts: [Pubkey; 3]) -> Result<()> {
-    require!(
-        !own_accounts.contains(&wallet),
-        VaultError::WithdrawalWalletIsOwnAccount
-    );
-    Ok(())
-}
-
-fn check_limits(args: &CreateAllowanceArgs) -> Result<()> {
-    require!(
-        args.cap > 0 && args.cap <= MAX_CAP,
-        VaultError::CapOutOfBounds
-    );
-    require!(args.threshold <= args.cap, VaultError::ThresholdAboveCap);
-    require!(
-        (MIN_PERIOD_SECONDS..=MAX_PERIOD_SECONDS).contains(&args.period_length),
-        VaultError::PeriodLengthOutOfBounds
-    );
-    Ok(())
+    check_independent(args.guardian, sender, args.spender)
 }
 
 fn fund_reserve(accounts: &CreateAllowance, lamports: u64) -> Result<()> {
@@ -212,6 +180,8 @@ fn new_allowance(
         next_claim: 0,
         pending_claim: None,
         guardian_leave_at: None,
+        queued: None,
+        undo: None,
         bumps,
     }
 }

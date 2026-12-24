@@ -2,7 +2,7 @@
 
 use anchor_lang::prelude::*;
 
-use crate::state::RouteKind;
+use crate::state::{ChangeKind, RouteKind};
 
 /// An allowance, its vault and its rent reserve were created.
 #[event]
@@ -286,6 +286,271 @@ pub struct ClaimClosed {
     pub number: u64,
     /// Rent returned to the reserve.
     pub lamports: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The sender made the rules stricter.
+#[event]
+pub struct RulesTightened {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Cap afterwards.
+    pub cap: u64,
+    /// Threshold afterwards.
+    pub threshold: u64,
+    /// Level-1 pause afterwards.
+    pub paused: bool,
+    /// Spender afterwards.
+    pub spender: Option<Pubkey>,
+    /// The queued change this dropped.
+    pub dropped: Option<ChangeKind>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A route was switched off.
+#[event]
+pub struct RouteDisabled {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The route account.
+    pub route: Pubkey,
+    /// Its number.
+    pub number: u8,
+    /// The queued change this dropped.
+    pub dropped: Option<ChangeKind>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// New limits were queued. An absent value would stay as it is.
+#[event]
+pub struct LimitsQueued {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// New cap.
+    pub cap: Option<u64>,
+    /// New threshold.
+    pub threshold: Option<u64>,
+    /// Whether the pause would end.
+    pub resume: bool,
+    /// New spender.
+    pub spender: Option<Pubkey>,
+    /// From when it can be applied.
+    pub applies_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A route was queued.
+#[event]
+pub struct RouteQueued {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// How money leaves on it.
+    pub kind: RouteKind,
+    /// Where it pays.
+    pub destination: Pubkey,
+    /// The partner's key, on partner routes.
+    pub attester: Option<Pubkey>,
+    /// From when it can be applied.
+    pub applies_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A guardian change was queued.
+#[event]
+pub struct GuardianQueued {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The new guardian; none removes the current one.
+    pub guardian: Option<Pubkey>,
+    /// From when it can be applied.
+    pub applies_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A new withdrawal wallet was queued.
+#[event]
+pub struct WithdrawalWalletQueued {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The new withdrawal wallet.
+    pub withdrawal_wallet: Pubkey,
+    /// From when it can be applied.
+    pub applies_at: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// Queued limits took effect.
+#[event]
+pub struct LimitsApplied {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Cap afterwards.
+    pub cap: u64,
+    /// Threshold afterwards.
+    pub threshold: u64,
+    /// Level-1 pause afterwards.
+    pub paused: bool,
+    /// Spender afterwards.
+    pub spender: Option<Pubkey>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A queued route was added.
+#[event]
+pub struct RouteApplied {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The route account.
+    pub route: Pubkey,
+    /// Its number.
+    pub number: u8,
+    /// How money leaves on it.
+    pub kind: RouteKind,
+    /// Where it pays.
+    pub destination: Pubkey,
+    /// The partner's key, on partner routes.
+    pub attester: Option<Pubkey>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A queued guardian change took effect.
+#[event]
+pub struct GuardianApplied {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The guardian afterwards.
+    pub guardian: Option<Pubkey>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A queued withdrawal wallet took effect.
+#[event]
+pub struct WithdrawalWalletApplied {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// The new withdrawal wallet.
+    pub withdrawal_wallet: Pubkey,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A queued change was dropped before it applied.
+#[event]
+pub struct ChangeCancelled {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// What it was.
+    pub kind: ChangeKind,
+    /// Who dropped it.
+    pub canceller: Pubkey,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The guardian restored the limits from before a tightening.
+#[event]
+pub struct TighteningUndone {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Cap afterwards.
+    pub cap: u64,
+    /// Threshold afterwards.
+    pub threshold: u64,
+    /// Level-1 pause afterwards.
+    pub paused: bool,
+    /// The queued change this dropped.
+    pub dropped: Option<ChangeKind>,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The guardian gave notice.
+#[event]
+pub struct GuardianResigning {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Who is leaving.
+    pub guardian: Pubkey,
+    /// From when they no longer count.
+    pub leave_at: i64,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The guardian took the notice back.
+#[event]
+pub struct ResignationCancelled {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Who stays.
+    pub guardian: Pubkey,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// A resignation ended and the guardian was removed.
+#[event]
+pub struct GuardianLeft {
+    /// The allowance.
+    pub allowance: Pubkey,
+    /// Who left.
+    pub guardian: Pubkey,
+    /// Rules version afterwards.
+    pub rules_version: u64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The level-2 pause was set.
+#[event]
+pub struct ProgramPauseSet {
+    /// The config account.
+    pub config: Pubkey,
+    /// Claims are stopped before this time.
+    pub paused_until: i64,
+    /// No new pause before this time.
+    pub cooldown_end: i64,
+    /// When it happened.
+    pub time: i64,
+}
+
+/// The level-2 pause was lifted early.
+#[event]
+pub struct ProgramPauseLifted {
+    /// The config account.
+    pub config: Pubkey,
+    /// Claims are stopped before this time.
+    pub paused_until: i64,
+    /// No new pause before this time.
+    pub cooldown_end: i64,
     /// When it happened.
     pub time: i64,
 }
