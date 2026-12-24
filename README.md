@@ -4,9 +4,9 @@ Send a monthly USDC allowance to family, with rules they can see and you can tru
 spending categories, time-locked releases, a guardian for large claims, and receipts on Solana.
 Family members don't need SOL to claim.
 
-> **Status (Dec 2026):** slices 1 and 2 are released (`v0.2.0`): the off-chain payout path, with
+> **Status (Dec 2026):** slices 1, 2 and 2b are released (`v0.3.0`): the off-chain payout path, with
 > webhooks, reversals, FX quote and hold, reconciliation and property tests, is built and tested.
-> Slice 2b, payouts asked for in plain words, is built and not released yet.
+> Slice 2b adds payouts asked for in plain words.
 > The Solana program is still Anchor's template. Devnet and test tokens only. The INR payout
 > partner is a mock; nothing here moves real money.
 
@@ -203,7 +203,7 @@ a command line. The message, first names and aliases go to DeepSeek, so use inve
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
 2. **Webhooks, FX, reversals and reconciliation** (off-chain). Released as `v0.2.0`.
-   Then 2b, **payouts asked for in plain words**: built, not released yet.
+   Then 2b, **payouts asked for in plain words**. Released as `v0.3.0`.
 3. **Real chain:** Anchor program, wallet route, indexer.
 4. **Product and hosted demo** on devnet.
 
