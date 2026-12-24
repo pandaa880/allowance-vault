@@ -1,14 +1,20 @@
 /** Each command once through the real entry file, on a Temporal dev server with no worker. */
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { payoutWorkflowId } from '@allowance-vault/payout-workflow';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTemporal } from '../../../payout-workflow/test/support/harness.js';
-import { NO_LOGIN_NOTICE } from '../../src/cli-commands.js';
+import { createAgentService } from '../../src/application/service.js';
+import { parseCliArgs } from '../../src/cli-args.js';
+import { NO_LOGIN_NOTICE, runCommand } from '../../src/cli-commands.js';
+import { createDeepSeekModel } from '../../src/infrastructure/model/deepseek-model.js';
+import { completionJson, reply, useModelServers } from '../support/model-server.js';
 import { runCli, useOwnDatabase } from '../support/processes.js';
-import { useService, type Sender } from '../support/service-world.js';
+import { answerJson, useService, type Sender } from '../support/service-world.js';
 
+const serve = useModelServers();
 const url = useOwnDatabase();
 const { ledger, sender } = useService(url);
 
@@ -124,7 +130,26 @@ describe('CLI', { timeout: 60_000 }, () => {
     expect(known).toMatchObject({ code: 1, stderr: 'refused: NotStartable\n' });
   });
 
-  it('C4 a bad command line exits 1 before anything connects', async () => {
+  it('C7 the approve command that propose prints works when run', async () => {
+    const s = await sender();
+    const { baseUrl } = await serve(reply(completionJson(answerJson(s.aarav))));
+    const model = createDeepSeekModel({ apiKey: 'test-key', baseUrl });
+    const typed = `propose --sender ${s.senderId} --amount 0.5 --message`;
+    const args = parseCliArgs([...typed.split(' '), 'send Aarav money']);
+    if (args.command === 'migrate') throw new Error('not a propose');
+    const proposed = await runCommand(createAgentService({ ...s.deps, model }), args, () => {});
+    const printed = proposed.error?.split('/agent cli ')[1] ?? '';
+    // A real shell takes the quotes off, as it would for the person who pastes the line.
+    const words = execFileSync('sh', ['-c', `printf '%s\\n' ${printed}`], { encoding: 'utf8' });
+
+    const approved = await cli(...words.trim().split('\n'));
+    expect(approved).toMatchObject({ code: 0, stderr: '' });
+    const { proposalId } = JSON.parse(proposed.out ?? '');
+    const claimId = (await receiptOf(s, proposalId))?.claimId ?? '';
+    expect(await started(claimId)).toBe(true);
+  });
+
+  it('C4 a bad command line or a missing key exits 1 before anything connects', async () => {
     let connections = 0;
     const listener = createServer((socket) => {
       connections += 1;
@@ -144,6 +169,17 @@ describe('CLI', { timeout: 60_000 }, () => {
         const result = await runCli(args, settings);
         expect(result).toMatchObject({ code: 1, stdout: '' });
         expect(result.stderr).toContain('usage:');
+      }
+      const propose = ['propose', '--sender', 'a', '--message', 'sekret-word', '--amount'];
+      expect((await runCli([...propose, '1e3'], settings)).stderr).toContain('--amount');
+      // No key at all, and one a header cannot carry: named, never shown.
+      for (const key of [{}, { DEEPSEEK_API_KEY: 'sekret word' }]) {
+        const result = await runCli([...propose, '1'], { ...settings, ...key });
+        expect(result).toEqual({
+          code: 1,
+          stdout: '',
+          stderr: 'missing or invalid setting: DEEPSEEK_API_KEY\n',
+        });
       }
       expect(connections).toBe(0);
     } finally {

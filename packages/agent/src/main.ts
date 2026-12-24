@@ -1,18 +1,42 @@
 // The operator CLI: `pnpm cli <command>`. See `cli-args.ts` for the commands.
-import { createPgLedgerReader, createPgPool } from '@allowance-vault/ledger';
+import { createPgLedgerReader, createPgPool, migrate } from '@allowance-vault/ledger';
 import { Client, Connection } from '@temporalio/client';
 import { describeFailure } from './application/failures.js';
-import type { PayoutStarter } from './application/ports.js';
+import type { ModelPort, PayoutStarter } from './application/ports.js';
 import { createAgentService } from './application/service.js';
 import { parseCliArgs, USAGE, UsageError, type CliArgs } from './cli-args.js';
-import { runCommand, type Outcome } from './cli-commands.js';
-import { InvalidSettings, readSettings } from './env.js';
+import { runCommand, type Outcome, type ServiceArgs } from './cli-commands.js';
+import { InvalidSettings, readDatabaseSettings, readModelSettings, readSettings } from './env.js';
+import { createDeepSeekModel } from './infrastructure/model/deepseek-model.js';
+import { migrateAgent } from './infrastructure/pg/migrate.js';
 import { PgAgentStore } from './infrastructure/pg/pg-agent-store.js';
 import { createTemporalPayoutStarter } from './infrastructure/temporal-starter.js';
 import { noModel } from './no-model.js';
 
+async function runMigrations(): Promise<Outcome> {
+  const pool = createPgPool(readDatabaseSettings(process.env).DATABASE_URL);
+  try {
+    // The ledger's first: the agent's files are recorded in the table it creates.
+    const ran = [...(await migrate(pool)), ...(await migrateAgent(pool))];
+    return { exitCode: 0, out: `migrations run: ${ran.length}` };
+  } finally {
+    await pool.end();
+  }
+}
+
+/** Only `propose` calls a model, so only it reads the key. */
+function modelFor({ command }: ServiceArgs): ModelPort {
+  if (command !== 'propose') return noModel;
+  const { DEEPSEEK_API_KEY, DEEPSEEK_MODEL } = readModelSettings(process.env);
+  return createDeepSeekModel({ apiKey: DEEPSEEK_API_KEY, model: DEEPSEEK_MODEL });
+}
+
+const note = (line: string): void => void process.stderr.write(`${line}\n`);
+
 async function run(args: CliArgs): Promise<Outcome> {
+  if (args.command === 'migrate') return runMigrations();
   const settings = readSettings(process.env);
+  const model = modelFor(args);
   let connection: Connection | undefined;
   /** Connects on the first start only, so reading and rejecting need no Temporal. */
   const starter: PayoutStarter = {
@@ -29,10 +53,10 @@ async function run(args: CliArgs): Promise<Outcome> {
     const service = createAgentService({
       store: new PgAgentStore(storePool),
       ledger: createPgLedgerReader(ledgerPool),
-      model: noModel,
+      model,
       starter,
     });
-    return await runCommand(service, args);
+    return await runCommand(service, args, note);
   } finally {
     // A close that fails must not replace the answer of a command that has already run.
     await Promise.allSettled([connection?.close(), storePool.end(), ledgerPool.end()]);

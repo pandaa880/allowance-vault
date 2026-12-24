@@ -1,11 +1,29 @@
 /** The command line, checked whole before anything connects. */
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
+import { parseUsdc } from './domain/amount.js';
+import { isSenderId } from './domain/period.js';
+import { messageText } from './domain/request.js';
 
 const text = z.string().min(1);
 const proposalTarget = { sender: text, proposal: text };
+const usdc = z.string().transform((input, context) => {
+  const parsed = parseUsdc(input);
+  if (parsed.ok) return parsed.value;
+  context.addIssue({ code: 'custom', message: parsed.error.kind });
+  return z.NEVER;
+});
 
 const cliArgs = z.discriminatedUnion('command', [
+  // Checked as the service checks them, so a bad one is refused before anything connects.
+  z.strictObject({
+    command: z.literal('propose'),
+    sender: z.string().refine(isSenderId),
+    message: messageText,
+    amount: usdc,
+    request: z.guid().toLowerCase().optional(),
+  }),
+  z.strictObject({ command: z.literal('migrate') }),
   z.strictObject({
     command: z.literal('claims'),
     sender: text,
@@ -21,6 +39,8 @@ const cliArgs = z.discriminatedUnion('command', [
 export type CliArgs = z.infer<typeof cliArgs>;
 
 export const USAGE = `usage:
+  propose --sender <id> --message <text> --amount <USDC> [--request <uuid>]
+  migrate
   claims  --sender <id> [--stuck] [--format text|json]
   receipt --sender <id> --proposal <id>
   approve --sender <id> --proposal <id> --decision <id>
@@ -35,7 +55,7 @@ export class UsageError extends Error {
   }
 }
 
-const COMMANDS = new Set(['claims', 'receipt', 'approve', 'reject', 'start']);
+const COMMANDS = new Set(['propose', 'migrate', 'claims', 'receipt', 'approve', 'reject', 'start']);
 
 function optionsOf(args: string[]) {
   try {
@@ -43,6 +63,9 @@ function optionsOf(args: string[]) {
       args,
       options: {
         sender: { type: 'string' },
+        message: { type: 'string' },
+        amount: { type: 'string' },
+        request: { type: 'string' },
         proposal: { type: 'string' },
         decision: { type: 'string' },
         stuck: { type: 'boolean' },

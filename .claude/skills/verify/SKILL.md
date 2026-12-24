@@ -56,7 +56,8 @@ pnpm --filter @allowance-vault/agent drive --hold
 ```
 
 It prints the `export` lines and ready-made `claims`, `receipt` and `approve` commands for a waiting
-proposal. When finished, stop it with the `kill` command it prints; it then removes its database.
+proposal. It also prints a `propose` command, which calls the real model: it needs
+`DEEPSEEK_API_KEY` and costs money, so run it only if the user asks. When finished, stop it with the `kill` command it prints; it then removes its database.
 
 If a new behaviour matters to every payout, add a check for it to
 `packages/agent/test/drive/drive.ts`.

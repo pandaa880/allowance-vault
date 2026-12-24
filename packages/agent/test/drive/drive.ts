@@ -237,6 +237,9 @@ async function hold(s: Scenario): Promise<void> {
   say(`${run} claims --sender ${s.senderId}`);
   say(`${run} receipt ${target}`);
   say(`${run} approve ${target} --decision ${waiting.decisionId}`);
+  say('\nTo ask the real model. This needs DEEPSEEK_API_KEY set in that shell and costs a');
+  say('fraction of a cent:\n');
+  say(`${run} propose --sender ${s.senderId} --message 'send Aarav money' --amount 0.5`);
   say(`\nStop with Ctrl-C or: kill ${process.pid}`);
   if (!stop.signal.aborted) await once(stop.signal, 'abort');
 }

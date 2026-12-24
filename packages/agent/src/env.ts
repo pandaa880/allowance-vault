@@ -7,8 +7,9 @@ import {
 
 const url = (protocol: RegExp) => z.url({ protocol });
 
-const settings = z.object({
-  DATABASE_URL: url(/^postgres(ql)?$/),
+/** All that `migrate` needs. */
+const databaseSettings = z.object({ DATABASE_URL: url(/^postgres(ql)?$/) });
+const settings = databaseSettings.extend({
   TEMPORAL_ADDRESS: z.string().min(1).default('localhost:7233'),
   TEMPORAL_NAMESPACE: z.string().min(1).default('default'),
 });
@@ -34,6 +35,7 @@ function read<T>(schema: z.ZodType<T>, env: NodeJS.ProcessEnv): T {
   throw new InvalidSettings([...new Set(parsed.error.issues.map((i) => String(i.path[0])))]);
 }
 
+export const readDatabaseSettings = (env: NodeJS.ProcessEnv) => read(databaseSettings, env);
 export const readSettings = (env: NodeJS.ProcessEnv) => read(settings, env);
 export const readWorkerSettings = (env: NodeJS.ProcessEnv) => read(workerSettings, env);
 export const readModelSettings = (env: NodeJS.ProcessEnv) => read(modelSettings, env);
