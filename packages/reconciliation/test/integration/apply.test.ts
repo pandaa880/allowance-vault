@@ -25,7 +25,7 @@ import { createDatabase, dropDatabase, ledgerRowCounts } from '../support/sql.js
 
 const AMOUNT = 1_234_567n;
 const MARGIN = 60_000;
-const baseUrl = process.env['DATABASE_URL'] ?? 'postgres://vault:vault@localhost:54329/vault_test';
+const baseUrl = process.env['DATABASE_URL'] ?? 'postgres://vault:vault@127.0.0.1:54329/vault_test';
 
 let env: TestWorkflowEnvironment;
 let adminPool: ReturnType<typeof createPgPool>;
