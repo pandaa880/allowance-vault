@@ -1,7 +1,7 @@
 /** `cases.json` is the spec of the evals: the world, the messages and what a right answer is. */
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { parseAmount } from '../src/domain/amount.js';
+import { parseUsdc } from '../src/domain/amount.js';
 import { INTENTS } from '../src/domain/model-answer.js';
 import { VERDICTS } from '../src/domain/reasons.js';
 
@@ -12,12 +12,9 @@ export const NONE = 'none';
 /** All payments are in the current 30-day period. */
 const MAX_HOURS_AGO = 30 * 24 - 1;
 
-/** USDC text to base units, from the digits alone: no number type touches the amount. */
 const usdc = z.string().transform((text, context) => {
-  const [, whole, fraction = ''] = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,6}))?$/.exec(text) ?? [];
-  const digits = `${whole}${fraction.padEnd(6, '0')}`.replace(/^0+/, '');
-  const parsed = whole === undefined ? undefined : parseAmount(digits);
-  if (parsed?.ok) return parsed.value;
+  const parsed = parseUsdc(text);
+  if (parsed.ok) return parsed.value;
   context.addIssue({ code: 'custom', message: 'not a USDC amount above zero' });
   return z.NEVER;
 });

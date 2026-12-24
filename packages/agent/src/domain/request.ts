@@ -14,7 +14,7 @@ const amount = z.string().transform((input, context) => {
   return z.NEVER;
 });
 
-const message = z
+export const messageText = z
   .string()
   .refine((text) => text.trim() !== '', 'blank message')
   // Postgres cannot store it, so the request is refused here and not at the insert.
@@ -25,7 +25,12 @@ const message = z
 
 /** A repeat carries no message, recipient or route: those are copied from our own record. */
 const payoutRequest = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('message'), message, amount, route: z.enum(ROUTES) }),
+  z.strictObject({
+    kind: z.literal('message'),
+    message: messageText,
+    amount,
+    route: z.enum(ROUTES),
+  }),
   z.strictObject({ kind: z.literal('repeat'), paymentId: z.guid().toLowerCase(), amount }),
 ]);
 

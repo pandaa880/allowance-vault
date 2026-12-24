@@ -5,6 +5,11 @@ import { claimsText, safeText, toSafeJson } from '../../src/cli-render.js';
 
 const HIDDEN = '\u001b[2J\u202e\u2066\u200b\u007f\u009b\u2028\r\n\u{e0041}';
 
+const propose = (changed: Record<string, string> = {}) => {
+  const options = { sender: 's', message: 'send Aarav money', amount: '25', ...changed };
+  return parseCliArgs(['propose', ...Object.entries(options).map(([k, v]) => `--${k}=${v}`)]);
+};
+
 describe('parseCliArgs', () => {
   it('reads each command with its options', () => {
     expect(parseCliArgs(['claims', '--sender', 's'])).toEqual({
@@ -19,8 +24,57 @@ describe('parseCliArgs', () => {
   });
 
   it.each([
+    ['25', 25_000_000n],
+    ['12.5', 12_500_000n],
+    ['0.5', 500_000n],
+    ['0.000001', 1n],
+    ['9223372036854.775807', 9_223_372_036_854_775_807n],
+  ])('reads the USDC amount %s', (amount, units) => {
+    expect(propose({ amount })).toMatchObject({ amount: units });
+  });
+
+  it.each([
+    '',
+    '0',
+    '0.000000',
+    '007',
+    '00.5',
+    '1.0000001',
+    '-5',
+    '+5',
+    '1e3',
+    '1,5',
+    '1_0',
+    ' 5',
+    '5 ',
+    '5\n',
+    '.5',
+    '5.',
+    '0x10',
+    '\uff15',
+    '9223372036854.775808',
+    '9'.repeat(40),
+  ])('refuses the amount %j', (amount) => {
+    expect(() => propose({ amount })).toThrow('propose: missing or invalid --amount');
+  });
+
+  it.each([
+    ['sender', 'a b'],
+    ['sender', 'a'.repeat(121)],
+    ['message', '  '],
+    ['message', 'x'.repeat(501)],
+    ['request', 'not-a-uuid'],
+    ['route', 'WALLET'],
+  ])('refuses a bad --%s without repeating it', (name, value) => {
+    const refused = () => propose({ [name]: value });
+    expect(refused).toThrow(UsageError);
+    expect(refused).not.toThrow(value.trim() || 'blank');
+  });
+
+  it.each([
     [[]],
     [['propose']],
+    [['migrate', '--sender', 's']],
     [['toString']],
     [['claims']],
     [['claims', '--sender']],

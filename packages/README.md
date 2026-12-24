@@ -24,12 +24,17 @@ environment variables and never from a file.
 | `PARTNER_URL`        | worker      |                  |
 | `TEMPORAL_ADDRESS`   | worker, CLI | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | worker, CLI | `default`        |
+| `DEEPSEEK_API_KEY`   | `propose`   |                  |
+| `DEEPSEEK_MODEL`     | `propose`   | `deepseek-flash` |
 
-Postgres, a Temporal dev server and the mock partner must be running, and the database must already
-hold the ledger and agent migrations (`migrate` and `migrateAgent`; there is no command for that yet).
+Postgres, a Temporal dev server and the mock partner must be running. `migrate` prepares the
+database (the ledger's migrations, then the agent's) and needs only `DATABASE_URL`; no other command
+migrates.
 
 ```sh
+pnpm --filter @allowance-vault/agent cli migrate
 pnpm --filter @allowance-vault/agent worker
+pnpm --filter @allowance-vault/agent cli propose --sender <id> --message <text> --amount <USDC> [--request <uuid>]
 pnpm --filter @allowance-vault/agent cli claims --sender <id> [--stuck] [--format json]
 pnpm --filter @allowance-vault/agent cli receipt --sender <id> --proposal <id>
 pnpm --filter @allowance-vault/agent cli approve --sender <id> --proposal <id> --decision <id>
@@ -38,9 +43,15 @@ pnpm --filter @allowance-vault/agent cli start --sender <id> --proposal <id>
 ```
 
 The worker pays claims, and every 60 s it closes what ran out of time and retries failed starts.
-It and the CLI have no model, so there is no `propose` command yet and only the evals run the
-DeepSeek adapter. Its settings are `DEEPSEEK_API_KEY` and `DEEPSEEK_MODEL` (`deepseek-flash` by default, or
-`deepseek-v4-pro`). `claims` exits 2 when it shows a stuck claim. `approve` cannot record who
+
+`propose` asks the DeepSeek model (`deepseek-flash`, or `deepseek-v4-pro`) and prints the decision
+and what happens next; it is the only command that reads the key, and each call costs money.
+`--amount` is USDC with at most 6 decimals, such as `25` or `12.5`, and the route is always the
+partner one. It prints a request id first: if a run dies, repeat it with `--request <id>` so it
+cannot pay twice. It exits 0 when permitted or waiting for approval, and 1 when denied, refused or
+permitted but not started.
+
+`claims` exits 2 when it shows a stuck claim. `approve` cannot record who
 approved: slice 2b has no login.
 
 **Model evals** (`agent/evals/`): 49 hand-written messages with the answers expected of the model and
