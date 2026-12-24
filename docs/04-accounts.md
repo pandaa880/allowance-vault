@@ -23,7 +23,7 @@ Seeds, payers and closing (ADR 0016). Sizes are added with the code.
 | `Allowance` | ours | `allowance`, sender, id | sender | not in slice 3 |
 | `Vault` | Token | `vault`, allowance | sender | not in slice 3 |
 | `Route` | ours | `route`, allowance, number | sender | not in slice 3: a claim may still refer to it |
-| `Claim` | ours | `claim`, allowance, number | `RentReserve` | anyone, once final; rent returns to the reserve |
+| `Claim` | ours | `claim`, allowance, number | `RentReserve` | anyone, once final (timing in ADR 0016); rent returns to the reserve |
 | `PendingChange` | ours | `change`, allowance | sender | apply or cancel; rent returns to the sender |
 | `RentReserve` | System | `rent`, allowance | sender | sender withdraws the SOL at any time |
 
@@ -47,7 +47,7 @@ The fee payer also signs every transaction and has no rights in the program.
 | apply a change | anyone, after the delay | no |
 | cancel a change | sender or guardian; only the sender for a guardian change | no |
 | undo a tightening | guardian | no |
-| resign | guardian | no |
+| resign, take it back | guardian | no |
 | level-2 pause | the multisig in `Config` | no |
 
 ## Diagram v1 — architecture
