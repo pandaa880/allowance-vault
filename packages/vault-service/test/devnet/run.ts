@@ -85,8 +85,8 @@ const keyPath = (name: string) => join(keysDir, `${name}.json`);
 async function key(name: string) {
   try {
     const bytes: unknown = JSON.parse(await readFile(keyPath(name), 'utf8'));
-    const key = z.array(z.number()).length(64).parse(bytes);
-    return await createKeyPairSignerFromBytes(Uint8Array.from(key));
+    const secret = z.array(z.number()).length(64).parse(bytes);
+    return await createKeyPairSignerFromBytes(Uint8Array.from(secret));
   } catch {
     // The reason is dropped: it may quote the file.
     throw new Error(`the key ${name} is missing or not usable`);
