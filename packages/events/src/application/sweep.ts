@@ -116,7 +116,10 @@ async function readBetween(
 ): Promise<Reading | null> {
   const cursor = from === 'cursor' ? await session.cursor() : null;
   await readFrom(deps, session, allowance, cursor, signal);
-  const answer = await readAccounts(deps, before.addresses, before.answer.slot, signal);
+  // Not from before the newest event just read, or the two could not agree.
+  const read = (await session.cursor())?.slot ?? 0n;
+  const atLeast = read > before.answer.slot ? read : before.answer.slot;
+  const answer = await readAccounts(deps, before.addresses, atLeast, signal);
   return unchanged(before.answer, answer) ? { ...before, answer } : null;
 }
 

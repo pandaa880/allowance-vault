@@ -5319,6 +5319,17 @@
             "type": "u64"
           },
           {
+            "name": "state",
+            "docs": [
+              "How it ended. The account is gone, so this is the last record of it."
+            ],
+            "type": {
+              "defined": {
+                "name": "ClaimState"
+              }
+            }
+          },
+          {
             "name": "lamports",
             "docs": [
               "Rent returned to the reserve."

@@ -14,6 +14,7 @@ import {
   generateKeyPairSigner,
   getAddressEncoder,
   getProgramDerivedAddress,
+  getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
   getU32Encoder,
   getU64Encoder,
@@ -80,11 +81,7 @@ let deps: ReaderDeps;
 const sent: Signature[] = [];
 const expected: EventName[] = [];
 
-async function send(
-  instructions: Instruction[],
-  events: EventName[] = [],
-  tables: Record<Address, Address[]> = {},
-): Promise<Signature> {
+async function sign(instructions: Instruction[], tables: Record<Address, Address[]> = {}) {
   const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
   const message = pipe(
     createTransactionMessage({ version: 0 }),
@@ -97,6 +94,15 @@ async function send(
   const signed = await signTransactionMessageWithSigners(message);
   assertIsSendableTransaction(signed);
   assertIsTransactionWithBlockhashLifetime(signed);
+  return signed;
+}
+
+async function send(
+  instructions: Instruction[],
+  events: EventName[] = [],
+  tables: Record<Address, Address[]> = {},
+): Promise<Signature> {
+  const signed = await sign(instructions, tables);
   await confirm(signed, { commitment: 'confirmed' });
   const signature = getSignatureFromTransaction(signed);
   sent.push(signature);
@@ -545,6 +551,31 @@ describe('the reader on a local validator', () => {
     await expect(checkNode(elsewhere)).rejects.toThrow(
       expect.objectContaining({ reason: 'wrong_genesis' }),
     );
+  });
+
+  // Anyone can send one, so it must not stop the reader.
+  it('passes a stranger’s transaction that failed before it ran', async () => {
+    const { address: nowhere } = await generateKeyPairSigner();
+    const signed = await sign([
+      {
+        programAddress: nowhere,
+        accounts: [{ address: at.allowance, role: AccountRole.READONLY }],
+      },
+    ]);
+    const wire = getBase64EncodedWireTransaction(signed);
+    await rpc.sendTransaction(wire, { encoding: 'base64', skipPreflight: true }).send();
+    const signature = getSignatureFromTransaction(signed);
+    await finalized(signature);
+
+    expect(await sweep(deps, at.allowance)).toEqual({ outcome: 'trusted' });
+
+    const listed = await deps.rpc.getSignatures(at.allowance, { limit: 1000 });
+    expect(listed[0]?.signature).toBe(signature);
+    expect(await deps.rpc.getTransaction(signature)).toMatchObject({ failed: true, inner: [] });
+    const raw = await rpc
+      .getTransaction(signature, { encoding: 'json', maxSupportedTransactionVersion: 0 })
+      .send();
+    expect(raw?.meta?.innerInstructions ?? null).toBeNull();
   });
 
   it('reads a failure report sent on its own', async () => {

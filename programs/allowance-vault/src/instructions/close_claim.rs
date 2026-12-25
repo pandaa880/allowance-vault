@@ -44,6 +44,7 @@ pub fn handle_close_claim(ctx: Context<CloseClaim>) -> Result<()> {
         allowance: ctx.accounts.claim.allowance,
         claim: ctx.accounts.claim.key(),
         number: ctx.accounts.claim.number,
+        state: ctx.accounts.claim.state,
         lamports: ctx.accounts.claim.to_account_info().lamports(),
         time: now,
     });

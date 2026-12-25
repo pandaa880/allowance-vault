@@ -154,10 +154,12 @@ export class PgEventStore implements EventStore {
     client.on('error', ignore);
     const lock = [LOCK_NAMESPACE, allowance];
     let locked = false;
-    let broken = false;
+    // Until the answer is known the lock may be ours, so the connection must not be used again.
+    let broken = true;
     try {
       const { rows } = await client.query(chainQueries.tryLock, lock);
       locked = lockRows.parse(rows)[0].done;
+      broken = false;
       if (!locked) return { busy: true };
       await readAllowance(client, allowance);
       return { busy: false, value: await work(session(client, allowance)) };

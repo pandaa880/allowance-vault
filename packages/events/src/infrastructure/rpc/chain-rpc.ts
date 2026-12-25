@@ -72,17 +72,20 @@ const transactionSchema = z
     }),
     meta: z.object({
       err: errorField,
-      // `null` would mean the node does not record inner calls, where every event is.
-      innerInstructions: z.array(
-        z.object({
-          index,
-          instructions: z.array(z.object({ programIdIndex: index, data: base58Data })),
-        }),
-      ),
-      loadedAddresses: z.object({
-        writable: z.array(addressSchema),
-        readonly: z.array(addressSchema),
-      }),
+      innerInstructions: z
+        .array(
+          z.object({
+            index,
+            instructions: z.array(z.object({ programIdIndex: index, data: base58Data })),
+          }),
+        )
+        .nullish(),
+      loadedAddresses: z
+        .object({
+          writable: z.array(addressSchema),
+          readonly: z.array(addressSchema),
+        })
+        .nullish(),
     }),
   })
   .nullable();
@@ -124,6 +127,13 @@ function toTransaction(
   if (transaction.signatures[0] !== signature) {
     throw new NodeAnswerError('the node answered with another transaction');
   }
+  // One that failed before it ran has no record of inner calls, and anyone can send one that names
+  // an allowance. A failed one has no events, so it is passed whatever it lacks.
+  if (meta.err !== null) return { signature, slot, failed: true, inner: [] };
+  // Here a missing record means the node does not keep inner calls, where every event is.
+  if (!meta.innerInstructions || !meta.loadedAddresses) {
+    throw new NodeAnswerError('a transaction without its inner calls or loaded addresses');
+  }
   const { accountKeys, instructions } = transaction.message;
   const { writable, readonly } = meta.loadedAddresses;
   const keys = [...accountKeys, ...writable, ...readonly];
@@ -138,7 +148,7 @@ function toTransaction(
     });
     return { outerIndex: group.index, instructions: calls };
   });
-  return { signature, slot, failed: meta.err !== null, inner };
+  return { signature, slot, failed: false, inner };
 }
 
 /** Give one node, one that keeps transaction history, and not a load balancer. */

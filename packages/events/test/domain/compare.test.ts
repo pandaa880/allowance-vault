@@ -69,10 +69,15 @@ describe('the comparison with the accounts', () => {
       { name: 'claim_state', number: 0n, chain: ClaimState.Released, events: ClaimState.Approved },
     ]);
     expect(compareWithChain(events, open(null))).toEqual([{ name: 'claim_missing', number: 0n }]);
-    own.close(0n);
+    own.cancel(0n);
     const closing = seen(99n, own.event('ClaimClosed', 0n).data);
     expect(compareWithChain([...events, closing], accounts({ nextClaim: 1n }))).toEqual([
-      { name: 'closed_claim', number: 0n, events: ClaimState.Approved },
+      {
+        name: 'closed_claim',
+        number: 0n,
+        chain: ClaimState.Cancelled,
+        events: ClaimState.Approved,
+      },
     ]);
     const closed = [...events, seen(98n, own.event('ClaimCancelled', 0n).data), closing];
     expect(openClaimNumbers(closed, 1n)).toEqual([]);

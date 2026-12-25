@@ -137,6 +137,30 @@ describe('catching up', () => {
     expect(await storedNames(w)).toEqual([]);
   });
 
+  it('misses nothing in the slot it stopped in, whatever order the node lists it in', async () => {
+    const w = await newWorld(db.pool);
+    w.world.create();
+    const first = w.world.fund(5n);
+    const shared = (amount: bigint) => {
+      w.world.trackedFunds += amount;
+      const event = w.world.event('Funded');
+      w.world.write();
+      return w.chain.send([w.world.address], [[event]], { sameSlot: true });
+    };
+    shared(6n);
+    await run(w);
+    expect((await cursorOf(w))?.slot).toBe(first.slot);
+    // One more in that slot, which the node lists as the oldest of the three.
+    const late = shared(7n);
+    w.chain.transactions.splice(1, 0, ...w.chain.transactions.splice(3, 1));
+    expect(w.chain.transactions[1]).toBe(late);
+
+    await run(w);
+
+    expect(await storedNames(w)).toEqual(['AllowanceCreated', 'Funded', 'Funded', 'Funded']);
+    expect(await sweep(w.deps, w.world.address)).toEqual({ outcome: 'trusted' });
+  });
+
   it('passes a failed transaction with no events', async () => {
     const w = await newWorld(db.pool);
     w.world.create();

@@ -61,6 +61,20 @@ describe('the kit adapter', () => {
     });
   });
 
+  it('passes a transaction that failed before it ran, which has no record of inner calls', async () => {
+    const { chain, node, rpc } = setup();
+    const sent = chain.send([newAddress()], [], { err: 'ProgramAccountNotFound' });
+    node.answer = (_call, result) =>
+      inMeta({ innerInstructions: null, loadedAddresses: undefined })(result);
+
+    expect(await rpc.getTransaction(sent.signature)).toEqual({
+      signature: sent.signature,
+      slot: sent.slot,
+      failed: true,
+      inner: [],
+    });
+  });
+
   it('gives `null` only when the node says it has none', async () => {
     const { rpc } = setup();
 

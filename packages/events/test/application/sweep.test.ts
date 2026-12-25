@@ -161,24 +161,29 @@ describe('the sweep', () => {
     ['ClaimExpired', then((v) => v.expire(0n), requested)],
     ['ClaimRefunded', then((v) => v.refund(0n), released)],
     ['PayoutConfirmed', confirmed],
-  ] as const)('notices a lost %s after the claim is closed', async (name, scenario) => {
-    const w = await read(
-      then(
-        (v) => v.fund(1n),
-        then((v) => v.close(0n), scenario),
-      ),
-    );
-    await lose(w, name);
+    ['ClaimRefunded', then((v) => v.refund(0n), confirmed)],
+    ['ClaimReleased', then((v) => v.requestWallet(3n))],
+  ] as const)(
+    'notices a lost %s after the claim is closed and more was funded',
+    async (name, scenario) => {
+      const w = await read(
+        then(
+          (v) => v.fund(1n),
+          then((v) => v.close(0n), scenario),
+        ),
+      );
+      await lose(w, name);
 
-    const result = await run(w);
+      const result = await run(w);
 
-    expect(result).toMatchObject({
-      outcome: 'untrusted',
-      differences: [{ name: 'closed_claim', number: 0n }],
-    });
-    w.node.hidden.clear();
-    expect(await run(w)).toEqual({ outcome: 'trusted' });
-  });
+      expect(result).toMatchObject({
+        outcome: 'untrusted',
+        differences: [{ name: 'closed_claim', number: 0n }],
+      });
+      w.node.hidden.clear();
+      expect(await run(w)).toEqual({ outcome: 'trusted' });
+    },
+  );
 
   it('accepts a wallet claim closed as soon as it is paid', async () => {
     const w = await newWorld(db.pool);

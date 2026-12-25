@@ -12,6 +12,7 @@ export interface SampleValues {
   readonly claim?: Address;
   readonly number?: bigint;
   readonly amount?: bigint;
+  readonly state?: vault.ClaimState;
   readonly trackedFunds?: bigint;
   readonly rulesVersion?: bigint;
 }
@@ -63,7 +64,12 @@ export function sampleEvents(allowance: Address, other: Address, values: SampleV
     ClaimCancelled: vault
       .getClaimCancelledEventEncoder()
       .encode({ ...claim, amount, canceller: other, ...at }),
-    ClaimClosed: vault.getClaimClosedEventEncoder().encode({ ...claim, lamports: 8n, ...at }),
+    ClaimClosed: vault.getClaimClosedEventEncoder().encode({
+      ...claim,
+      state: values.state ?? vault.ClaimState.Cancelled,
+      lamports: 8n,
+      ...at,
+    }),
     ClaimExpired: vault.getClaimExpiredEventEncoder().encode({ ...claim, amount, ...at }),
     ClaimRefunded: vault
       .getClaimRefundedEventEncoder()

@@ -49,7 +49,11 @@ export class FakeVault {
     const claim = this.claims[Number(number)];
     const samples = sampleEvents(this.address, this.other, {
       number,
-      ...(claim !== undefined && { claim: claim.address, amount: claim.amount }),
+      ...(claim !== undefined && {
+        claim: claim.address,
+        amount: claim.amount,
+        state: claim.state,
+      }),
       rulesVersion: this.rulesVersion,
       trackedFunds: this.trackedFunds,
     });
