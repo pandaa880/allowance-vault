@@ -299,6 +299,17 @@ pub fn request_accounts(
     route: u8,
     number: u64,
 ) -> accounts::RequestClaim {
+    request_accounts_to(p, requester, route, world.destination_of(p, route), number)
+}
+
+/// [`request_accounts`] with the destination given, so nothing is read from the chain.
+pub fn request_accounts_to(
+    p: &Party,
+    requester: Pubkey,
+    route: u8,
+    destination: Pubkey,
+    number: u64,
+) -> accounts::RequestClaim {
     accounts::RequestClaim {
         requester,
         config: config_address(),
@@ -308,7 +319,7 @@ pub fn request_accounts(
         rent_reserve: p.f.reserve,
         mint: p.f.mint,
         vault: p.f.vault,
-        destination: world.destination_of(p, route),
+        destination,
         token_program: TOKEN,
         system_program: system_program::ID,
         event_authority: event_authority(),
@@ -339,6 +350,15 @@ fn route_of(world: &World, p: &Party, number: u64) -> u8 {
 
 pub fn approve_accounts(world: &World, p: &Party, number: u64) -> accounts::ApproveClaim {
     let route = route_of(world, p, number);
+    approve_accounts_on(p, number, route, world.destination_of(p, route))
+}
+
+pub fn approve_accounts_on(
+    p: &Party,
+    number: u64,
+    route: u8,
+    destination: Pubkey,
+) -> accounts::ApproveClaim {
     accounts::ApproveClaim {
         guardian: p.guardian.pubkey(),
         config: config_address(),
@@ -347,7 +367,7 @@ pub fn approve_accounts(world: &World, p: &Party, number: u64) -> accounts::Appr
         claim: claim_address(p.f.allowance, number),
         mint: p.f.mint,
         vault: p.f.vault,
-        destination: world.destination_of(p, route),
+        destination,
         token_program: TOKEN,
         event_authority: event_authority(),
         program: program_id(),
@@ -413,6 +433,15 @@ pub fn expire_ix(accounts: accounts::ExpireClaim) -> Instruction {
 
 pub fn capture_accounts(world: &World, p: &Party, number: u64) -> accounts::CaptureClaim {
     let route = route_of(world, p, number);
+    capture_accounts_on(p, number, route, world.destination_of(p, route))
+}
+
+pub fn capture_accounts_on(
+    p: &Party,
+    number: u64,
+    route: u8,
+    destination: Pubkey,
+) -> accounts::CaptureClaim {
     accounts::CaptureClaim {
         attester: p.attester.pubkey(),
         config: config_address(),
@@ -421,7 +450,7 @@ pub fn capture_accounts(world: &World, p: &Party, number: u64) -> accounts::Capt
         claim: claim_address(p.f.allowance, number),
         mint: p.f.mint,
         vault: p.f.vault,
-        destination: world.destination_of(p, route),
+        destination,
         token_program: TOKEN,
         event_authority: event_authority(),
         program: program_id(),
@@ -433,9 +462,14 @@ pub fn capture_ix(accounts: accounts::CaptureClaim, amount: u64) -> Instruction 
 }
 
 pub fn confirm_accounts(world: &World, p: &Party, number: u64) -> accounts::ConfirmPayout {
+    confirm_accounts_on(p, number, world.claim(p, number).route)
+}
+
+/// `route` is the address of the claim's `Route`, here and in the builders below.
+pub fn confirm_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::ConfirmPayout {
     accounts::ConfirmPayout {
         attester: p.attester.pubkey(),
-        route: world.claim(p, number).route,
+        route,
         claim: claim_address(p.f.allowance, number),
         event_authority: event_authority(),
         program: program_id(),
@@ -447,9 +481,13 @@ pub fn confirm_ix(accounts: accounts::ConfirmPayout, receipt_hash: [u8; 32]) -> 
 }
 
 pub fn fail_accounts(world: &World, p: &Party, number: u64) -> accounts::FailPayout {
+    fail_accounts_on(p, number, world.claim(p, number).route)
+}
+
+pub fn fail_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::FailPayout {
     accounts::FailPayout {
         attester: p.attester.pubkey(),
-        route: world.claim(p, number).route,
+        route,
         claim: claim_address(p.f.allowance, number),
         event_authority: event_authority(),
         program: program_id(),
@@ -461,10 +499,14 @@ pub fn fail_ix(accounts: accounts::FailPayout, reason: u16) -> Instruction {
 }
 
 pub fn refund_accounts(world: &World, p: &Party, number: u64) -> accounts::RefundClaim {
+    refund_accounts_on(p, number, world.claim(p, number).route)
+}
+
+pub fn refund_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::RefundClaim {
     accounts::RefundClaim {
         attester: p.attester.pubkey(),
         allowance: p.f.allowance,
-        route: world.claim(p, number).route,
+        route,
         claim: claim_address(p.f.allowance, number),
         mint: p.f.mint,
         source: ata(p.attester.pubkey(), p.f.mint),
@@ -480,9 +522,13 @@ pub fn refund_ix(accounts: accounts::RefundClaim) -> Instruction {
 }
 
 pub fn close_accounts(world: &World, p: &Party, number: u64) -> accounts::CloseClaim {
+    close_accounts_on(p, number, world.claim(p, number).route)
+}
+
+pub fn close_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::CloseClaim {
     accounts::CloseClaim {
         allowance: p.f.allowance,
-        route: world.claim(p, number).route,
+        route,
         claim: claim_address(p.f.allowance, number),
         rent_reserve: p.f.reserve,
         event_authority: event_authority(),
