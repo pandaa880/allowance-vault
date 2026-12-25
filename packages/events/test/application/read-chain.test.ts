@@ -142,6 +142,25 @@ describe('reading the chain', () => {
     ).rejects.toThrow(expect.objectContaining({ name: 'NodeRefusedError' }));
   });
 
+  it('stops cleanly when told during the startup check', async () => {
+    const { w, old } = await setup();
+    const stop = new AbortController();
+    w.node.before = () => stop.abort();
+
+    await expect(
+      readChain(
+        {
+          ...w.deps,
+          config: { ...w.deps.config, oldTransaction: old.signature },
+          settings: SETTINGS,
+          clock: { now: () => 0, sleep: async () => undefined },
+          report: () => undefined,
+        },
+        stop.signal,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it('stops in the middle of a round', async () => {
     const { w, old } = await setup();
     const stop = new AbortController();

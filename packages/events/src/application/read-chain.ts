@@ -108,7 +108,13 @@ async function round(
  * node later turns out to be of another cluster.
  */
 export async function readChain(deps: ReadChainDeps, signal: AbortSignal): Promise<void> {
-  await checkNode(deps, signal);
+  try {
+    await checkNode(deps, signal);
+  } catch (error) {
+    // Told to stop while checking: that is not a refusal.
+    if (signal.aborted && !(error instanceof NodeRefusedError)) return;
+    throw error;
+  }
   const watches = new Map<Address, Watch>();
   let failures = 0;
   while (!signal.aborted) {

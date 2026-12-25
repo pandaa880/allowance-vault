@@ -143,6 +143,7 @@ export class FakeNode {
 }
 
 function transactionJson(tx: FakeTransaction) {
+  const readonly: Address[] = [];
   const programs = [...tx.outer, ...tx.inner.flatMap((group) => group.instructions)].map(
     (instruction) => instruction.programId,
   );
@@ -173,7 +174,7 @@ function transactionJson(tx: FakeTransaction) {
         index: group.index,
         instructions: group.instructions.map(instruction),
       })),
-      loadedAddresses: { writable: tx.loaded, readonly: [] as Address[] },
+      loadedAddresses: { writable: tx.loaded, readonly },
     },
   };
 }
