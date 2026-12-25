@@ -1,11 +1,15 @@
 // One pass over the tracked allowances: start what should be started. It moves no money and writes
 // no ledger row; what was started is asked of the workflow and the ledger, never remembered, so a
 // crash between reading and starting loses nothing and starts nothing twice.
-import * as vault from '@allowance-vault/client';
-import { decodeRoute } from '@allowance-vault/events/chain';
+import {
+  claimsOf,
+  decodeRoute,
+  PARTNER_KINDS,
+  rulesVersionOf,
+  type ClaimHistory,
+} from '@allowance-vault/events/chain';
 import { chainScope, ledgerClaimId } from '@allowance-vault/payout-workflow';
 import { isSome, type Address } from '@solana/kit';
-import { claimsOf, rulesVersionOf, type ClaimHistory } from '../domain/claim-history.js';
 import { periodCap } from '../domain/period.js';
 import {
   isFinished,
@@ -21,13 +25,11 @@ import { LedgerUnavailableError, NodeBehindError } from './errors.js';
 import { createFailureLog } from './failure-log.js';
 import type { ConsumerDeps } from './ports.js';
 
-/** Reasons that nothing later can undo, so the claim is not looked at again. */
-const FOR_GOOD: ReadonlySet<HeldReason> = new Set([
-  'finished',
-  'wallet_route',
-  'ended',
-  'rules_changed',
-]);
+/**
+ * Reasons that nothing later can undo, so the claim is not looked at again. Changed rules are not
+ * one: the claim has no ending yet, and a release stored later must still be reported.
+ */
+const FOR_GOOD: ReadonlySet<HeldReason> = new Set(['finished', 'wallet_route', 'ended']);
 
 export interface Consumer {
   pass(signal?: AbortSignal): Promise<void>;
@@ -39,13 +41,6 @@ interface Memory {
   /** Only saves calls: losing it changes nothing. */
   readonly over: Set<Address>;
 }
-
-/** The program's partner routes, by name: a kind added later is not taken for one. */
-const PARTNER_KINDS: ReadonlySet<vault.RouteKind> = new Set([
-  vault.RouteKind.AdBankWire,
-  vault.RouteKind.Rda,
-  vault.RouteKind.Mtss,
-]);
 
 async function ledgerFacts(deps: ConsumerDeps, claim: ClaimHistory): Promise<LedgerFacts> {
   const claimId = ledgerClaimId(claim.address);
@@ -101,10 +96,12 @@ async function routeFacts(
 
 async function factsOf(
   deps: ConsumerDeps,
-  claim: ClaimHistory,
+  seen: ClaimHistory,
   signal: AbortSignal | undefined,
 ): Promise<StartFacts> {
-  const events = await deps.store.events(claim.allowance);
+  const events = await deps.store.events(seen.allowance);
+  // The claim is judged from the same read as its rules and its cap: it may have moved since.
+  const claim = claimsOf(events).find(({ address }) => address === seen.address) ?? seen;
   // Read after the events, so that the trust is not older than what it is about.
   const tracked = (await deps.store.allowances()).find((a) => a.address === claim.allowance);
   return {

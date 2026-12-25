@@ -16,7 +16,7 @@ export const toJson = (report: Report, actions?: Actions): string =>
 
 /** Statement text is the partner's: it must not be able to break out of its table cell. */
 const cell = (value: string | bigint | undefined): string =>
-  value === undefined
+  value === undefined || value === ''
     ? '-'
     : String(value)
         // Control and formatting characters could rewrite a terminal or reorder the text.
@@ -25,18 +25,22 @@ const cell = (value: string | bigint | undefined): string =>
 
 const row = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`;
 
-const findingRow = (f: Finding): string =>
-  row(
-    [
-      f.kind,
-      f.claimId,
-      f.payoutId,
-      f.ledgerAmount,
-      f.ledgerCurrency,
-      f.statementAmount,
-      f.statementCurrency,
-    ].map(cell),
-  );
+const findingCells = (f: Finding): string[] =>
+  [
+    f.kind,
+    f.claimId,
+    f.payoutId,
+    f.ledgerAmount,
+    f.ledgerCurrency,
+    f.statementAmount,
+    f.statementCurrency,
+  ].map(cell);
+
+/** Added to the table when the chain was compared. */
+const chainCells = (f: Finding): string[] =>
+  [f.claimAddress, f.allowance, f.chainAmount, f.chainState].map(cell);
+
+const CHAIN_HEADER = ['Claim address', 'Allowance', 'Chain amount', 'Chain state'];
 
 const HEADER = [
   'Kind',
@@ -50,21 +54,27 @@ const HEADER = [
 
 const ACTION_HEADER = ['Action', 'Claim', 'Payout', 'Outcome', 'Reason', 'Failure'];
 
-function actionTable(actions: Actions): string[] {
+function actionTable(actions: Actions, onChain: boolean): string[] {
+  const header = onChain ? [...ACTION_HEADER, 'Claim address'] : ACTION_HEADER;
   const rows = actions.map(listed).map((a) => {
     const reason = a.type === 'start_reversal' ? a.reason : undefined;
     const failure = 'failure' in a ? a.failure : undefined;
-    return row([a.type, a.claimId, a.payoutId, a.outcome, reason, failure].map(cell));
+    const cells = [a.type, a.claimId, a.payoutId, a.outcome, reason, failure].map(cell);
+    return row(onChain ? [...cells, cell(a.claimAddress)] : cells);
   });
   if (rows.length === 0) return ['No actions.', ''];
-  return [row(ACTION_HEADER), row(ACTION_HEADER.map(() => '---')), ...rows, ''];
+  return [row(header), row(header.map(() => '---')), ...rows, ''];
 }
 
 export function toMarkdown(
-  { window, clean, findings, matched }: Report,
+  { window, clean, findings, matched, chain }: Report,
   actions?: Actions,
 ): string {
-  const table = [row(HEADER), row(HEADER.map(() => '---')), ...findings.map(findingRow)];
+  const header = chain ? [...HEADER, ...CHAIN_HEADER] : HEADER;
+  const rows = findings.map((f) =>
+    row(chain ? [...findingCells(f), ...chainCells(f)] : findingCells(f)),
+  );
+  const table = [row(header), row(header.map(() => '---')), ...rows];
   return [
     '# Reconciliation report',
     '',
@@ -72,9 +82,10 @@ export function toMarkdown(
     `Result: ${clean ? 'clean' : 'mismatches found'}`,
     `Matched with nothing to report: ${matched.settled} settled, ${matched.reversed} reversed, ${matched.inProgress.length} in progress`,
     ...(matched.inProgress.length > 0 ? [`In progress: ${matched.inProgress.join(', ')}`] : []),
+    ...(chain ? [`Claims on a wallet route, not compared: ${chain.walletClaims}`] : []),
     '',
     ...(findings.length > 0 ? table : ['No findings.']),
     '',
-    ...(actions ? actionTable(actions) : []),
+    ...(actions ? actionTable(actions, chain !== undefined) : []),
   ].join('\n');
 }

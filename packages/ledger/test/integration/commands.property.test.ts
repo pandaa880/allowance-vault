@@ -228,6 +228,7 @@ const EVENTS: readonly ClaimEvent[] = [
   { type: 'fx_declined' },
   { type: 'fx_hold_expired' },
   { type: 'partner_reversed' },
+  { type: 'ended_on_chain' },
 ];
 
 const weighted = (weight: number, arbitrary: fc.Arbitrary<SimpleOp>) => ({ weight, arbitrary });

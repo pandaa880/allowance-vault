@@ -86,6 +86,62 @@ A claim is listed as stuck after 30 minutes in `requested`, `reserved` or `payou
 minutes past the end of an FX hold, or 15 minutes after being permitted if the ledger has never seen
 it.
 
+## Reconciliation
+
+`pnpm reconcile --from <time> --to <time> [--chain] [--apply] [--format json]`, run in
+`packages/reconciliation`. A time is unix ms, a date (UTC) or a date-time with an offset; the window
+is `[from, to)`. It needs `DATABASE_URL` and `PARTNER_URL`, `--chain` also `PARTNER_ATTESTER` (the
+partner's key on the route), and `--apply` a Temporal server for reversals (`TEMPORAL_ADDRESS`,
+`TEMPORAL_NAMESPACE`). Without `--apply` nothing is written. It exits 1 only when an action failed:
+read the `Result` line or `clean`, not the exit code, to learn whether the sides agree.
+
+Without `--chain` it compares the ledger with the partner's statement, and settles no claim on
+chain. With it the chain is the third side (ADR 0019), read from the vault service's stored events:
+
+- The window must have ended 10 minutes ago (1 minute without `--chain`).
+- What happened on chain before the end of the window must show in the ledger and at the partner.
+- Claims of any age are compared, so the whole statement is fetched.
+- Claims on a wallet route are only counted. Claims on another attester's route are left out.
+- Findings show the claim's address, the chain's amount and its state: `open`, `released`,
+  `confirmed`, `payout_failed`, `refunded`, `ended_uncaptured`, or `unknown` for a claim the chain
+  does not show as ours.
+- Nothing is done about a claim with a chain finding, except `refund_not_booked` beside the partner's
+  own reversal line: a missed reversal, which `--apply` starts.
+
+| Finding                    | What it means                                                 | Look at                                                                             |
+| -------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `chain_behind`             | An allowance is not proven up to the window's end             | Is the service running and the allowance trusted? Its claims were not compared.     |
+| `released_not_booked`      | USDC left the vault; no payout and no return in the ledger    | The claim's workflow: stopped, still waiting for the partner, or never started.     |
+| `booked_not_released`      | The ledger shows a payout or holds a reserve; no USDC left    | Is the allowance tracked? Otherwise INR may have been paid without USDC.            |
+| `captured_not_at_partner`  | The partner took the USDC and lists no payout                 | A payout still pending, a failed one not yet refunded, or a partner that lost it.   |
+| `confirmed_not_at_partner` | The partner confirmed on chain a payout it does not list      | The partner's records.                                                              |
+| `chain_amount_mismatch`    | The amounts differ                                            | All three amounts in the row.                                                       |
+| `refund_not_booked`        | USDC came back; the ledger counts it spent or set aside       | Without a reversal line at the partner: why did the USDC come back?                 |
+| `refund_not_on_chain`      | The ledger booked a return; the USDC did not come back        | The partner still holds it: `refund_claim`, or ordinary funding for a closed claim. |
+| `reserve_after_ending`     | The claim ended with nothing taken; the reserve is still held | The claim's workflow.                                                               |
+| `payout_failed_on_chain`   | The partner declared a payout failed that shows as paid       | Whether the INR arrived, before the USDC is refunded.                               |
+
+Every one of these is for a person. The mock partner keeps its payouts in memory, so after a restart
+it lists none of the earlier ones, and the report says so for each.
+
+The other findings, about the ledger and the statement alone:
+
+| Finding                   | What it means                                           |
+| ------------------------- | ------------------------------------------------------- |
+| `ready_to_settle`         | All agree. `--apply` settles it                         |
+| `unverified_receipt`      | Paid on a poll answer only: no signed webhook yet       |
+| `missing_in_ledger`       | The partner lists a payout for a claim the ledger lacks |
+| `missing_at_partner`      | A booked payout the statement does not list             |
+| `not_booked`              | A listed payout with nothing booked                     |
+| `paid_but_failed`         | A listed payout for a claim the ledger holds as failed  |
+| `amount_mismatch`         | The statement's amount differs from the ledger's        |
+| `currency_mismatch`       | The same for the currency                               |
+| `extra_payout`            | More than one payout for a claim                        |
+| `reversal_not_booked`     | The partner reversed and the ledger has not booked it   |
+| `refund_without_reversal` | The ledger booked a refund the statement does not show  |
+| `duplicate_line`          | The statement lists a payout twice                      |
+| `status_mismatch`         | The claim's status and its refund postings contradict   |
+
 ## The client
 
 `@allowance-vault/client` turns a list of instructions into a finalized answer (ADR 0017).
@@ -174,11 +230,10 @@ details all agree; otherwise it waits or says that a person is needed, on stderr
 reason. Read the doubt before acting: a `needs_person` claim is never started again by itself.
 
 The service has a task queue of its own, `chain-payouts`: a worker without the chain must never
-take a claim on chain. A reversal of such a claim has to be started on that queue too.
+take a claim on chain. A reversal of such a claim is started on that queue too, by the webhook
+receiver and by reconciliation.
 
 **Not done yet:**
-
-- `reconciliation` starts reversals on the default queue, so not yet for claims on chain.
 
 - Claims on a wallet route are not in the ledger. The service ignores them.
 - Payee details are stored as they are and are not deleted yet.

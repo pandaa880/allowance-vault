@@ -25,6 +25,7 @@ const STATUS_LABELS = [
   'failed:partner',
   'failed:fx_declined',
   'failed:fx_expired',
+  'failed:ended',
   'reversed',
 ] as const;
 type StatusLabel = (typeof STATUS_LABELS)[number];
@@ -40,10 +41,11 @@ const STATUSES: Readonly<Record<StatusLabel, ClaimStatus>> = {
   'failed:partner': { state: 'failed', reason: 'partner_failed' },
   'failed:fx_declined': { state: 'failed', reason: 'fx_declined' },
   'failed:fx_expired': { state: 'failed', reason: 'fx_hold_expired' },
+  'failed:ended': { state: 'failed', reason: 'ended_on_chain' },
   reversed: { state: 'reversed' },
 };
 
-// The spec has 11 event columns. `partner_paid(v)` carries `receiptVerified: v`; every row's cell
+// The spec has 12 event columns. `partner_paid(v)` carries `receiptVerified: v`; every row's cell
 // for it is asserted for both values of `v`.
 const EVENT_LABELS = [
   'reserved',
@@ -57,6 +59,7 @@ const EVENT_LABELS = [
   'fx_declined',
   'fx_hold_expired',
   'partner_reversed',
+  'ended_on_chain',
 ] as const;
 type EventLabel = (typeof EVENT_LABELS)[number];
 
@@ -76,19 +79,20 @@ const eventFor = (label: EventLabel, receiptVerified: boolean): ClaimEvent =>
 type Expected = StatusLabel | 'paid(v)' | 'verify' | 'noop' | 'illegal' | 'receipt';
 // prettier-ignore
 const MATRIX: Readonly<Record<StatusLabel, readonly Expected[]>> = {
-  //                     reserved    reserve_refused   submit_unknown    partner_paid(v)  partner_failed    reconciled   fx_hold    reconfirmed  fx_declined           fx_hold_expired      partner_reversed
-  requested:            ['reserved', 'failed:refused', 'illegal',        'illegal',       'illegal',        'illegal',   'illegal', 'illegal',   'illegal',            'illegal',           'illegal'],
-  reserved:             ['noop',     'illegal',        'payout_unknown', 'paid(v)',       'failed:partner', 'illegal',   'fx_hold', 'noop',      'illegal',            'illegal',           'illegal'],
-  fx_hold:              ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'reserved',  'failed:fx_declined', 'failed:fx_expired', 'illegal'],
-  payout_unknown:       ['noop',     'illegal',        'noop',           'paid(v)',       'failed:partner', 'illegal',   'noop',    'noop',      'illegal',            'illegal',           'illegal'],
-  'paid?':              ['noop',     'illegal',        'noop',           'verify',        'illegal',        'receipt',   'noop',    'noop',      'illegal',            'illegal',           'reversed'],
-  'paid✓':              ['noop',     'illegal',        'noop',           'noop',          'illegal',        'settled',   'noop',    'noop',      'illegal',            'illegal',           'reversed'],
-  settled:              ['noop',     'illegal',        'noop',           'noop',          'illegal',        'noop',      'noop',    'noop',      'illegal',            'illegal',           'noop'],
-  reversed:             ['noop',     'illegal',        'noop',           'noop',          'illegal',        'illegal',   'noop',    'noop',      'illegal',            'illegal',           'noop'],
-  'failed:refused':     ['illegal',  'noop',           'illegal',        'illegal',       'illegal',        'illegal',   'illegal', 'illegal',   'illegal',            'illegal',           'illegal'],
-  'failed:partner':     ['noop',     'illegal',        'noop',           'illegal',       'noop',           'illegal',   'noop',    'noop',      'illegal',            'illegal',           'illegal'],
-  'failed:fx_declined': ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'noop',      'noop',               'illegal',           'illegal'],
-  'failed:fx_expired':  ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'noop',      'illegal',            'noop',              'illegal'],
+  //                     reserved    reserve_refused   submit_unknown    partner_paid(v)  partner_failed    reconciled   fx_hold    reconfirmed  fx_declined           fx_hold_expired      partner_reversed  ended_on_chain
+  requested:            ['reserved', 'failed:refused', 'illegal',        'illegal',       'illegal',        'illegal',   'illegal', 'illegal',   'illegal',            'illegal',           'illegal', 'illegal'],
+  reserved:             ['noop',     'illegal',        'payout_unknown', 'paid(v)',       'failed:partner', 'illegal',   'fx_hold', 'noop',      'illegal',            'illegal',           'illegal', 'failed:ended'],
+  fx_hold:              ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'reserved',  'failed:fx_declined', 'failed:fx_expired', 'illegal', 'failed:ended'],
+  payout_unknown:       ['noop',     'illegal',        'noop',           'paid(v)',       'failed:partner', 'illegal',   'noop',    'noop',      'illegal',            'illegal',           'illegal', 'failed:ended'],
+  'paid?':              ['noop',     'illegal',        'noop',           'verify',        'illegal',        'receipt',   'noop',    'noop',      'illegal',            'illegal',           'reversed', 'illegal'],
+  'paid✓':              ['noop',     'illegal',        'noop',           'noop',          'illegal',        'settled',   'noop',    'noop',      'illegal',            'illegal',           'reversed', 'illegal'],
+  settled:              ['noop',     'illegal',        'noop',           'noop',          'illegal',        'noop',      'noop',    'noop',      'illegal',            'illegal',           'noop', 'illegal'],
+  reversed:             ['noop',     'illegal',        'noop',           'noop',          'illegal',        'illegal',   'noop',    'noop',      'illegal',            'illegal',           'noop', 'illegal'],
+  'failed:refused':     ['illegal',  'noop',           'illegal',        'illegal',       'illegal',        'illegal',   'illegal', 'illegal',   'illegal',            'illegal',           'illegal', 'illegal'],
+  'failed:partner':     ['noop',     'illegal',        'noop',           'illegal',       'noop',           'illegal',   'noop',    'noop',      'illegal',            'illegal',           'illegal', 'illegal'],
+  'failed:fx_declined': ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'noop',      'noop',               'illegal',           'illegal', 'illegal'],
+  'failed:fx_expired':  ['noop',     'illegal',        'illegal',        'illegal',       'illegal',        'illegal',   'noop',    'noop',      'illegal',            'noop',              'illegal', 'illegal'],
+  'failed:ended':       ['noop',     'illegal',        'noop',           'illegal',       'illegal',        'illegal',   'noop',    'noop',      'illegal',            'illegal',           'illegal',        'noop'],
 };
 
 function expectedResult(
@@ -121,11 +125,11 @@ const cases = STATUS_LABELS.flatMap((from) =>
   }),
 );
 
-describe('transition: the 12 × 11 matrix', () => {
+describe('transition: the 13 × 12 matrix', () => {
   it('has one row per status and one column per event', () => {
     expect(Object.keys(MATRIX).toSorted()).toEqual([...STATUS_LABELS].toSorted());
     for (const from of STATUS_LABELS) expect(MATRIX[from]).toHaveLength(EVENT_LABELS.length);
-    expect(cases).toHaveLength(12 * 11);
+    expect(cases).toHaveLength(13 * 12);
   });
 
   it.each(cases)('T1 $from + $event → $cell', ({ from, event, cell }) => {
@@ -146,7 +150,7 @@ describe('transition: named cells of the matrix', () => {
     );
   });
 
-  it.each(['failed:fx_declined', 'failed:fx_expired'] as const)(
+  it.each(['failed:fx_declined', 'failed:fx_expired', 'failed:ended'] as const)(
     'T3 partner_paid on %s is IllegalTransition (money moved after the reserve was released)',
     (from) => {
       const status = STATUSES[from];

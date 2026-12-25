@@ -82,6 +82,7 @@ const claimEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reconfirmed') }),
   z.object({ type: z.literal('fx_declined') }),
   z.object({ type: z.literal('fx_hold_expired') }),
+  z.object({ type: z.literal('ended_on_chain') }),
   z.object({ type: z.literal('partner_reversed') }),
 ]);
 

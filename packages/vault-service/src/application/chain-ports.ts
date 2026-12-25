@@ -1,8 +1,8 @@
 // What the payout workflow reads through (ADR 0018, part B), from the stored events and details.
+import { claimsOf, endingOf } from '@allowance-vault/events/chain';
 import type { ChainClaims, ClaimDetails } from '@allowance-vault/payout-workflow';
-import { chainScope, ledgerClaimId } from '@allowance-vault/payout-workflow';
+import { chainScope, ledgerClaimId, parseChainScope } from '@allowance-vault/payout-workflow';
 import { isAddress } from '@solana/kit';
-import { claimsOf, endingOf } from '../domain/claim-history.js';
 import { periodIndexAt, periodsOf } from '../domain/period.js';
 import { IncompleteHistoryError, NoRefundStoredError, NotAChainScopeError } from './errors.js';
 import type { AllowanceEvents, ClaimEventsSource, DetailsStore } from './ports.js';
@@ -44,8 +44,6 @@ interface ClaimScope {
   readonly scope: string;
 }
 
-const CHAIN_SCOPE = /^([1-9A-HJ-NP-Za-km-z]{32,44}):p\d+$/;
-
 /**
  * The scope a reversal is booked against: the period the program was in when it refunded. It gives
  * the amount back to the cap only if that is the claim's own period (`give_back`), and so does the
@@ -53,8 +51,8 @@ const CHAIN_SCOPE = /^([1-9A-HJ-NP-Za-km-z]{32,44}):p\d+$/;
  */
 export function createCurrentScope(store: AllowanceEvents) {
   return async ({ claimId, scope }: ClaimScope): Promise<string> => {
-    const allowance = CHAIN_SCOPE.exec(scope)?.[1];
-    if (allowance === undefined || !isAddress(allowance)) throw new NotAChainScopeError();
+    const allowance = parseChainScope(scope);
+    if (allowance === null || !isAddress(allowance)) throw new NotAChainScopeError();
     const events = await store.events(allowance);
     const periods = periodsOf(events);
     if (periods === null) throw new IncompleteHistoryError();

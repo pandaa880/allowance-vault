@@ -14,3 +14,11 @@ export function ledgerClaimId(address: string): string {
 /** One ledger scope per allowance and period. The program sets the period; we only read it. */
 export const chainScope = (allowance: string, periodIndex: bigint): string =>
   `${allowance}:p${periodIndex}`;
+
+/** As a string, so that Postgres can match the same scopes. */
+export const CHAIN_SCOPE_PATTERN = '^([1-9A-HJ-NP-Za-km-z]{32,44}):p[0-9]+$';
+const CHAIN_SCOPE = new RegExp(CHAIN_SCOPE_PATTERN);
+
+/** The allowance of a chain scope; `null` for a scope of any other kind. */
+export const parseChainScope = (scope: string): string | null =>
+  CHAIN_SCOPE.exec(scope)?.[1] ?? null;

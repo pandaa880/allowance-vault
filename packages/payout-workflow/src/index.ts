@@ -23,7 +23,12 @@ export {
   type ReversalActivities,
   type ReversalActivityDeps,
 } from './application/activities.js';
-export { chainScope, ledgerClaimId } from './application/chain-claim.js';
+export {
+  CHAIN_SCOPE_PATTERN,
+  chainScope,
+  ledgerClaimId,
+  parseChainScope,
+} from './application/chain-claim.js';
 export type { ChainClaims, ClaimDetails } from './application/ports.js';
 export { InvalidPayoutClaim, parsePayoutClaim, parseRate } from './application/payout-claim.js';
 export {
@@ -69,6 +74,7 @@ export {
   type PayoutView,
 } from './domain/payout.js';
 export {
+  CHAIN_TASK_QUEUE,
   PAYOUT_TASK_QUEUE,
   createPayoutWorker,
   createTemporalClaimStarter,

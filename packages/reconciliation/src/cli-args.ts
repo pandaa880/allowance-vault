@@ -18,6 +18,8 @@ const cliArgs = z.object({
   from: time,
   to: time,
   apply: z.boolean(),
+  /** Present only with `--chain`: the third side. */
+  chain: z.literal(true).optional(),
   format: z.enum(['md', 'json']),
 });
 
@@ -29,6 +31,7 @@ export function parseCliArgs(args: readonly string[]): CliArgs {
     args: [...args],
     options: {
       apply: { type: 'boolean', default: false },
+      chain: { type: 'boolean' },
       from: { type: 'string' },
       to: { type: 'string' },
       format: { type: 'string', default: 'md' },

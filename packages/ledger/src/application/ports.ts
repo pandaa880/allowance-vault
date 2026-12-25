@@ -168,6 +168,24 @@ export interface ClaimTimesReader {
   claimTimes(query: { readonly claimIds: readonly string[] }): Promise<ClaimTimes>;
 }
 
+/** A claim's facts, with what of it is set aside and when things happened, unix ms. */
+export interface ScopedClaimFacts extends ClaimFacts {
+  readonly openedAt: number;
+  /** When the unbroken run in the current state began. */
+  readonly statusAt: number;
+  readonly reserve: bigint;
+  /** The first reserve; `null` if nothing was ever set aside. */
+  readonly reservedAt: number | null;
+  /** The last time a reserve was given back; `null` if never. */
+  readonly returnedAt: number | null;
+}
+
+/** Read-only: every claim whose scope matches, for the comparison with the chain. */
+export interface ScopedClaimsReader {
+  /** `scopePattern` is a regular expression. All claims come from one database snapshot. */
+  claimsByScope(query: { readonly scopePattern: string }): Promise<readonly ScopedClaimFacts[]>;
+}
+
 /** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */
 export interface LedgerReader {
   /** All claims come from one database snapshot. */

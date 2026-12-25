@@ -1,8 +1,18 @@
 // What the stored events say about each claim of an allowance. Their order is not used
 // (ADR 0018, point 9). Pure.
-import type { ChainEvent } from '@allowance-vault/events/chain';
-import type { ChainEnding } from '@allowance-vault/payout-workflow';
+import { RouteKind } from '@allowance-vault/client';
 import type { Address, ReadonlyUint8Array } from '@solana/kit';
+import type { ChainEvent } from './chain-events.js';
+
+/** The program's partner routes, by name: a kind added later is not taken for one. */
+export const PARTNER_KINDS: ReadonlySet<RouteKind> = new Set([
+  RouteKind.AdBankWire,
+  RouteKind.Rda,
+  RouteKind.Mtss,
+]);
+
+/** How a claim on chain can be over. */
+export type ClaimEnding = 'rejected' | 'cancelled' | 'expired' | 'refunded';
 
 export interface Approval {
   readonly slot: bigint;
@@ -25,7 +35,7 @@ export interface ClaimHistory {
   readonly approved: Approval | null;
   /** The slot the USDC left the vault in. */
   readonly releasedSlot: bigint | null;
-  readonly ending: ChainEnding | null;
+  readonly ending: ClaimEnding | null;
   /** The account is gone. Not an ending: the event of how it ended says that. */
   readonly closed: boolean;
 }
@@ -38,7 +48,7 @@ const ENDINGS = [
   ['ClaimExpired', 'expired'],
 ] as const;
 
-export function endingOf(events: ReadonlyArray<ChainEvent>): ChainEnding | null {
+export function endingOf(events: ReadonlyArray<ChainEvent>): ClaimEnding | null {
   const names = new Set(events.map((event) => event.body.name));
   return ENDINGS.find(([name]) => names.has(name))?.[1] ?? null;
 }
