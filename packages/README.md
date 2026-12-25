@@ -277,3 +277,16 @@ after the work under way.
 | ---------------- | ------------------------------------- | ------------------------------------------------------------ |
 | `test`           | the test Postgres, Temporal CLI       | Unit, Postgres and Temporal tests; no Solana tools.          |
 | `test:validator` | the above, `anchor build`, Solana CLI | The whole path on a throwaway local validator. Never devnet. |
+
+## The recorded run on devnet
+
+`pnpm --filter @allowance-vault/vault-service devnet` writes `docs/devnet-run.md`, if every check
+holds. It refuses any cluster but devnet or a validator on this machine, and takes about 20 minutes.
+
+- On a local validator it checks everything and writes no page. Each run mints another 600 test USDC.
+- The program must be deployed at its address, with `deployer.json` as its upgrade authority.
+- `RPC_URL`: a node that keeps its history.
+- `KEYS_DIR`: a folder outside the repo with devnet-only keys: `deployer`, `sender`, `spender`,
+  `guardian`, `partner`, `relayer`, `pause-authority` and `mint`, each as `<name>.json`. The
+  deployer needs about 0.5 SOL for a first run.
+- Postgres (`docker compose up -d --wait`) and, as in the tests, `TEMPORAL_CLI_PATH`.
