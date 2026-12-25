@@ -21,7 +21,11 @@ import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '../src/generated/index.js';
 import { InMemoryRecordStore } from '../src/testing/in-memory-record-store.js';
 import { FakeClock } from './support/fake-clock.js';
 import { FakeRpc, finalized, rpcDown } from './support/fake-rpc.js';
-import { RecordClosedError, RecordUncertainError } from '../src/landing/record.js';
+import {
+  RecordClosedError,
+  RecordMismatchError,
+  RecordUncertainError,
+} from '../src/landing/record.js';
 import { BLOCKHASH_SLOT, LAST_VALID, signedTransaction } from './support/transactions.js';
 
 let signed: Awaited<ReturnType<typeof signedTransaction>>;
@@ -90,6 +94,21 @@ describe('recording first', () => {
     rpc.onSend = () => refused;
     landsAfter(2);
     expect((await run()).outcome).toBe('landed');
+    // Taken by this run, so the first one can no longer close it and report `rejected`.
+    expect(await store.closeAsRejected(signed.signature)).toBe('resumed');
+  });
+
+  it('refuses a store that returns the record of another transaction', async () => {
+    const other = await signedTransaction();
+    const confused = storeWith({
+      save: async () => ({
+        kind: 'already_recorded',
+        record: { ...record(), signature: other.signature, wireTransaction: other.wire },
+      }),
+    });
+
+    await expect(land(signed.landing, confused, rpc, clock)).rejects.toThrow(RecordMismatchError);
+    expect(rpc.sends).toEqual([]);
   });
 
   it('keeps the stored height and slot when landed again with others', async () => {
@@ -390,6 +409,16 @@ describe('history that does not reach back far enough', () => {
       reason: 'history_too_short',
     });
     expect(clock.sleeps).toEqual([]);
+  });
+
+  it('measures from the stored slot when landed again with a later one', async () => {
+    await store.save(record());
+    rpc.onFirstBlock = () => BLOCKHASH_SLOT + 50n;
+    const later = { ...signed.landing, blockhashSlot: BLOCKHASH_SLOT + 100n };
+
+    const outcome = await land(later, store, rpc, clock);
+
+    expect(outcome).toMatchObject({ outcome: 'unknown', reason: 'history_too_short' });
   });
 
   it('is `expired` when the oldest block is the one the blockhash was read at', async () => {

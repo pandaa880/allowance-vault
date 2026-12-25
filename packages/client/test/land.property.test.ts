@@ -217,5 +217,5 @@ describe('landing over a flaky node', () => {
     );
 
     expect([...seen].toSorted()).toEqual(['expired', 'failed', 'landed', 'rejected', 'unknown']);
-  });
+  }, 60_000); // About 2 s on a laptop and 9 s in CI, over the default limit of 5.
 });
