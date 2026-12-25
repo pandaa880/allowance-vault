@@ -68,13 +68,14 @@ function setup(options: Partial<ScenarioOptions> = {}) {
     claimDetails: chain.claimDetails,
     ...options,
   });
+  const alerts: string[] = [];
   const receiver = createWebhookReceiver({
     secret,
     ledger,
     workflows: env.client.workflow,
     taskQueue: t.taskQueue,
     timing: TIMING,
-    alert: () => {},
+    alert: (kind) => alerts.push(kind),
   });
   const post = async (payout: Payout): Promise<number> => {
     const signed = signedWebhook(secret, payout);
@@ -85,7 +86,7 @@ function setup(options: Partial<ScenarioOptions> = {}) {
     });
     return response.status;
   };
-  return { ...t, chain, post };
+  return { ...t, chain, post, alerts };
 }
 
 async function start(taskQueue: string, c: ChainCase): Promise<void> {
@@ -178,6 +179,58 @@ describe('chain mode: webhooks', { timeout: 60_000 }, () => {
 
     expect(await stateOf(c)).toBe('reversed');
     expect(await refundsOf(c)).toBe(1);
+  });
+
+  it('a payout first seen as reversed is settled, then reversed once', async () => {
+    let down = true;
+    const t = setup({ down: (kind) => down && kind !== 'quote' });
+    const c = chainCase();
+    const worker = await t.newWorker();
+
+    await worker.runUntil(async () => {
+      await start(t.taskQueue, c);
+      await until(
+        async () => (await payoutOf(c).query(payoutStatusQuery)).phase === 'payout_unknown',
+      );
+      const [payout] = await t.partner.store.listPayouts();
+      const payoutId = payout?.id ?? '';
+      await t.partner.reversePayout(payoutId, 'bank_return');
+      t.chain.failNext(2);
+      t.chain.end(c.address, 'refunded');
+      expect(await t.post(reversedPayout(c.address, c.claim.amount, 'bank_return', payoutId))).toBe(
+        200,
+      );
+      down = false;
+      expect(await payoutOf(c).result()).toMatchObject({ outcome: 'paid' });
+      await env.client.workflow.getHandle(reversalWorkflowId(payoutId)).result();
+    });
+
+    expect(await stateOf(c)).toBe('reversed');
+    expect(await refundsOf(c)).toBe(1);
+    expect(await ledger.periodSummary(c.claim.scope)).toMatchObject({
+      reserved: 0n,
+      released: 0n,
+      unused: BigInt(PERIOD_CAP),
+    });
+  });
+
+  it('refuses a webhook that names a claim on chain by the ledger`s id', async () => {
+    const t = setup();
+    const c = chainCase();
+    const worker = await t.newWorker();
+    const reversed = reversedPayout(c.claim.claimId, c.claim.amount, 'bank_return', 'po_by_uuid');
+
+    await worker.runUntil(async () => {
+      await start(t.taskQueue, c);
+      await payoutOf(c).result();
+      expect(await t.post(reversed)).toBe(200);
+      await expect(
+        env.client.workflow.getHandle(reversalWorkflowId('po_by_uuid')).describe(),
+      ).rejects.toThrow('not found');
+    });
+
+    expect(await stateOf(c)).toBe('paid');
+    expect(t.alerts).toContain('not_claim_id');
   });
 
   it('a `paid` webhook naming the address reaches the payout workflow', async () => {

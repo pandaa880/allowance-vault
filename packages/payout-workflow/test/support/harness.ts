@@ -50,6 +50,7 @@ export const FAST: PayoutTiming = {
   maxPollIntervalMs: 1_000,
   maxPayCalls: 3,
   reversalRetryCapMs: 500,
+  endingLateMs: 60_000,
 };
 
 /** A claim of an unequal, recognisable amount in a freshly funded period of its own. */

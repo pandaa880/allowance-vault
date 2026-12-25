@@ -1,5 +1,5 @@
 // A claim that lives on chain, and the two ports chain mode reads it through.
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { chainScope, ledgerClaimId } from '../../src/application/chain-claim.js';
 import type { ChainClaims, ClaimDetails } from '../../src/application/ports.js';
 import type { ChainEnding, PayoutClaim } from '../../src/domain/payout.js';
@@ -32,19 +32,28 @@ export function chainCase(amount = 1_234_567n, allowance = randomAddress()): Cha
 export function fakeChain() {
   const endings = new Map<string, ChainEnding>();
   let asked = 0;
-  const id = randomUUID();
+  let failures = 0;
+  let whileAsked: (() => Promise<unknown>) | undefined;
   const chainClaims: ChainClaims = {
     ending: async (address) => {
       asked += 1;
+      if (failures > 0) {
+        failures -= 1;
+        throw new Error('the chain cannot be read');
+      }
+      await whileAsked?.();
       return endings.get(address) ?? null;
     },
   };
   const claimDetails: ClaimDetails = { find: async () => PAYEE };
   return {
-    id,
     chainClaims,
     claimDetails,
     end: (address: string, ending: ChainEnding): void => void endings.set(address, ending),
     asked: (): number => asked,
+    /** The next `count` reads throw. */
+    failNext: (count: number): void => void (failures = count),
+    /** Runs inside each read, before its answer. */
+    during: (work: () => Promise<unknown>): void => void (whileAsked = work),
   };
 }

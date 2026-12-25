@@ -326,6 +326,42 @@ describe('chain mode: the reserve waits for the chain', { timeout: 60_000 }, () 
     await expectReserved(c);
   });
 
+  it('warns once when the claim does not end, and still holds the reserve', async () => {
+    const t = setup({ partner: failingPartner });
+    const c = chainCase();
+    const late = () =>
+      logged.filter((l) => l.includes('has not ended on chain') && l.includes(c.claim.claimId));
+
+    await run(t, async () => {
+      await start(t, c, { timing: { endingLateMs: 300 } });
+      await until(async () => (await viewOf(c)).stuck);
+      await afterMoreAsks(t);
+      expect(late()).toHaveLength(1);
+      await expectReserved(c);
+      t.chain.end(c.address, 'refunded');
+      await resultOf(c);
+    });
+
+    await expectReturned(c);
+  });
+
+  it('a chain that cannot be read returns nothing, and ends nothing', async () => {
+    const t = setup({ partner: failingPartner });
+    const c = chainCase();
+    t.chain.failNext(3);
+    t.chain.end(c.address, 'refunded');
+
+    await run(t, async () => {
+      await start(t, c);
+      await until(() => t.chain.asked() === 3);
+      await expectReserved(c);
+      expect(await resultOf(c)).toMatchObject({ outcome: 'failed' });
+    });
+
+    expect(t.chain.asked()).toBe(4);
+    await expectReturned(c);
+  });
+
   it('releases once after the worker is killed while waiting', async () => {
     const t = setup();
     const c = chainCase();
@@ -411,6 +447,73 @@ describe('chain mode: the claim ends on chain first', { timeout: 60_000 }, () =>
       if (answer === 'failed') await expectReturned(c);
     },
   );
+
+  it.each([
+    ['before the chain is read', false],
+    ['while the chain is read', true],
+  ])('a signed `paid` arriving %s beats `cancelled`', async (_when, inFlight) => {
+    let down = true;
+    const t = setup({ down: (kind) => down && kind !== 'quote' });
+    const c = chainCase();
+
+    const result = await run(t, async () => {
+      await start(t, c);
+      await inPhase(c, 'payout_unknown');
+      const [payout] = await t.partner.store.listPayouts();
+      const tell = () =>
+        handleOf(c).signal(partnerEventSignal, { kind: 'paid', payoutId: payout?.id ?? '' });
+      let told: Promise<void> | undefined;
+      if (inFlight) {
+        t.chain.during(() => (told ??= tell()));
+        t.chain.end(c.address, 'cancelled');
+        await until(() => told !== undefined);
+      } else {
+        await tell();
+        t.chain.end(c.address, 'cancelled');
+      }
+      await expectReserved(c);
+      down = false;
+      return resultOf(c);
+    });
+
+    expect(result).toMatchObject({ outcome: 'paid', payCalls: 1 });
+  });
+
+  it('a signed `paid` during a hold beats `cancelled`: the reserve stays, a human decides', async () => {
+    const t = setup();
+    const c = chainCase();
+
+    const failure = await run(t, async () => {
+      await start(t, c, { rate: HELD_RATE });
+      await inPhase(c, 'fx_hold');
+      let told: Promise<void> | undefined;
+      t.chain.during(
+        () => (told ??= handleOf(c).signal(partnerEventSignal, { kind: 'paid', payoutId: 'po_x' })),
+      );
+      t.chain.end(c.address, 'cancelled');
+      return failureOf(c);
+    });
+
+    expect(failure.type).toBe(NEEDS_ATTENTION.partner);
+    await expectReserved(c);
+  });
+
+  it('unreadable chain while held and while the partner is down: goes on, then ends', async () => {
+    const t = setup();
+    const c = chainCase();
+    t.chain.failNext(2);
+
+    const result = await run(t, async () => {
+      await start(t, c, { rate: HELD_RATE });
+      await until(() => t.chain.asked() >= 2);
+      expect((await viewOf(c)).phase).toBe('fx_hold');
+      t.chain.end(c.address, 'expired');
+      return resultOf(c);
+    });
+
+    expect(result).toEqual({ outcome: 'ended_on_chain', payCalls: 0 });
+    await expectReturned(c);
+  });
 
   it('cancelled while held: no pay call, reserve back once', async () => {
     const t = setup();

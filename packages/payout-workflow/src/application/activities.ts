@@ -35,7 +35,7 @@ import {
   type ReserveOutcome,
 } from '../domain/payout.js';
 import { ledgerClaimId } from './chain-claim.js';
-import { createChainActivities, submitForClaim, withoutPartnerText } from './chain-activities.js';
+import { createChainActivities, enquireForClaim, submitForClaim } from './chain-activities.js';
 import {
   claimRecordOf,
   InvalidPayoutClaim,
@@ -297,10 +297,8 @@ export function createPayoutActivities(deps: PayoutActivityDeps) {
     ): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
-        const reference = claimAddress ?? claim.claimId;
-        const reply = await partner.enquire(reference);
-        const answer = answerToEnquiry(reply, claim, quote, reference);
-        return claimAddress === undefined ? answer : withoutPartnerText(answer, 'enquiry', reply);
+        if (claimAddress !== undefined) return enquireForClaim(partner, claim, quote, claimAddress);
+        return answerToEnquiry(await partner.enquire(claim.claimId), claim, quote);
       }),
 
     /** The partner paid: `reserved → released`, keyed per payout so a second payout is refused. */

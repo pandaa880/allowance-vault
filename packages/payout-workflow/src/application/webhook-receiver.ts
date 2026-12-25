@@ -22,6 +22,9 @@ import { partnerEventSignal, type PartnerEvent, type ReversalWorkflowInput } fro
 const CLAIM_ID_PATTERN =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+/** The ledger's id of a claim on chain. The partner knows such a claim by its address only. */
+const CHAIN_CLAIM_ID_PATTERN = /^.{14}8/;
+
 /** The claim a partner reference names: our UUID, or the address of a claim on chain. */
 interface ReferencedClaim {
   readonly claimId: string;
@@ -30,7 +33,10 @@ interface ReferencedClaim {
 
 /** The one place where a claim address becomes the ledger's id. */
 function referencedClaim(reference: string): ReferencedClaim | null {
-  if (CLAIM_ID_PATTERN.test(reference)) return { claimId: reference };
+  if (CLAIM_ID_PATTERN.test(reference)) {
+    // Taken as an old-mode claim, it would be reversed before its refund shows on chain.
+    return CHAIN_CLAIM_ID_PATTERN.test(reference) ? null : { claimId: reference };
+  }
   if (!CLAIM_ADDRESS_PATTERN.test(reference)) return null;
   return { claimId: ledgerClaimId(reference), chain: { claimAddress: reference } };
 }

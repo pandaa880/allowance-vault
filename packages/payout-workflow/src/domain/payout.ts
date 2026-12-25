@@ -133,6 +133,8 @@ export interface PayoutTiming {
   readonly maxPayCalls: number;
   /** Longest wait between attempts of a reversal whose payout is not booked yet. */
   readonly reversalRetryCapMs: number;
+  /** Chain mode: a claim that has not ended this long after its payout failed is warned about. */
+  readonly endingLateMs: number;
 }
 
 export const DEFAULT_TIMING: PayoutTiming = {
@@ -143,6 +145,8 @@ export const DEFAULT_TIMING: PayoutTiming = {
   submitTimeoutMs: 30_000,
   maxPayCalls: 3,
   reversalRetryCapMs: 60 * 60_000,
+  // A claim expires within 24 hours of its approval; this leaves an hour to say so on chain.
+  endingLateMs: 25 * 60 * 60_000,
 };
 
 /** Fills defaults; returns a reason when a value is not a positive finite number. */
@@ -154,6 +158,7 @@ const TIMING_KEYS = [
   'submitTimeoutMs',
   'maxPayCalls',
   'reversalRetryCapMs',
+  'endingLateMs',
 ] as const satisfies readonly (keyof PayoutTiming)[];
 
 export function resolveTiming(
@@ -184,15 +189,14 @@ export const pollDelayMs = (timing: PayoutTiming, polls: number): number =>
 export const reversalDelayMs = (timing: PayoutTiming, attempt: number): number =>
   pollDelayMs({ ...timing, maxPollIntervalMs: timing.reversalRetryCapMs }, attempt);
 
-/** About a day of asking at the default five minutes. */
-const OFTEN_ENOUGH_POLLS = 300;
-
 /**
- * The wait for a chain ending. A claim ends within about a day; a refund that never comes would
- * otherwise fill the workflow's history, so after that it is asked for as rarely as a reversal.
+ * The wait before asking again how a claim ended. Once an ending is late it is asked for as rarely
+ * as a reversal, so that a refund that never comes does not fill the workflow's history.
  */
-export const endingDelayMs = (timing: PayoutTiming, polls: number): number =>
-  polls < OFTEN_ENOUGH_POLLS ? pollDelayMs(timing, polls) : reversalDelayMs(timing, polls);
+export function endingDelayMs(timing: PayoutTiming, polls: number, waitedMs: number): number {
+  const often = pollDelayMs(timing, polls);
+  return waitedMs < timing.endingLateMs ? often : Math.max(often, reversalDelayMs(timing, polls));
+}
 
 /** True once a claim has waited on an unknown outcome for at least the stuck limit. */
 export const isStuck = (unknownSinceMs: number, nowMs: number, stuckAfterMs: number): boolean =>

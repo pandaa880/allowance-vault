@@ -9,7 +9,7 @@ import {
   type PartnerPort,
 } from '@allowance-vault/mock-partner';
 import type { QuoteRef } from '../domain/fx.js';
-import { answerToSubmit } from '../domain/partner-answers.js';
+import { answerToEnquiry, answerToSubmit } from '../domain/partner-answers.js';
 import {
   NEEDS_ATTENTION,
   payoutKeys,
@@ -37,7 +37,7 @@ export type ChainActivities = ReturnType<typeof createChainActivities>;
  * The partner was sent personal data, so none of its own words (nor a parser's) may reach the
  * history or a log: an answer keeps its kind and gets a reason made here.
  */
-export function withoutPartnerText(
+function withoutPartnerText(
   answer: PartnerAnswer,
   call: 'pay call' | 'enquiry',
   reply: Result<unknown, SubmitError | EnquireError>,
@@ -60,6 +60,21 @@ async function payeeOf(
     return found === null ? null : { details: found.details, saltHex: found.saltHex };
   } catch {
     return 'unreadable';
+  }
+}
+
+export async function enquireForClaim(
+  partner: PartnerPort,
+  claim: PayoutClaim,
+  quote: QuoteRef | null,
+  claimAddress: string,
+): Promise<PartnerAnswer> {
+  try {
+    const reply = await partner.enquire(claimAddress);
+    return withoutPartnerText(answerToEnquiry(reply, claim, quote, claimAddress), 'enquiry', reply);
+  } catch (error) {
+    if (error instanceof PartnerInvalidRequest) throw inputFailure('the enquiry is invalid');
+    return { kind: 'unknown', reason: 'the enquiry failed' };
   }
 }
 

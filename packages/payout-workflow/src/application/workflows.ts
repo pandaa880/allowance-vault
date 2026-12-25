@@ -244,8 +244,10 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming, claimAddress?: strin
   /** A signed `paid` wins: then the claim counts as not ended and the pay loop goes on. */
   const hasEndedUncaptured = async (): Promise<boolean> => {
     if (chainEnding === null) return false;
+    if (reportedPaid()) return false;
     const ending = await chainEnding();
-    return signals.paidId() === null && endedUncaptured(ending);
+    // It may have arrived meanwhile.
+    return !reportedPaid() && endedUncaptured(ending);
   };
   const holdWatch: EndingWatch | null =
     chainEnding === null
@@ -319,11 +321,17 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming, claimAddress?: strin
      */
     async awaitChainEnding(): Promise<void> {
       if (chainEnding === null) return;
-      update({ phase: 'awaiting_chain' });
-      for (let polls = 0; signals.paidId() === null; polls += 1) {
+      update({ phase: 'awaiting_chain', stuck: false });
+      const sinceMs = Date.now();
+      for (let polls = 0; !reportedPaid(); polls += 1) {
         if ((await chainEnding()) !== null) break;
-        await condition(() => signals.hasUnread(), endingDelayMs(timing, polls));
-        signals.read();
+        const waitedMs = Date.now() - sinceMs;
+        if (!view.stuck && waitedMs >= timing.endingLateMs) {
+          update({ stuck: true });
+          // The partner may be keeping the USDC of a payout that failed.
+          log.warn('the claim has not ended on chain', { claimId: claim.claimId, sinceMs });
+        }
+        await condition(reportedPaid, endingDelayMs(timing, polls, waitedMs));
       }
       update({ phase: 'releasing' });
     },

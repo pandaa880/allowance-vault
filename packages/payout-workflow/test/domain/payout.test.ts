@@ -196,12 +196,13 @@ describe('timing', () => {
     expect(reversalDelayMs(DEFAULT_TIMING, 1000)).toBe(60 * 60_000);
   });
 
-  it('asks for a chain ending every five minutes for a day, then every hour', () => {
-    expect([10, 299, 300].map((polls) => endingDelayMs(DEFAULT_TIMING, polls))).toEqual([
-      5 * 60_000,
-      5 * 60_000,
-      60 * 60_000,
-    ]);
+  it('asks for a chain ending every five minutes, then every hour once it is late', () => {
+    const late = DEFAULT_TIMING.endingLateMs;
+    expect(endingDelayMs(DEFAULT_TIMING, 300, late - 1)).toBe(5 * 60_000);
+    expect(endingDelayMs(DEFAULT_TIMING, 300, late)).toBe(60 * 60_000);
+    // Never more often than before.
+    const timing = { ...DEFAULT_TIMING, reversalRetryCapMs: 1000 };
+    expect(endingDelayMs(timing, 300, late)).toBe(5 * 60_000);
   });
 
   it('isStuck turns true exactly at the limit', () => {

@@ -72,16 +72,24 @@ describe('chain mode over HTTP', () => {
     expect((await test.accept(claim, { quoteId })).quoteId).toBe(quoteId);
   });
 
-  it.each<[string, (test: ChainPartner, claim: Address) => Record<string, unknown>]>([
-    ['another payee', () => ({ payee: payee('upi:mallory@okbank') })],
-    ['another salt', () => ({ payee: payee(DETAILS, '08'.repeat(32)) })],
-    ['another amount', () => ({ amount: String(AMOUNT + 1n) })],
-    ['a released claim', (test, claim) => (test.chain.setState(claim, ClaimState.Released), {})],
-    ['a claim not yet approved', (t, claim) => (t.chain.setState(claim, ClaimState.Requested), {})],
-    ['a claim that cannot be read', (test, claim) => (test.chain.failingReads.add(claim), {})],
-    ['a closed claim', (test, claim) => ((test.chain.claim(claim).closed = true), {})],
-    ['no settlement account', (test) => ((test.chain.settlement = null), {})],
-  ])('leaves the quote unspent when it refuses %s', async (_why, arrange) => {
+  it.each<[string, number, (test: ChainPartner, claim: Address) => Record<string, unknown>]>([
+    ['another payee', 422, () => ({ payee: payee('upi:mallory@okbank') })],
+    ['another salt', 422, () => ({ payee: payee(DETAILS, '08'.repeat(32)) })],
+    ['another amount', 422, () => ({ amount: String(AMOUNT + 1n) })],
+    [
+      'a released claim',
+      422,
+      (test, claim) => (test.chain.setState(claim, ClaimState.Released), {}),
+    ],
+    [
+      'a claim not yet approved',
+      500,
+      (t, claim) => (t.chain.setState(claim, ClaimState.Requested), {}),
+    ],
+    ['a claim that cannot be read', 500, (test, claim) => (test.chain.failingReads.add(claim), {})],
+    ['a closed claim', 500, (test, claim) => ((test.chain.claim(claim).closed = true), {})],
+    ['no settlement account', 500, (test) => ((test.chain.settlement = null), {})],
+  ])('leaves the quote unspent when it refuses %s', async (_why, status, arrange) => {
     const test = await startChainPartner();
     const claim = await test.chain.addClaim();
     const quoteId = await createQuoteId(test.partner.app, { sourceAmount: String(AMOUNT) });
@@ -89,7 +97,7 @@ describe('chain mode over HTTP', () => {
 
     const response = await test.pay(claim, { quoteId, ...overrides });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBe(status);
     expect(await test.store.isQuoteConsumed(quoteId)).toBe(false);
     expect(await test.store.listPayouts()).toHaveLength(0);
   });
