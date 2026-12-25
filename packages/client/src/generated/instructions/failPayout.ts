@@ -54,6 +54,7 @@ export function getFailPayoutDiscriminatorBytes(): ReadonlyUint8Array {
 export type FailPayoutInstruction<
   TProgram extends string = typeof ALLOWANCE_VAULT_PROGRAM_ADDRESS,
   TAccountAttester extends string | AccountMeta<string> = string,
+  TAccountAllowance extends string | AccountMeta<string> = string,
   TAccountRoute extends string | AccountMeta<string> = string,
   TAccountClaim extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
@@ -67,6 +68,9 @@ export type FailPayoutInstruction<
         ? ReadonlySignerAccount<TAccountAttester> &
             AccountSignerMeta<TAccountAttester>
         : TAccountAttester,
+      TAccountAllowance extends string
+        ? ReadonlyAccount<TAccountAllowance>
+        : TAccountAllowance,
       TAccountRoute extends string
         ? ReadonlyAccount<TAccountRoute>
         : TAccountRoute,
@@ -119,6 +123,7 @@ export function getFailPayoutInstructionDataCodec(): FixedSizeCodec<
 
 export type FailPayoutInput<
   TAccountAttester extends InstructionSignerInput = InstructionSignerInput,
+  TAccountAllowance extends InstructionAccountInput = InstructionAccountInput,
   TAccountRoute extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaim extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -127,6 +132,11 @@ export type FailPayoutInput<
 > = {
   /** The route's attester. */
   attester: TAccountAttester;
+  /**
+   * The claim's allowance. Only read: naming it lets a reader that follows the allowance find
+   * this transaction.
+   */
+  allowance: TAccountAllowance;
   /** The claim's route. */
   route: TAccountRoute;
   /** The claim. */
@@ -138,6 +148,7 @@ export type FailPayoutInput<
 
 export function getFailPayoutInstruction<
   TAccountAttester extends InstructionSignerInput,
+  TAccountAllowance extends InstructionAccountInput,
   TAccountRoute extends InstructionAccountInput,
   TAccountClaim extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
@@ -146,6 +157,7 @@ export function getFailPayoutInstruction<
 >(
   input: FailPayoutInput<
     TAccountAttester,
+    TAccountAllowance,
     TAccountRoute,
     TAccountClaim,
     TAccountEventAuthority,
@@ -159,6 +171,10 @@ export function getFailPayoutInstruction<
   ResolvedInstructionAccountMeta<
     TAccountAttester,
     InstructionAccountInputAddress<TAccountAttester>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountAllowance,
+    InstructionAccountInputAddress<TAccountAllowance>
   >,
   ResolvedInstructionAccountMeta<
     TAccountRoute,
@@ -195,6 +211,11 @@ export function getFailPayoutInstruction<
       isSigner: true,
       isWritable: false,
     },
+    allowance: {
+      value: input.allowance ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     route: { value: input.route ?? null, isSigner: false, isWritable: false },
     claim: { value: input.claim ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
@@ -219,6 +240,7 @@ export function getFailPayoutInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("attester", accounts.attester),
+      getAccountMeta("allowance", accounts.allowance),
       getAccountMeta("route", accounts.route),
       getAccountMeta("claim", accounts.claim),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
@@ -233,6 +255,10 @@ export function getFailPayoutInstruction<
     ResolvedInstructionAccountMeta<
       TAccountAttester,
       InstructionAccountInputAddress<TAccountAttester>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountAllowance,
+      InstructionAccountInputAddress<TAccountAllowance>
     >,
     ResolvedInstructionAccountMeta<
       TAccountRoute,
@@ -261,12 +287,17 @@ export type ParsedFailPayoutInstruction<
   accounts: {
     /** The route's attester. */
     attester: TAccountMetas[0];
+    /**
+     * The claim's allowance. Only read: naming it lets a reader that follows the allowance find
+     * this transaction.
+     */
+    allowance: TAccountMetas[1];
     /** The claim's route. */
-    route: TAccountMetas[1];
+    route: TAccountMetas[2];
     /** The claim. */
-    claim: TAccountMetas[2];
-    eventAuthority: TAccountMetas[3];
-    program: TAccountMetas[4];
+    claim: TAccountMetas[3];
+    eventAuthority: TAccountMetas[4];
+    program: TAccountMetas[5];
   };
   data: FailPayoutInstructionData;
 };
@@ -279,12 +310,12 @@ export function parseFailPayoutInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedFailPayoutInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 5) {
+  if (instruction.accounts.length < 6) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 5,
+        expectedAccountMetas: 6,
       },
     );
   }
@@ -298,6 +329,7 @@ export function parseFailPayoutInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       attester: getNextAccount(),
+      allowance: getNextAccount(),
       route: getNextAccount(),
       claim: getNextAccount(),
       eventAuthority: getNextAccount(),

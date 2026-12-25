@@ -13,6 +13,10 @@ use crate::{
 pub struct ConfirmPayout<'info> {
     /// The route's attester.
     pub attester: Signer<'info>,
+    /// The claim's allowance. Only read: naming it lets a reader that follows the allowance find
+    /// this transaction.
+    #[account(address = claim.allowance @ VaultError::WrongAllowance)]
+    pub allowance: Box<Account<'info, Allowance>>,
     /// The claim's route.
     #[account(address = claim.route @ VaultError::WrongRoute)]
     pub route: Box<Account<'info, Route>>,

@@ -1335,6 +1335,13 @@
           "signer": true
         },
         {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance. Only read: naming it lets a reader that follows the allowance find",
+            "this transaction."
+          ]
+        },
+        {
           "name": "route",
           "docs": [
             "The claim's route."
@@ -1906,6 +1913,13 @@
             "The route's attester."
           ],
           "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance. Only read: naming it lets a reader that follows the allowance find",
+            "this transaction."
+          ]
         },
         {
           "name": "route",

@@ -468,6 +468,7 @@ pub fn confirm_accounts(world: &World, p: &Party, number: u64) -> accounts::Conf
 /// `route` is the address of the claim's `Route`, here and in the builders below.
 pub fn confirm_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::ConfirmPayout {
     accounts::ConfirmPayout {
+        allowance: p.f.allowance,
         attester: p.attester.pubkey(),
         route,
         claim: claim_address(p.f.allowance, number),
@@ -486,6 +487,7 @@ pub fn fail_accounts(world: &World, p: &Party, number: u64) -> accounts::FailPay
 
 pub fn fail_accounts_on(p: &Party, number: u64, route: Pubkey) -> accounts::FailPayout {
     accounts::FailPayout {
+        allowance: p.f.allowance,
         attester: p.attester.pubkey(),
         route,
         claim: claim_address(p.f.allowance, number),
