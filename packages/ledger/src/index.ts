@@ -20,6 +20,7 @@ export {
   type OpenClaimResult,
   type PostOutcome,
   type PostResult,
+  type RaiseFundingResult,
   type ReserveClaim,
   type ReverseClaimResult,
 } from './application/ledger.js';
@@ -44,6 +45,7 @@ export {
   QUOTE_ID_PATTERN,
   SCOPE_PATTERN,
   type BindQuoteInput,
+  type RaiseFundingInput,
   type RecordConfirmedRateInput,
   type RecordFxTermsInput,
   type RecordFxAdjustmentInput,

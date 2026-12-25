@@ -24,6 +24,7 @@ import {
   createPayoutWorker,
   createTemporalClaimStarter,
 } from '../../src/infrastructure/temporal.js';
+import type { ChainClaims, ClaimDetails } from '../../src/application/ports.js';
 
 /** The throwaway test Postgres from docker compose (same default as the ledger's tests). */
 export const databaseUrl: string =
@@ -49,6 +50,7 @@ export const FAST: PayoutTiming = {
   maxPollIntervalMs: 1_000,
   maxPayCalls: 3,
   reversalRetryCapMs: 500,
+  endingLateMs: 60_000,
 };
 
 /** A claim of an unequal, recognisable amount in a freshly funded period of its own. */
@@ -74,6 +76,8 @@ export interface WorkerProcessOptions {
   readonly taskQueue: string;
   readonly bundlePath: string;
   readonly partnerUrl: string;
+  /** Chain mode: a JSON file of claim address to ending, read on each ask. */
+  readonly chainFile?: string;
 }
 
 export interface WorkerProcess {
@@ -106,6 +110,7 @@ export async function startWorkerProcess(options: WorkerProcessOptions): Promise
         WORKFLOW_BUNDLE_PATH: options.bundlePath,
         PARTNER_URL: options.partnerUrl,
         DATABASE_URL: databaseUrl,
+        ...(options.chainFile !== undefined ? { CHAIN_FILE: options.chainFile } : {}),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     },
@@ -152,6 +157,13 @@ export interface ScenarioOptions {
   readonly beforeEnquiry?: () => Promise<void>;
   /** Changes what the partner answered (a lying partner). */
   readonly rewrite?: (kind: 'quote' | 'pay' | 'enquiry', body: object) => object;
+  /** Chain mode. The plain mock takes no payee, so it is kept in `payees` and not passed on. */
+  readonly chainClaims?: ChainClaims;
+  readonly claimDetails?: ClaimDetails;
+  /** While it answers true, the partner does its work but every reply to us is a 500. */
+  readonly down?: (kind: 'quote' | 'pay' | 'enquiry') => boolean;
+  /** The partner refuses pay calls with this message. */
+  readonly refusalMessage?: (payee: unknown) => string;
 }
 
 const jsonObject = z.record(z.string(), z.unknown());
@@ -182,6 +194,28 @@ export function scenario(options: ScenarioOptions) {
   let payCalls = 0;
   let quoteCalls = 0;
   const payBodies: PayBody[] = [];
+  const payees: unknown[] = [];
+  const references: string[] = [];
+  const replied = async (
+    kind: 'quote' | 'pay' | 'enquiry',
+    response: Response,
+  ): Promise<Response> => {
+    if (!options.down?.(kind)) return rewritten(kind, response);
+    const error = { code: 'internal_error', message: 'down' };
+    return Response.json({ error }, { status: 500 });
+  };
+  /** The request without its payee, which is noted. */
+  const withoutPayee = async (request: Request): Promise<Request> => {
+    const { payee, ...body } = jsonObject.parse(await request.clone().json());
+    references.push(String(body['reference']));
+    if (payee === undefined) return request;
+    payees.push(payee);
+    return new Request(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: JSON.stringify(body),
+    });
+  };
   const rewritten = async (
     kind: 'quote' | 'pay' | 'enquiry',
     response: Response,
@@ -194,17 +228,18 @@ export function scenario(options: ScenarioOptions) {
     const request = new Request(input, init);
     if (request.method !== 'POST') {
       await options.beforeEnquiry?.();
-      return rewritten('enquiry', await partner.app.fetch(request));
+      return replied('enquiry', await partner.app.fetch(request));
     }
     if (new URL(request.url).pathname === '/quotes') {
       quoteCalls += 1;
       const response = await partner.app.fetch(request);
       await options.afterQuote?.(quoteCalls);
-      return rewritten('quote', response);
+      return replied('quote', response);
     }
     payCalls += 1;
     const call = payCalls;
     const sent = sentPayout.parse(await request.clone().json());
+    const forwarded = await withoutPayee(request);
     payBodies.push({
       ...(sent.quoteId !== undefined ? { quoteId: sent.quoteId } : {}),
       idempotencyKey: request.headers.get('idempotency-key'),
@@ -216,7 +251,11 @@ export function scenario(options: ScenarioOptions) {
         const error = { code: 'validation_error', message: 'refused' };
         return Response.json({ error }, { status: 400 });
       }
-      return await rewritten('pay', await partner.app.fetch(request));
+      if (options.refusalMessage) {
+        const error = { code: 'validation_error', message: options.refusalMessage(payees.at(-1)) };
+        return Response.json({ error }, { status: 400 });
+      }
+      return await replied('pay', await partner.app.fetch(forwarded));
     } finally {
       await options.afterPayCall?.(call);
     }
@@ -243,6 +282,9 @@ export function scenario(options: ScenarioOptions) {
     source,
     /** Every pay call sent, in order. */
     payBodies,
+    /** What pay calls carried as payee, and the reference of each. */
+    payees,
+    references,
     quoteCalls: (): number => quoteCalls,
     /** The id of the partner's `n`th quote. */
     quoteId,
@@ -257,6 +299,8 @@ export function scenario(options: ScenarioOptions) {
         partner: client,
         currentScopeFor: options.currentScopeFor ?? ((claim) => claim.scope),
         ...(options.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+        ...(options.chainClaims ? { chainClaims: options.chainClaims } : {}),
+        ...(options.claimDetails ? { claimDetails: options.claimDetails } : {}),
       }),
   };
 }

@@ -16,8 +16,11 @@ import {
 } from '@temporalio/workflow';
 import { isExpired, isRateString, withinBand, type QuoteRef } from '../domain/fx.js';
 import {
+  CLAIM_ADDRESS_PATTERN,
   NEEDS_ATTENTION,
   alreadyHandled,
+  endedUncaptured,
+  endingDelayMs,
   firstMove,
   isStuck,
   nextStep,
@@ -37,13 +40,20 @@ import type {
   ReversalActivities,
   ReversalRefusal,
 } from './activities.js';
-import { createHold, type HoldDecision } from './fx-consent.js';
+import { isFinalFailure, watchChain } from './chain-watch.js';
+import { createHold, type EndingWatch, type HoldDecision } from './fx-consent.js';
 
 export interface PayoutWorkflowInput {
   readonly claim: PayoutClaim;
   /** The rate the family confirmed, paise per USDC: the first anchor of the consent band. */
   readonly confirmedRatePaisePerUsdc: string;
   readonly timing?: Partial<PayoutTiming>;
+  /** Set for a claim that lives on chain (ADR 0018). Without it nothing here reads the chain. */
+  readonly chain?: {
+    readonly claimAddress: string;
+    /** The allowance's cap: what the period is funded up to before the reserve. */
+    readonly periodCap: string;
+  };
 }
 
 export const payoutStatusQuery = defineQuery<PayoutView>('status');
@@ -62,6 +72,8 @@ export interface ReversalWorkflowInput {
   readonly payoutId: string;
   readonly reason: AdjustmentReason;
   readonly timing?: Partial<PayoutTiming>;
+  /** Set for a claim that lives on chain: it is booked only after the refund shows there. */
+  readonly chain?: { readonly claimAddress: string };
 }
 
 /** Ledger calls retry on infrastructure errors (idempotency keys make that safe). */
@@ -86,6 +98,7 @@ function activitiesFor(timing: PayoutTiming) {
   });
   return {
     ledger,
+    raiseFunding: ledger.raiseFunding,
     requestQuote: quoting.requestQuote,
     submitPayout: partner.submitPayout,
     enquirePayout: partner.enquirePayout,
@@ -101,7 +114,7 @@ async function answerOf(call: () => Promise<PartnerAnswer>): Promise<PartnerAnsw
     return await call();
   } catch (error) {
     if (!(error instanceof ActivityFailure)) throw error;
-    if (error.cause instanceof ApplicationFailure && error.cause.nonRetryable) throw error;
+    if (isFinalFailure(error)) throw error;
     return { kind: 'unknown', reason: `activity failed: ${error.cause?.message ?? error.message}` };
   }
 }
@@ -110,6 +123,12 @@ const needsAttention = (
   reason: string,
   type: string = NEEDS_ATTENTION.partner,
 ): ApplicationFailure => ApplicationFailure.nonRetryable(reason, type);
+
+function assertClaimAddress(claimAddress: string | undefined): void {
+  if (claimAddress !== undefined && !CLAIM_ADDRESS_PATTERN.test(claimAddress)) {
+    throw needsAttention('claim address is not an address', NEEDS_ATTENTION.input);
+  }
+}
 
 /**
  * One payout per claim (workflow id `payout-<claimId>`, ADR 0011): open → check → reserve → quote →
@@ -120,6 +139,9 @@ const needsAttention = (
  * key and reference (a repeated pay call finds the first payout), and the ledger's L1 guard (a
  * second payout's settle is refused). Slice 1 stops at an unverified `paid`; `settled` needs
  * reconciliation (slice 2).
+ *
+ * With `chain` (ADR 0018) the period is funded up to the cap first, the partner knows the claim by
+ * its address, and the reserve goes back only after the chain shows how the claim ended.
  */
 export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<PayoutResult> {
   const resolved = resolveTiming(input.timing);
@@ -132,7 +154,9 @@ export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<Payout
   if (!isRateString(confirmedRate)) {
     throw needsAttention('confirmed rate must be an integer string', NEEDS_ATTENTION.input);
   }
-  const run = startRun(claim, resolved.timing);
+  const { chain } = input;
+  assertClaimAddress(chain?.claimAddress);
+  const run = startRun(claim, resolved.timing, chain?.claimAddress);
 
   await run.ledger.openClaim(claim);
   const before = await run.ledger.claimStatus(claim.claimId);
@@ -141,6 +165,7 @@ export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<Payout
     throw needsAttention(`claim is already ${before.state}`, NEEDS_ATTENTION.claim);
   }
   run.update({ phase: 'reserving' });
+  if (chain) await run.raiseFunding(claim, chain.claimAddress, chain.periodCap);
   const reserve = await run.ledger.reserveClaim(claim);
   if (reserve === 'refused') {
     await run.ledger.applyClaimEvent(claim.claimId, { type: 'reserve_refused' });
@@ -189,8 +214,11 @@ function watchPartnerSignals() {
 }
 
 /** The run's activities, timing and query state, plus the small steps the loop is built from. */
-function startRun(claim: PayoutClaim, timing: PayoutTiming) {
+function startRun(claim: PayoutClaim, timing: PayoutTiming, claimAddress?: string) {
   const activities = activitiesFor(timing);
+  const chainEnding = claimAddress === undefined ? null : watchChain(claimAddress, timing);
+  // Passed on only in chain mode, so that other runs schedule exactly what they always did.
+  const reference: [string?] = claimAddress === undefined ? [] : [claimAddress];
   let view: PayoutView = {
     phase: 'opening',
     payCalls: 0,
@@ -212,11 +240,27 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
   const update = (patch: Partial<PayoutView>): void => {
     view = { ...view, ...patch };
   };
+  const reportedPaid = (): boolean => signals.paidId() !== null;
+  /** A signed `paid` wins: then the claim counts as not ended and the pay loop goes on. */
+  const hasEndedUncaptured = async (): Promise<boolean> => {
+    if (chainEnding === null) return false;
+    if (reportedPaid()) return false;
+    const ending = await chainEnding();
+    // It may have arrived meanwhile.
+    return !reportedPaid() && endedUncaptured(ending);
+  };
+  const holdWatch: EndingWatch | null =
+    chainEnding === null
+      ? null
+      : { pollMs: (polls) => pollDelayMs(timing, polls), ended: hasEndedUncaptured };
 
   return {
     claim,
     timing,
     ledger: activities.ledger,
+    raiseFunding: activities.raiseFunding,
+    onChain: chainEnding !== null,
+    hasEndedUncaptured,
     update,
     view: (): PayoutView => view,
 
@@ -237,7 +281,7 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
       const endsAtMs = view.holdEndsAtMs ?? Date.now() + currentFx().terms.holdTtlMs;
       await activities.ledger.applyClaimEvent(claim.claimId, { type: 'fx_hold' });
       update({ phase: 'fx_hold', shownRatePaisePerUsdc: rate, holdEndsAtMs: endsAtMs });
-      const decision = await hold.wait(rate, endsAtMs, () => signals.paidId() !== null);
+      const decision = await hold.wait(rate, endsAtMs, reportedPaid, holdWatch);
       update({ phase: 'reserving', shownRatePaisePerUsdc: null });
       return decision;
     },
@@ -263,13 +307,34 @@ function startRun(claim: PayoutClaim, timing: PayoutTiming) {
       const { quote } = currentFx();
       if (quote === null) throw needsAttention('no quote is bound, nothing may be sent');
       update({ phase: 'paying', payCalls: view.payCalls + 1 });
-      return answerOf(() => activities.submitPayout(claim, quote));
+      return answerOf(() => activities.submitPayout(claim, quote, ...reference));
     },
 
     enquire: (): Promise<PartnerAnswer> =>
-      answerOf(() => activities.enquirePayout(claim, currentFx().quote)),
+      answerOf(() => activities.enquirePayout(claim, currentFx().quote, ...reference)),
 
     signals,
+
+    /**
+     * Chain mode: waits until the chain shows any ending, or a signed `paid` arrives (the caller
+     * then stops). Returns at once otherwise.
+     */
+    async awaitChainEnding(): Promise<void> {
+      if (chainEnding === null) return;
+      update({ phase: 'awaiting_chain', stuck: false });
+      const sinceMs = Date.now();
+      for (let polls = 0; !reportedPaid(); polls += 1) {
+        if ((await chainEnding()) !== null) break;
+        const waitedMs = Date.now() - sinceMs;
+        if (!view.stuck && waitedMs >= timing.endingLateMs) {
+          update({ stuck: true });
+          // The partner may be keeping the USDC of a payout that failed.
+          log.warn('the claim has not ended on chain', { claimId: claim.claimId, sinceMs });
+        }
+        await condition(reportedPaid, endingDelayMs(timing, polls, waitedMs));
+      }
+      update({ phase: 'releasing' });
+    },
 
     /** When a hold limits the wait; never once money may have moved. */
     holdDeadline: (): number =>
@@ -308,15 +373,42 @@ function assertNotReportedPaid(run: Run): void {
   }
 }
 
-/** Ends a held claim with no payout: the reserve goes back to the cap, once. */
-async function abandon(run: Run, reason: 'fx_declined' | 'fx_hold_expired'): Promise<PayoutResult> {
+/**
+ * Records why no payout follows, then gives the reserve back to the cap, once. A claim on chain
+ * keeps its reserve until the chain shows an ending; `ended` says that it already did.
+ */
+async function returnReserve(
+  run: Run,
+  type: 'partner_failed' | 'fx_declined' | 'fx_hold_expired',
+  ended = false,
+): Promise<void> {
   run.update({ phase: 'releasing' });
   assertNotReportedPaid(run);
-  await run.ledger.applyClaimEvent(run.claim.claimId, { type: reason });
+  await run.ledger.applyClaimEvent(run.claim.claimId, { type });
+  if (!ended) await run.awaitChainEnding();
   assertNotReportedPaid(run);
   await run.ledger.releaseClaim(run.claim);
   run.update({ phase: 'done' });
+}
+
+/** Ends a held claim with no payout. */
+async function abandon(run: Run, reason: 'fx_declined' | 'fx_hold_expired'): Promise<PayoutResult> {
+  await returnReserve(run, reason);
   return { outcome: reason, payCalls: run.view().payCalls };
+}
+
+/**
+ * The claim was rejected, cancelled or expired on chain: nothing was captured, so no INR was or
+ * will be paid, whatever the partner last said. A held claim can only leave `fx_hold` as expired.
+ */
+async function endOnChain(
+  run: Run,
+  type: 'partner_failed' | 'fx_hold_expired' = 'partner_failed',
+): Promise<PayoutResult> {
+  await returnReserve(run, type, true);
+  // A `reconfirm` that was under way still gets its answer.
+  await condition(allHandlersFinished);
+  return { outcome: 'ended_on_chain', payCalls: run.view().payCalls };
 }
 
 /** A rate left the band: hold and act on the family's answer. A result means the claim ended. */
@@ -334,14 +426,16 @@ async function holdForConsent(run: Run, rate: string): Promise<PayoutResult | nu
       `payout ${run.signals.paidId()} signed paid while held, partner says ${answer.kind}`,
     );
   }
+  if (decision.kind === 'ended_on_chain') return endOnChain(run, 'fx_hold_expired');
   if (decision.kind === 'declined') return abandon(run, 'fx_declined');
   if (decision.kind === 'expired') return abandon(run, 'fx_hold_expired');
   await run.reanchor(decision.ratePaisePerUsdc);
-  return null;
+  // The answer may have come after the claim ended.
+  return (await run.hasEndedUncaptured()) ? endOnChain(run) : null;
 }
 
-/** Why a wait for a quote ended: what was waited for, a webhook, or the end of the hold. */
-type Waited = 'ready' | 'signalled' | 'hold_over';
+/** Why a wait for a quote ended: what was waited for, a webhook, the hold's or the claim's end. */
+type Waited = 'ready' | 'signalled' | 'hold_over' | 'ended';
 
 interface QuoteWait {
   readonly sinceMs: number;
@@ -358,14 +452,25 @@ async function waitForQuote(
 ): Promise<Waited> {
   const signalled = (): boolean =>
     run.signals.paidId() !== null || (wait.replacing && run.signals.hasUnread());
+  // Chain mode: a quote that never comes must not hide that the claim is over.
+  let polls = 0;
+  const nextCheck = (): number =>
+    run.onChain ? Date.now() + pollDelayMs(run.timing, polls) : Infinity;
+  let checkAtMs = nextCheck();
   for (;;) {
     if (signalled()) return 'signalled';
     const holdEndsAtMs = run.holdDeadline();
     if (Date.now() >= holdEndsAtMs) return 'hold_over';
     run.checkQuoteStuck(wait.sinceMs);
     if (ready() || Date.now() >= untilMs) return 'ready';
+    if (Date.now() >= checkAtMs) {
+      if (await run.hasEndedUncaptured()) return 'ended';
+      polls += 1;
+      checkAtMs = nextCheck();
+      continue;
+    }
     const stuckAtMs = run.view().stuck ? Infinity : wait.sinceMs + run.timing.stuckAfterMs;
-    const wakeAtMs = Math.min(untilMs, holdEndsAtMs, stuckAtMs);
+    const wakeAtMs = Math.min(untilMs, holdEndsAtMs, stuckAtMs, checkAtMs);
     const woken = (): boolean => ready() || signalled();
     if (wakeAtMs === Infinity) await condition(woken);
     else await condition(woken, Math.max(wakeAtMs - Date.now(), 1));
@@ -416,6 +521,7 @@ async function bindFreshQuote(run: Run, replacing: boolean): Promise<PayoutResul
     const quote = await awaitQuote(run, wait);
     if (quote === 'signalled') return null;
     if (quote === 'hold_over') return expireHold(run);
+    if (quote === 'ended') return endOnChain(run);
     const { anchorRatePaisePerUsdc: anchor, terms } = run.fx();
     if (!withinBand(quote.ratePaisePerUsdc, anchor, terms.bandBps)) {
       const ended = await holdForConsent(run, quote.ratePaisePerUsdc);
@@ -431,6 +537,7 @@ async function bindFreshQuote(run: Run, replacing: boolean): Promise<PayoutResul
     const waited = await waitForQuote(run, wait, () => false, retryAtMs);
     if (waited === 'signalled') return null;
     if (waited === 'hold_over') return expireHold(run);
+    if (waited === 'ended') return endOnChain(run);
     stale += 1;
   }
 }
@@ -487,6 +594,14 @@ async function payUntilAnswered(run: Run, first: 'pay' | 'enquire'): Promise<Pay
         throw needsAttention(`payout ${answer.payoutId} failed after a signed paid webhook`);
       }
       return release(run, answer.payoutId);
+    }
+
+    // Between tries: a claim that ended with nothing captured will never be paid.
+    if (run.onChain && answer.kind !== 'needs_attention') {
+      const ended = await run.hasEndedUncaptured();
+      // What arrived while the chain was read is taken first.
+      if (run.signals.hasUnread()) continue;
+      if (ended) return endOnChain(run);
     }
 
     const step = nextStep(answer, {
@@ -565,12 +680,7 @@ async function settle(run: Run, payoutId: string, receiptVerified: boolean): Pro
 }
 
 async function release(run: Run, payoutId: string): Promise<PayoutResult> {
-  run.update({ phase: 'releasing' });
-  assertNotReportedPaid(run);
-  await run.ledger.applyClaimEvent(run.claim.claimId, { type: 'partner_failed' });
-  assertNotReportedPaid(run);
-  await run.ledger.releaseClaim(run.claim);
-  run.update({ phase: 'done' });
+  await returnReserve(run, 'partner_failed');
   return { outcome: 'failed', payoutId, payCalls: run.view().payCalls };
 }
 
@@ -592,10 +702,33 @@ function notBookedYet(refusal: ReversalRefusal): boolean {
   return refusal.kind === 'ClaimNotReleased' && refusal.from === 'paid';
 }
 
+/**
+ * A claim on chain is re-opened only once its USDC went back. The partner's word alone is not
+ * enough, and the webhook is not sent again, so this waits as long as it takes.
+ */
+async function awaitRefund(
+  { claimId, payoutId }: ReversalWorkflowInput,
+  claimAddress: string,
+  timing: PayoutTiming,
+): Promise<void> {
+  const chainEnding = watchChain(claimAddress, timing);
+  const alertAt = Date.now() + timing.notFoundWindowMs;
+  let alerted = false;
+  for (let attempt = 0; (await chainEnding()) !== 'refunded'; attempt += 1) {
+    if (!alerted && Date.now() >= alertAt) {
+      alerted = true;
+      log.warn('reversal still waiting for the refund on chain', { claimId, payoutId });
+    }
+    await sleep(reversalDelayMs(timing, attempt));
+  }
+}
+
 export async function reversalWorkflow(input: ReversalWorkflowInput): Promise<void> {
   const resolved = resolveTiming(input.timing);
   if (!resolved.ok) throw needsAttention(resolved.reason, NEEDS_ATTENTION.input);
-  const { claimId, payoutId, reason } = input;
+  const { claimId, payoutId, reason, chain } = input;
+  assertClaimAddress(chain?.claimAddress);
+  if (chain) await awaitRefund(input, chain.claimAddress, resolved.timing);
 
   const activities = proxyActivities<ReversalActivities>({
     startToCloseTimeout: '30s',

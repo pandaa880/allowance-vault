@@ -23,6 +23,8 @@ export {
   type ReversalActivities,
   type ReversalActivityDeps,
 } from './application/activities.js';
+export { chainScope, ledgerClaimId } from './application/chain-claim.js';
+export type { ChainClaims, ClaimDetails } from './application/ports.js';
 export { InvalidPayoutClaim, parsePayoutClaim } from './application/payout-claim.js';
 export {
   createWebhookHandler,
@@ -44,6 +46,7 @@ export { declineSignal, reconfirmUpdate, type Reconfirmation } from './applicati
 export { DEFAULT_QUOTE_POLICY, type QuotePolicy, type QuoteRef } from './domain/fx.js';
 export { answerToEnquiry, answerToSubmit } from './domain/partner-answers.js';
 export {
+  CHAIN_ENDINGS,
   DEFAULT_TIMING,
   NEEDS_ATTENTION,
   alreadyHandled,
@@ -55,6 +58,7 @@ export {
   pollDelayMs,
   resolveTiming,
   reversalDelayMs,
+  type ChainEnding,
   type NextStep,
   type PayContext,
   type ReserveOutcome,

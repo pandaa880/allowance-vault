@@ -1,7 +1,13 @@
 import * as vault from '@allowance-vault/client';
+import type { Address } from '@solana/kit';
 import { describe, expect, it } from 'vitest';
 import { createMockPartner, MockPartnerClient, serveMockPartner } from '../../src/index.js';
-import { claimBody, payee, startChainPartner } from '../support/chain-partner.js';
+import {
+  claimBody,
+  payee,
+  startChainPartner,
+  type ChainPartner,
+} from '../support/chain-partner.js';
 import {
   AMOUNT,
   attester,
@@ -64,6 +70,36 @@ describe('chain mode over HTTP', () => {
     expect(refused.status).toBe(422);
     expect(await test.store.isQuoteConsumed(quoteId)).toBe(false);
     expect((await test.accept(claim, { quoteId })).quoteId).toBe(quoteId);
+  });
+
+  it.each<[string, number, (test: ChainPartner, claim: Address) => Record<string, unknown>]>([
+    ['another payee', 422, () => ({ payee: payee('upi:mallory@okbank') })],
+    ['another salt', 422, () => ({ payee: payee(DETAILS, '08'.repeat(32)) })],
+    ['another amount', 422, () => ({ amount: String(AMOUNT + 1n) })],
+    [
+      'a released claim',
+      422,
+      (test, claim) => (test.chain.setState(claim, ClaimState.Released), {}),
+    ],
+    [
+      'a claim not yet approved',
+      500,
+      (t, claim) => (t.chain.setState(claim, ClaimState.Requested), {}),
+    ],
+    ['a claim that cannot be read', 500, (test, claim) => (test.chain.failingReads.add(claim), {})],
+    ['a closed claim', 500, (test, claim) => ((test.chain.claim(claim).closed = true), {})],
+    ['no settlement account', 500, (test) => ((test.chain.settlement = null), {})],
+  ])('leaves the quote unspent when it refuses %s', async (_why, status, arrange) => {
+    const test = await startChainPartner();
+    const claim = await test.chain.addClaim();
+    const quoteId = await createQuoteId(test.partner.app, { sourceAmount: String(AMOUNT) });
+    const overrides = arrange(test, claim);
+
+    const response = await test.pay(claim, { quoteId, ...overrides });
+
+    expect(response.status).toBe(status);
+    expect(await test.store.isQuoteConsumed(quoteId)).toBe(false);
+    expect(await test.store.listPayouts()).toHaveLength(0);
   });
 
   it('does not hide a released claim behind an expired quote', async () => {
@@ -213,10 +249,12 @@ describe('chain mode over HTTP', () => {
   );
 
   it.each([
-    ['another amount', { amount: String(AMOUNT + 1n) }],
-    ['another payee', { payee: payee('upi:mallory@okbank') }],
-  ])('answers 409 to the same claim with %s', async (_attack, overrides) => {
-    const test = await startChainPartner();
+    ['strong', 'another amount', { amount: String(AMOUNT + 1n) }],
+    ['strong', 'another payee', { payee: payee('upi:mallory@okbank') }],
+    ['weak', 'another amount', { amount: String(AMOUNT + 1n) }],
+    ['weak', 'another payee', { payee: payee('upi:mallory@okbank') }],
+  ] as const)('%s mode answers 409 to the same claim with %s', async (mode, _attack, overrides) => {
+    const test = await startChainPartner({ mode });
     const claim = await test.chain.addClaim();
     await test.accept(claim);
 
@@ -275,7 +313,10 @@ describe('chain mode over HTTP', () => {
     await test.accept(claim);
     await test.settle();
     const statement = await test.partner.app.request(`/statements?from=0&to=${Date.now() * 2}`);
+    const claimPayouts = await test.store.listClaimPayouts();
+    expect(claimPayouts).toHaveLength(1);
     const seen = [
+      JSON.stringify(claimPayouts, (_, value) => (typeof value === 'bigint' ? `${value}` : value)),
       JSON.stringify(await test.store.listPayouts()),
       await statement.text(),
       ...records,

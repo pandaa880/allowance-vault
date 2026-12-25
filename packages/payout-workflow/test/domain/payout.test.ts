@@ -8,6 +8,7 @@ import {
   isStuck,
   nextStep,
   payoutKeys,
+  endingDelayMs,
   pollDelayMs,
   resolveTiming,
   reversalDelayMs,
@@ -193,6 +194,15 @@ describe('timing', () => {
     const timing = { ...DEFAULT_TIMING, pollIntervalMs: 100, reversalRetryCapMs: 350 };
     expect([0, 1, 2, 1000].map((n) => reversalDelayMs(timing, n))).toEqual([100, 200, 350, 350]);
     expect(reversalDelayMs(DEFAULT_TIMING, 1000)).toBe(60 * 60_000);
+  });
+
+  it('asks for a chain ending every five minutes, then every hour once it is late', () => {
+    const late = DEFAULT_TIMING.endingLateMs;
+    expect(endingDelayMs(DEFAULT_TIMING, 300, late - 1)).toBe(5 * 60_000);
+    expect(endingDelayMs(DEFAULT_TIMING, 300, late)).toBe(60 * 60_000);
+    // Never more often than before.
+    const timing = { ...DEFAULT_TIMING, reversalRetryCapMs: 1000 };
+    expect(endingDelayMs(timing, 300, late)).toBe(5 * 60_000);
   });
 
   it('isStuck turns true exactly at the limit', () => {

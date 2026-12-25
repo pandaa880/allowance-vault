@@ -93,6 +93,8 @@ async function step(
   const next = nextStep(payout.status, claim);
   if (next === 'nothing') {
     progress.settled = isSettled(payout.status, claim);
+    // Not over, only not ready: asked less and less often.
+    if (!progress.settled) waitLonger(deps, progress);
     // Either our refund landed unseen, or it can no longer be made. Only a person can tell.
     if (payout.status === 'reversed' && claim === 'closed') {
       deps.onError(
@@ -113,6 +115,8 @@ async function step(
   progress.minSlot = sent.slot;
   progress.failures = 0;
   progress.notBefore = 0;
+  // Nothing follows a refund, and the claim may be closed before we could read it again.
+  if (next === 'refund') progress.settled = true;
 }
 
 export function createClaimWorker(deps: ClaimWorkerDeps): ClaimWorker {
@@ -145,15 +149,18 @@ export function createClaimWorker(deps: ClaimWorkerDeps): ClaimWorker {
     tick,
     async run(signal) {
       const rounds = new Set<Promise<void>>();
-      while (!signal.aborted) {
-        // Not awaited: one slow payout must not hold up the next round for the others.
-        const round: Promise<void> = tick(signal)
-          .catch((error: unknown) => deps.onError('claim worker', error))
-          .finally(() => rounds.delete(round));
-        rounds.add(round);
-        await deps.clock.sleep(deps.intervalMs, signal);
+      try {
+        while (!signal.aborted) {
+          // Not awaited: one slow payout must not hold up the next round for the others.
+          const round: Promise<void> = tick(signal)
+            .catch((error: unknown) => deps.onError('claim worker', error))
+            .finally(() => rounds.delete(round));
+          rounds.add(round);
+          await deps.clock.sleep(deps.intervalMs, signal);
+        }
+      } finally {
+        await Promise.all(rounds);
       }
-      await Promise.all(rounds);
     },
   };
 }

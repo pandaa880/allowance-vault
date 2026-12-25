@@ -23,10 +23,12 @@ export function answerToSubmit(
   reply: Result<SubmitPayoutResult, SubmitError>,
   claim: PayoutClaim,
   bound: Bound | null = null,
+  /** What the partner knows the claim by: its address, for a claim on chain. */
+  expected: string = claim.claimId,
 ): PartnerAnswer {
   if (reply.ok) {
     const { reference, payoutId, status } = reply.value;
-    if (reference !== claim.claimId) return otherClaim(payoutId, reference, claim);
+    if (reference !== expected) return otherClaim(payoutId, reference, expected);
     return checkQuote(answerForStatus(status, payoutId), reply.value, bound);
   }
   const error = reply.error;
@@ -52,10 +54,11 @@ export function answerToEnquiry(
   reply: Result<Payout, EnquireError>,
   claim: PayoutClaim,
   bound: Bound | null = null,
+  expected: string = claim.claimId,
 ): PartnerAnswer {
   if (reply.ok) {
     const payout = reply.value;
-    if (payout.reference !== claim.claimId) return otherClaim(payout.id, payout.reference, claim);
+    if (payout.reference !== expected) return otherClaim(payout.id, payout.reference, expected);
     if (payout.amount !== claim.amount || payout.currency !== claim.currency) {
       return {
         kind: 'needs_attention',
@@ -83,9 +86,9 @@ function checkQuote(
   };
 }
 
-const otherClaim = (payoutId: string, reference: string, claim: PayoutClaim): PartnerAnswer => ({
+const otherClaim = (payoutId: string, reference: string, expected: string): PartnerAnswer => ({
   kind: 'needs_attention',
-  reason: `payout ${payoutId} has reference ${reference}, claim is ${claim.claimId}`,
+  reason: `payout ${payoutId} has reference ${reference}, claim is ${expected}`,
 });
 
 /**
