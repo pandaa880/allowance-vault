@@ -1,4 +1,6 @@
 import type {
+  ClaimPayout,
+  ClaimRecord,
   IdempotencyClaimResult,
   IdempotencyRecord,
   InProgressIdempotencyRecord,
@@ -18,6 +20,7 @@ export class InMemoryPayoutStore implements PayoutStore {
   readonly #dedupeByReference = new Map<string, string>();
   readonly #quotes = new Map<string, Quote>();
   readonly #consumedQuotes = new Map<string, string>();
+  readonly #claims = new Map<string, ClaimRecord & { readonly payoutId: string }>();
 
   async claimIdempotencyKey(
     record: InProgressIdempotencyRecord,
@@ -68,8 +71,13 @@ export class InMemoryPayoutStore implements PayoutStore {
   }
 
   async savePayout(payout: Payout, options?: SavePayoutOptions): Promise<SavePayoutOutcome> {
-    // No await anywhere in this method: JS runs it to completion, so the quote checks, the write
-    // and the consume are one atomic step.
+    // No await anywhere in this method: JS runs it to completion, so the checks, the write and
+    // the consume are one atomic step.
+    const claim = options?.claim;
+    // Before the quote: a second call must never read `quote_expired` as "nothing was taken".
+    if (claim && this.#claims.has(claim.claim.claim)) {
+      return 'claim_taken';
+    }
     const spend = options?.quote;
     const refused = spend && this.#quoteRefusal(spend.id, spend.nowMs);
     if (refused) {
@@ -79,6 +87,9 @@ export class InMemoryPayoutStore implements PayoutStore {
       throw new Error(`payout ${payout.id} already exists`);
     }
     this.#payoutsById.set(payout.id, payout);
+    if (claim) {
+      this.#claims.set(claim.claim.claim, { ...claim, payoutId: payout.id });
+    }
     const list = this.#payoutsByReference.get(payout.reference);
     if (list) {
       list.push(payout);
@@ -94,7 +105,10 @@ export class InMemoryPayoutStore implements PayoutStore {
     return 'saved';
   }
 
-  #quoteRefusal(quoteId: string, nowMs: number): Exclude<SavePayoutOutcome, 'saved'> | undefined {
+  #quoteRefusal(
+    quoteId: string,
+    nowMs: number,
+  ): 'quote_expired' | 'quote_already_used' | undefined {
     const quote = this.#quotes.get(quoteId);
     if (!quote) {
       throw new Error(`quote ${quoteId} not found`);
@@ -103,6 +117,42 @@ export class InMemoryPayoutStore implements PayoutStore {
       return 'quote_already_used';
     }
     return isExpired(quote, nowMs) ? 'quote_expired' : undefined;
+  }
+
+  async findClaimPayout(claim: string): Promise<ClaimPayout | undefined> {
+    const record = this.#claims.get(claim);
+    const payout = record && this.#payoutsById.get(record.payoutId);
+    return payout ? { payout, record } : undefined;
+  }
+
+  async listClaimPayouts(): Promise<readonly ClaimPayout[]> {
+    const found = await Promise.all(
+      [...this.#claims.keys()].map((claim) => this.findClaimPayout(claim)),
+    );
+    return found.filter((entry) => entry !== undefined);
+  }
+
+  async settlePayout(
+    id: string,
+    status: 'paid' | 'failed',
+    at: number,
+  ): Promise<Payout | undefined> {
+    const payout = this.#payoutsById.get(id);
+    if (payout?.status !== 'pending') {
+      return undefined;
+    }
+    return this.#replace({ ...payout, status, ...(status === 'paid' ? { paidAt: at } : {}) });
+  }
+
+  /** Overwrites in every index without adding a second entry. */
+  #replace(payout: Payout): Payout {
+    this.#payoutsById.set(payout.id, payout);
+    const list = this.#payoutsByReference.get(payout.reference);
+    const index = list?.findIndex((saved) => saved.id === payout.id) ?? -1;
+    if (list && index !== -1) {
+      this.#payoutsByReference.set(payout.reference, list.with(index, payout));
+    }
+    return payout;
   }
 
   async findPayoutById(id: string): Promise<Payout | undefined> {
@@ -169,13 +219,6 @@ export class InMemoryPayoutStore implements PayoutStore {
       return { kind: 'invalid_state', status: payout.status };
     }
     const reversed: Payout = { ...payout, status: 'reversed', reversedAt, reversalReason: reason };
-    // Overwrite in every index without adding a second entry.
-    this.#payoutsById.set(id, reversed);
-    const list = this.#payoutsByReference.get(reversed.reference);
-    const index = list?.findIndex((saved) => saved.id === id) ?? -1;
-    if (list && index !== -1) {
-      this.#payoutsByReference.set(reversed.reference, list.with(index, reversed));
-    }
-    return { kind: 'reversed', payout: reversed };
+    return { kind: 'reversed', payout: this.#replace(reversed) };
   }
 }

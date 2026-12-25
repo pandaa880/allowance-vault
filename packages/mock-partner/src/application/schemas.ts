@@ -24,6 +24,14 @@ const payoutCurrencySchema = z
 const payoutReferenceSchema = z.string().min(1);
 const quoteIdSchema = z.string().min(1).max(MAX_QUOTE_ID_LENGTH);
 const unixMsSchema = z.number().int().nonnegative();
+// No message here may quote the value: it is personal data.
+const payeeSchema = z.strictObject({
+  details: z
+    .string()
+    .min(1)
+    .refine((text) => text.isWellFormed(), 'details must be valid text'),
+  saltHex: z.string().regex(/^[0-9a-fA-F]{64}$/, 'saltHex must be 32 bytes in hex'),
+});
 
 export const payoutMetadataSchema = z.looseObject({
   claimId: z.string().min(1),
@@ -36,6 +44,7 @@ export const createPayoutRequestSchema = z
     reference: payoutReferenceSchema,
     metadata: payoutMetadataSchema,
     quoteId: quoteIdSchema.optional(),
+    payee: payeeSchema.optional(),
   })
   // The reference is authoritative: metadata.claimId must agree with it, never override it.
   .refine((request) => request.metadata.claimId === request.reference, {
@@ -55,6 +64,7 @@ export const payoutSchema = z
     quoteId: z.string().min(1).optional(),
     targetAmount: payoutAmountSchema.optional(),
     targetCurrency: payoutCurrencySchema.optional(),
+    paidAt: unixMsSchema.optional(),
     reversedAt: unixMsSchema.optional(),
     reversalReason: z.enum(REVERSAL_REASONS).optional(),
   })
@@ -149,6 +159,7 @@ export const submitPayoutIntentSchema = z.object({
   reference: payoutReferenceSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
   quoteId: quoteIdSchema.optional(),
+  payee: payeeSchema.optional(),
 });
 
 export function parseCreatePayoutRequest(

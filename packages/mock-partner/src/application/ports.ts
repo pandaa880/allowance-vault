@@ -1,3 +1,5 @@
+import type { Address, Instruction } from '@solana/kit';
+import type { AcceptedClaim } from '../domain/claim-check.js';
 import type { EnquireError, QuoteError, SubmitError } from '../domain/errors.js';
 import type {
   PartnerCapabilities,
@@ -9,6 +11,7 @@ import type {
 } from '../domain/payout.js';
 import type { Quote } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
+import type { RawAccount } from '../domain/vault-accounts.js';
 import type { CreateQuoteRequest } from './schemas.js';
 
 export type PartnerHttpStatus = 200 | 201 | 400 | 404 | 409 | 422 | 500;
@@ -46,9 +49,25 @@ export interface SavePayoutOptions {
   readonly registerDedupe?: boolean;
   /** The quote this payout spends; `nowMs` is the instant the payout starts. */
   readonly quote?: { readonly id: string; readonly nowMs: number };
+  /** Chain mode: the claim this payout is for. One claim gets one payout, ever. */
+  readonly claim?: ClaimRecord;
 }
 
-export type SavePayoutOutcome = 'saved' | 'quote_expired' | 'quote_already_used';
+/** What the partner keeps about a claim it accepted. It holds nothing personal. */
+export interface ClaimRecord {
+  /** Of the pay request, to tell a repeat from another request. */
+  readonly requestHash: string;
+  readonly claim: AcceptedClaim;
+  /** The slot the claim was checked at: no later read may be older. */
+  readonly slot: bigint;
+}
+
+export interface ClaimPayout {
+  readonly payout: Payout;
+  readonly record: ClaimRecord;
+}
+
+export type SavePayoutOutcome = 'saved' | 'claim_taken' | 'quote_expired' | 'quote_already_used';
 
 /** Storage port behind the mock partner HTTP server. */
 export interface PayoutStore {
@@ -71,12 +90,17 @@ export interface PayoutStore {
   forgetIdempotencyKey(key: string, startedAt?: number): Promise<void>;
 
   /**
-   * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep four
-   * steps atomic: the already-used check, the expiry check (in that order), consuming the quote and
-   * saving the payout. A refusal or a throw changes nothing: no payout, quote still unconsumed.
+   * Saves a payout and, with `options.quote`, spends that quote. Implementations must keep five
+   * steps atomic: the claim-taken check, the already-used check, the expiry check (in that order),
+   * consuming the quote and saving the payout. A refusal or a throw changes nothing: no payout,
+   * quote still unconsumed.
    * Throws for an unknown quote or a payout id that already exists.
    */
   savePayout(payout: Payout, options?: SavePayoutOptions): Promise<SavePayoutOutcome>;
+  findClaimPayout(claim: string): Promise<ClaimPayout | undefined>;
+  listClaimPayouts(): Promise<readonly ClaimPayout[]>;
+  /** Moves a `pending` payout, atomically; `undefined` if it was no longer `pending`. */
+  settlePayout(id: string, status: 'paid' | 'failed', at: number): Promise<Payout | undefined>;
   findPayoutById(id: string): Promise<Payout | undefined>;
   findLatestPayoutByReference(reference: string): Promise<Payout | undefined>;
   findDedupedPayoutByReference(reference: string): Promise<Payout | undefined>;
@@ -122,4 +146,22 @@ export interface PartnerPort {
   submit(intent: SubmitPayoutIntent): Promise<Result<SubmitPayoutResult, SubmitError>>;
   enquire(reference: string): Promise<Result<Payout, EnquireError>>;
   quote(request: CreateQuoteRequest): Promise<Result<Quote, QuoteError>>;
+}
+
+/** Accounts at finalized commitment. A node that gives no usable answer makes `read` throw. */
+export interface FinalizedAccounts {
+  read(
+    addresses: ReadonlyArray<Address>,
+    options: { readonly minContextSlot?: bigint | undefined },
+    signal?: AbortSignal,
+  ): Promise<{ readonly slot: bigint; readonly accounts: ReadonlyArray<RawAccount | null> }>;
+}
+
+/** `landed` is finalized and successful; anything else means: look at the claim again. */
+export type SendOutcome =
+  | { readonly landed: true; readonly slot: bigint }
+  | { readonly landed: false; readonly reason: string };
+
+export interface ClaimSender {
+  send(instruction: Instruction, signal?: AbortSignal): Promise<SendOutcome>;
 }
