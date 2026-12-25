@@ -55,6 +55,14 @@ export interface TrackedAllowance {
   readonly cursor: Cursor | null;
   /** Set only by a sweep that found the events and the accounts to agree. */
   readonly trusted: boolean;
+  /** When a sweep last did, in unix ms; distrust leaves it. */
+  readonly matchedAt: number | null;
+  /**
+   * How long ago that was, and how long ago tracking started. The database clock of the same query
+   * as `matchedAt` gives both, so never compare that with another clock.
+   */
+  readonly ageMs: number | null;
+  readonly trackedAgeMs: number;
 }
 
 /** What the holder of an allowance's lock can do with it. */
@@ -95,6 +103,8 @@ export interface ReaderConfig {
   readonly oldTransaction?: Signature | undefined;
   /** Signatures asked for at a time, at most 1000. */
   readonly pageSize?: number;
+  /** New transactions `catchUp` handles in one visit, 200 unless set. */
+  readonly maxTransactions?: number;
 }
 
 export interface ReaderDeps {

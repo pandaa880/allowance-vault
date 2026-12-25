@@ -22,10 +22,21 @@ const allowanceRow = z
     cursor_signature: signatureColumn.nullable(),
     cursor_slot: slotColumn.nullable(),
     trusted: z.boolean(),
+    matched_at_ms: z.number().int().nullable(),
+    age_ms: z.number().int().nullable(),
+    tracked_age_ms: z.number().int(),
   })
-  .transform(({ address, cursor_signature: signature, cursor_slot: slot, trusted }) => {
+  .transform((row) => {
+    const { cursor_signature: signature, cursor_slot: slot } = row;
     const cursor: Cursor | null = signature === null || slot === null ? null : { signature, slot };
-    return { address, cursor, trusted } satisfies TrackedAllowance;
+    return {
+      address: row.address,
+      cursor,
+      trusted: row.trusted,
+      matchedAt: row.matched_at_ms,
+      ageMs: row.age_ms,
+      trackedAgeMs: row.tracked_age_ms,
+    } satisfies TrackedAllowance;
   });
 
 export const allowanceRows = z.array(allowanceRow);

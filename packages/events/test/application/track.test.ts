@@ -40,7 +40,16 @@ describe('tracking an allowance', () => {
     await track(w.deps, vault.address);
 
     const found = (await w.store.allowances()).filter((a) => a.address === vault.address);
-    expect(found).toEqual([{ address: vault.address, cursor: null, trusted: false }]);
+    expect(found).toEqual([
+      {
+        address: vault.address,
+        cursor: null,
+        trusted: false,
+        matchedAt: null,
+        ageMs: null,
+        trackedAgeMs: expect.any(Number),
+      },
+    ]);
     expect(await w.store.genesisHash()).toBe(GENESIS);
   });
 

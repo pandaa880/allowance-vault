@@ -41,7 +41,11 @@ const signatureSchema = z.custom<Signature>(
   (value) => typeof value === 'string' && isSignature(value),
 );
 /** Present, even when it is `null`, and nothing that could pass for a failure by mistake. */
-const errorField = z.union([z.null(), z.string().min(1), z.record(z.string(), z.unknown())]);
+const errorField = z.union([
+  z.null(),
+  z.string().regex(/\S/),
+  z.record(z.string(), z.unknown()).refine((error) => Object.keys(error).length > 0),
+]);
 const base58Data = z
   .string()
   .regex(/^[1-9A-HJ-NP-Za-km-z]*$/)

@@ -11,17 +11,29 @@ import {
 import type { AllowanceSession, Cursor, ListedTransaction, ReaderDeps } from './ports.js';
 
 const PAGE_SIZE = 1_000;
+const MAX_TRANSACTIONS = 200;
+
+interface Gap {
+  /** Oldest first. */
+  readonly transactions: ListedTransaction[];
+  /** Every signature the node listed, also those from before the cursor's slot. */
+  readonly listed: ReadonlySet<Signature>;
+}
 
 /**
  * Everything listed since the cursor, oldest first. It pages back past the cursor's whole slot,
  * since the order within a slot is not relied on.
+ *
+ * The list comes newest first, so it is held whole, however few of it a visit handles: memory and
+ * requests grow with the backlog, at some hundred bytes and a thousandth of a request for each
+ * transaction.
  */
 async function listGap(
   deps: ReaderDeps,
   allowance: Address,
   from: Cursor | null,
   signal?: AbortSignal,
-): Promise<ListedTransaction[]> {
+): Promise<Gap> {
   const limit = deps.config.pageSize ?? PAGE_SIZE;
   const gap: ListedTransaction[] = [];
   const seen = new Set<Signature>();
@@ -49,12 +61,26 @@ async function listGap(
 function complete(
   gap: ListedTransaction[],
   from: Cursor | null,
-  seen: ReadonlySet<Signature>,
-): ListedTransaction[] {
-  if (from !== null && !seen.has(from.signature)) {
+  listed: ReadonlySet<Signature>,
+): Gap {
+  if (from !== null && !listed.has(from.signature)) {
     throw new CursorLostError(`the node no longer lists ${from.signature}`);
   }
-  return gap.toReversed();
+  return { transactions: gap.toReversed(), listed };
+}
+
+/**
+ * The oldest `max` transactions after the cursor's slot, and whatever is listed of that slot. The
+ * latter is read again on every visit and does not count: if it did, a slot holding `max` of them
+ * would hold the cursor for ever. So a slot may be cut, and the next visit reads all of it.
+ */
+function portion(
+  gap: ReadonlyArray<ListedTransaction>,
+  from: Cursor | null,
+  max: number,
+): ReadonlyArray<ListedTransaction> {
+  const again = gap.filter((entry) => entry.slot === from?.slot).length;
+  return gap.slice(0, again + Math.max(max, 1));
 }
 
 async function store(
@@ -62,10 +88,13 @@ async function store(
   session: AllowanceSession,
   allowance: Address,
   listed: ListedTransaction,
+  lost: Cursor | undefined,
   signal?: AbortSignal,
 ): Promise<void> {
+  // A cursor the node does not list gives way only to a later slot.
+  const through = lost !== undefined && listed.slot <= lost.slot ? lost : listed;
   // It has no events, and anyone can send one the node cannot return in a form we know.
-  if (listed.failed) return session.commit(listed, []);
+  if (listed.failed) return session.commit(through, []);
   const transaction = await deps.rpc.getTransaction(listed.signature, signal);
   if (transaction === null) {
     throw new NodeAnswerError(`the node lists ${listed.signature} and cannot return it`);
@@ -80,7 +109,20 @@ async function store(
   const events = decodeEvents(transaction, ALLOWANCE_VAULT_PROGRAM_ADDRESS).filter(
     (event) => event.allowance === allowance,
   );
-  await session.commit(listed, events);
+  await session.commit(through, events);
+}
+
+export interface ReadOptions {
+  /** How many new transactions to handle; all of them unless set. */
+  readonly max?: number;
+  /** The cursor of before. It stays for as long as the node does not list it. */
+  readonly keep?: Cursor | null | undefined;
+}
+
+export interface Read {
+  /** Some of what is listed is left for the next time. */
+  readonly more: boolean;
+  readonly listed: ReadonlySet<Signature>;
 }
 
 /** Stores what is newer than `from`; `null` reads the whole history. */
@@ -89,13 +131,18 @@ export async function readFrom(
   session: AllowanceSession,
   allowance: Address,
   from: Cursor | null,
+  { max = Infinity, keep }: ReadOptions = {},
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<Read> {
   try {
-    for (const listed of await listGap(deps, allowance, from, signal)) {
+    const { transactions, listed } = await listGap(deps, allowance, from, signal);
+    const lost = keep && !listed.has(keep.signature) ? keep : undefined;
+    const now = portion(transactions, from, max);
+    for (const entry of now) {
       signal?.throwIfAborted();
-      await store(deps, session, allowance, listed, signal);
+      await store(deps, session, allowance, entry, lost, signal);
     }
+    return { more: now.length < transactions.length, listed };
   } catch (error) {
     if (isBadHistory(error)) await distrust(session, error);
     throw error;
@@ -117,14 +164,19 @@ const isBadHistory = (error: unknown): boolean =>
   error instanceof EventConflictError ||
   error instanceof EventDecodeError;
 
-/** One run. `busy` means another reader holds the allowance, and nothing was done. */
+/**
+ * One visit. `more` means the work limit was reached: visit again, without waiting. `busy` means
+ * another reader holds the allowance, and nothing was done.
+ */
 export async function catchUp(
   deps: ReaderDeps,
   allowance: Address,
   signal?: AbortSignal,
-): Promise<'done' | 'busy'> {
-  const held = await deps.store.withAllowance(allowance, async (session) => {
-    await readFrom(deps, session, allowance, await session.cursor(), signal);
-  });
-  return held.busy ? 'busy' : 'done';
+): Promise<'done' | 'more' | 'busy'> {
+  const max = deps.config.maxTransactions ?? MAX_TRANSACTIONS;
+  const held = await deps.store.withAllowance(allowance, async (session) =>
+    readFrom(deps, session, allowance, await session.cursor(), { max }, signal),
+  );
+  if (held.busy) return 'busy';
+  return held.value.more ? 'more' : 'done';
 }

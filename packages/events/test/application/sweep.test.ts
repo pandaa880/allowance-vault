@@ -2,9 +2,21 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { sweep } from '../../src/application/sweep.js';
 import { ALLOWANCE_EVENT_NAMES, type EventName } from '../../src/domain/chain-events.js';
 import { EventDecodeError, NodeAnswerError } from '../../src/domain/errors.js';
-import { createTestDatabase, deleteEvents, type TestDatabase } from '../support/database.js';
+import {
+  createTestDatabase,
+  deleteEvents,
+  makeOlder,
+  type TestDatabase,
+} from '../support/database.js';
 import type { FakeVault } from '../support/fake-vault.js';
-import { newWorld, storedNames, trusted, type World } from '../support/world.js';
+import {
+  cursorOf,
+  newWorld,
+  storedNames,
+  trackedOf,
+  trusted,
+  type World,
+} from '../support/world.js';
 
 let db: TestDatabase;
 beforeAll(async () => {
@@ -319,5 +331,98 @@ describe('the sweep', () => {
     for (let i = 0; i < 101; i += 1) await w.world.request(1n);
 
     expect(await run(w)).toEqual({ outcome: 'trusted' });
+  });
+});
+
+describe('when the sweep last found them to agree', () => {
+  it('is nothing until it does', async () => {
+    const w = await newWorld(db.pool);
+
+    expect(await trackedOf(w)).toMatchObject({ matchedAt: null, ageMs: null });
+  });
+
+  it('is noted by each sweep that does', async () => {
+    const w = await read(funded);
+    await makeOlder(db.pool, w.world.address, 3_600);
+    const before = await trackedOf(w);
+    expect(before.ageMs).toBeGreaterThanOrEqual(3_600_000);
+
+    await run(w);
+
+    const after = await trackedOf(w);
+    expect(after.matchedAt).toBeGreaterThan(before.matchedAt ?? Infinity);
+    expect(after.ageMs).toBeLessThan(60_000);
+  });
+
+  it('stays through a failed sweep, a changed one and distrust', async () => {
+    const w = await read(funded);
+    const { matchedAt } = await trackedOf(w);
+    expect(matchedAt).not.toBeNull();
+
+    w.node.before = () => {
+      throw new Error('the node is down');
+    };
+    await expect(run(w)).rejects.toThrow('the node is down');
+    expect((await trackedOf(w)).matchedAt).toBe(matchedAt);
+
+    w.node.before = (call) => {
+      if (call.method === 'getSignaturesForAddress') w.world.fund(1n);
+    };
+    expect((await run(w)).outcome).toBe('changed');
+    expect((await trackedOf(w)).matchedAt).toBe(matchedAt);
+
+    w.node.before = () => undefined;
+    const event = w.world.event('Funded');
+    w.world.emit([{ ...event, data: new Uint8Array([...event.data, 0]) }]);
+    await expect(run(w)).rejects.toThrow(EventDecodeError);
+    expect(await trackedOf(w)).toMatchObject({ matchedAt, trusted: false });
+  });
+
+  it('is aged by the database clock, not by ours', async () => {
+    const w = await read(funded);
+    vi.spyOn(Date, 'now').mockReturnValue(0);
+
+    const { ageMs, matchedAt } = await trackedOf(w);
+
+    vi.restoreAllMocks();
+    expect(ageMs).toBeGreaterThanOrEqual(0);
+    expect(ageMs).toBeLessThan(60_000);
+    expect(Math.abs(Date.now() - (matchedAt ?? 0))).toBeLessThan(60_000);
+  });
+});
+
+describe('a lost cursor', () => {
+  const lost = { outcome: 'untrusted', differences: [{ name: 'cursor_lost' }] };
+
+  it('stays lost when an older transaction of its slot is still listed', async () => {
+    const w = await read(funded);
+    w.world.note('RentWithdrawn');
+    w.chain.sharesSlot = true;
+    const newest = w.world.note('RouteAdded');
+    w.chain.sharesSlot = false;
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+    expect((await cursorOf(w))?.signature).toBe(newest.signature);
+    w.node.hidden.add(newest.signature);
+
+    expect(await run(w)).toEqual(lost);
+    expect((await cursorOf(w))?.signature).toBe(newest.signature);
+    expect(await run(w)).toEqual(lost);
+    expect(await trusted(w)).toBe(false);
+
+    w.world.fund(1n);
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+  });
+
+  it('is said also when the account then changes', async () => {
+    const w = await read(then((v) => v.note('RentWithdrawn')));
+    await lose(w, 'RentWithdrawn');
+    let listings = 0;
+    w.node.before = (call) => {
+      if (call.method === 'getTransaction' && (listings += 1) === 1) w.world.fund(1n);
+    };
+
+    expect(await run(w)).toEqual({ outcome: 'changed', differences: [{ name: 'cursor_lost' }] });
+    expect(listings).toBeGreaterThan(0);
+    expect(await trusted(w)).toBe(false);
   });
 });

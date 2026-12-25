@@ -33,5 +33,11 @@ export const storedNames = async (w: World): Promise<string[]> =>
 export const trusted = async (w: World): Promise<boolean | undefined> =>
   (await w.store.allowances()).find((a) => a.address === w.world.address)?.trusted;
 
+export const trackedOf = async (w: World) => {
+  const found = (await w.store.allowances()).find((a) => a.address === w.world.address);
+  if (found === undefined) throw new Error('not tracked');
+  return found;
+};
+
 export const cursorOf = async (w: World) =>
   (await w.store.allowances()).find((a) => a.address === w.world.address)?.cursor ?? null;

@@ -63,7 +63,7 @@ async function insert(client: DbClient, event: ChainEvent): Promise<void> {
   }
 }
 
-/** Set when a transaction could not be ended: nothing more may be written on the connection. */
+/** Set when a transaction could not be started or ended: the connection is not used again. */
 interface Connection {
   readonly client: DbClient;
   unusable: boolean;
@@ -76,7 +76,11 @@ async function commit(
   events: ReadonlyArray<ChainEvent>,
 ): Promise<void> {
   const { client } = connection;
-  await client.query(chainQueries.begin);
+  await client.query(chainQueries.begin).catch((error: unknown) => {
+    // Whether a transaction is open is unknown.
+    connection.unusable = true;
+    throw error;
+  });
   try {
     for (const event of events) await insert(client, event);
     const cursor = [allowance, through.signature, through.slot.toString()];
@@ -93,7 +97,8 @@ async function commit(
 
 function session(connection: Connection, allowance: Address): AllowanceSession {
   const usable = (): DbClient => {
-    if (connection.unusable) throw new Error('the connection is in a transaction that did not end');
+    if (connection.unusable)
+      throw new Error('the connection has a transaction that did not end, or may not have begun');
     return connection.client;
   };
   return {
@@ -184,8 +189,8 @@ export class PgEventStore implements EventStore {
       await readAllowance(client, allowance);
       return { busy: false, value: await work(session(connection, allowance)) };
     } finally {
-      if (locked) {
-        // A connection that cannot unlock is dropped, which makes the server release the lock.
+      // A connection that cannot unlock is dropped, which makes the server release the lock.
+      if (locked && !connection.unusable) {
         broken = await client.query(chainQueries.unlock, lock).then(
           () => false,
           () => true,

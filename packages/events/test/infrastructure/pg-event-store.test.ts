@@ -47,6 +47,31 @@ async function tracked() {
   return { allowance, events, commit, cursor };
 }
 
+/** A store whose connections fail the given statements, and what they ran and released. */
+function failing(...broken: string[]) {
+  const ran: string[] = [];
+  const released: unknown[] = [];
+  const flaky = new PgEventStore({
+    async connect() {
+      const client = await db.pool.connect();
+      return {
+        async query(text: string, values?: unknown[]) {
+          ran.push(text);
+          if (broken.includes(text)) throw new Error('no answer');
+          return client.query(text, values);
+        },
+        on: (event: 'error', listener: (error: Error) => void) => client.on(event, listener),
+        off: (event: 'error', listener: (error: Error) => void) => client.off(event, listener),
+        release(destroy?: Error | boolean) {
+          released.push(destroy);
+          client.release(destroy);
+        },
+      };
+    },
+  });
+  return { flaky, ran, released };
+}
+
 describe('the event store', () => {
   it('gives back what was stored, byte for byte, with the amounts as strings in the payload', async () => {
     const { allowance, events, commit } = await tracked();
@@ -134,6 +159,32 @@ describe('the event store', () => {
     await expect(work).rejects.toThrow('did not end');
     expect(released).toEqual([true]);
     expect((await store.allowances()).find((a) => a.address === allowance)?.trusted).toBe(false);
+  });
+
+  it.each([
+    ['start', [chainQueries.begin]],
+    ['finish', [chainQueries.advanceCursor, chainQueries.rollback]],
+  ])('uses a connection no more once a transaction did not %s', async (_name, broken) => {
+    const { allowance } = await tracked();
+    const { flaky, ran, released } = failing(...broken);
+    const through = { signature: newSignature(), slot: 6n };
+
+    await flaky.withAllowance(allowance, async (session) => {
+      await expect(session.commit(through, [])).rejects.toThrow('no answer');
+      const before = ran.length;
+      for (const use of [
+        () => session.cursor(),
+        () => session.events(),
+        () => session.commit(through, []),
+        () => session.setTrusted(true),
+      ]) {
+        await expect(use()).rejects.toThrow('did not end');
+      }
+      expect(ran).toHaveLength(before);
+    });
+
+    expect(ran).not.toContain(chainQueries.unlock);
+    expect(released).toEqual([true]);
   });
 
   it('gives no session for an allowance it does not track', async () => {

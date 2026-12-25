@@ -13,7 +13,7 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
-export async function createTestDatabase(): Promise<TestDatabase> {
+export async function createTestDatabase({ migrated = true } = {}): Promise<TestDatabase> {
   const name = `chain_test_${randomUUID().replaceAll('-', '')}`;
   const admin = new Pool({ connectionString: databaseUrl, max: 1 });
   await admin.query(testQueries.createDatabase(name));
@@ -22,7 +22,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   const pool = new Pool({ connectionString: url.toString(), max: 8 });
   // A connection the server drops must fail its query, not the test process.
   pool.on('error', () => undefined);
-  await migrateChain(pool);
+  if (migrated) await migrateChain(pool);
   return {
     pool,
     async drop() {
@@ -34,6 +34,10 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 }
 
 const rows = z.array(z.object({ signature: z.string() }));
+
+export async function makeOlder(pool: Pool, allowance: string, seconds: number): Promise<void> {
+  await pool.query(testQueries.makeOlder, [allowance, seconds]);
+}
 
 /** An attack: history removed behind the trigger's back. Returns the signatures it was in. */
 export async function deleteEvents(pool: Pool, allowance: string, name: string): Promise<string[]> {

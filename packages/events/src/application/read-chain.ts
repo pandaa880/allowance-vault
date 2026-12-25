@@ -18,12 +18,15 @@ export interface ReadChainSettings {
   readonly pollMs: number;
   readonly sweepEveryMs: number;
   readonly maxBackoffMs: number;
+  /** How long without a match before it is reported; more than two sweep intervals. */
+  readonly staleAfterMs: number;
 }
 
 export const DEFAULT_SETTINGS: ReadChainSettings = {
   pollMs: 2_000,
   sweepEveryMs: 5 * 60_000,
   maxBackoffMs: 60_000,
+  staleAfterMs: 15 * 60_000,
 };
 
 /** What the operator has to see. */
@@ -33,7 +36,9 @@ export type Report =
       readonly kind: 'untrusted';
       readonly allowance: Address;
       readonly differences: Difference[];
-    };
+    }
+  /** No match for `ageMs`: since the last one, or since tracking started if there was none. */
+  | { readonly kind: 'stale'; readonly allowance: Address; readonly ageMs: number };
 
 export interface ReadChainDeps extends ReaderDeps {
   readonly settings: ReadChainSettings;
@@ -52,24 +57,25 @@ interface Watch {
 const backoff = ({ pollMs, maxBackoffMs }: ReadChainSettings, failures: number): number =>
   Math.min(maxBackoffMs, pollMs * 2 ** failures);
 
+/** `true` if there is more to read at once. */
 async function read(
   deps: ReadChainDeps,
   allowance: Address,
   watch: Watch,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   if (deps.clock.now() < watch.sweepAt) {
-    await catchUp(deps, allowance, signal);
-    return;
+    return (await catchUp(deps, allowance, signal)) === 'more';
   }
   const result = await sweep(deps, allowance, signal);
   if ('differences' in result && result.differences.length > 0) {
     deps.report({ kind: 'untrusted', allowance, differences: result.differences });
   }
   // After `changed` or `busy` the sweep is still due.
-  if (result.outcome === 'changed' || result.outcome === 'busy') return;
+  if (result.outcome === 'changed' || result.outcome === 'busy') return false;
   watch.sweepAt = deps.clock.now() + deps.settings.sweepEveryMs;
   if (result.outcome === 'trusted') watch.cursorLost = false;
+  return false;
 }
 
 /** A failing allowance waits longer each time, and the others are read as usual. */
@@ -78,13 +84,14 @@ async function visit(
   allowance: Address,
   watch: Watch,
   signal: AbortSignal,
-): Promise<void> {
-  if (deps.clock.now() < watch.retryAt) return;
+): Promise<boolean> {
+  if (deps.clock.now() < watch.retryAt) return false;
   try {
-    await read(deps, allowance, watch, signal);
+    const more = await read(deps, allowance, watch, signal);
     watch.failures = 0;
+    return more;
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     watch.failures += 1;
     if (error instanceof CursorLostError && !watch.cursorLost) {
       watch.cursorLost = true;
@@ -92,6 +99,7 @@ async function visit(
     }
     watch.retryAt = deps.clock.now() + backoff(deps.settings, watch.failures);
     deps.report({ kind: 'failed', allowance, error });
+    return false;
   }
 }
 
@@ -99,11 +107,12 @@ async function round(
   deps: ReadChainDeps,
   watches: Map<Address, Watch>,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   // A node can be swapped behind its address while we run.
   await checkCluster(deps, signal);
+  let more = false;
   for (const { address } of await deps.store.allowances()) {
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     const watch = watches.get(address) ?? {
       failures: 0,
       retryAt: 0,
@@ -111,7 +120,24 @@ async function round(
       cursorLost: false,
     };
     watches.set(address, watch);
-    await visit(deps, address, watch, signal);
+    if (await visit(deps, address, watch, signal)) more = true;
+  }
+  return more;
+}
+
+/**
+ * Asks only the database, so it also runs while the node fails. `reported` holds the match each
+ * allowance was last reported after, so one silence is reported once.
+ */
+async function reportStale(
+  deps: ReadChainDeps,
+  reported: Map<Address, number | null>,
+): Promise<void> {
+  for (const { address, matchedAt, ageMs, trackedAgeMs } of await deps.store.allowances()) {
+    const age = ageMs ?? trackedAgeMs;
+    if (age <= deps.settings.staleAfterMs || reported.get(address) === matchedAt) continue;
+    reported.set(address, matchedAt);
+    deps.report({ kind: 'stale', allowance: address, ageMs: age });
   }
 }
 
@@ -128,10 +154,12 @@ export async function readChain(deps: ReadChainDeps, signal: AbortSignal): Promi
     throw error;
   }
   const watches = new Map<Address, Watch>();
+  const reported = new Map<Address, number | null>();
   let failures = 0;
   while (!signal.aborted) {
+    let more = false;
     try {
-      await round(deps, watches, signal);
+      more = await round(deps, watches, signal);
       failures = 0;
     } catch (error) {
       if (signal.aborted) return;
@@ -139,6 +167,13 @@ export async function readChain(deps: ReadChainDeps, signal: AbortSignal): Promi
       failures += 1;
       deps.report({ kind: 'failed', allowance: null, error });
     }
-    await deps.clock.sleep(backoff(deps.settings, failures), signal);
+    if (signal.aborted) return;
+    try {
+      await reportStale(deps, reported);
+    } catch (error) {
+      deps.report({ kind: 'failed', allowance: null, error });
+    }
+    // A backlog is not left waiting; the zero still lets other work in.
+    await deps.clock.sleep(more ? 0 : backoff(deps.settings, failures), signal);
   }
 }
