@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.4.0](https://github.com/pandaa880/allowance-vault/compare/v0.3.0...v0.4.0) (2026-12-25)
+
+
+### Features
+
+* add claims to the vault program ([#53](https://github.com/pandaa880/allowance-vault/issues/53)) ([d6cb2cf](https://github.com/pandaa880/allowance-vault/commit/d6cb2cff7c7fb94c3de75c561ea0ccf8273f2baa))
+* add rule changes and pauses to the vault program ([#54](https://github.com/pandaa880/allowance-vault/issues/54)) ([ee69846](https://github.com/pandaa880/allowance-vault/commit/ee698463e54a23e04b9db35903519584271567d0))
+* add the TypeScript client and transaction landing ([#56](https://github.com/pandaa880/allowance-vault/issues/56)) ([af16c0c](https://github.com/pandaa880/allowance-vault/commit/af16c0c75f8d5fd55fd7bd8cfb7a055c5fbc3942))
+* add the vault program basics ([#52](https://github.com/pandaa880/allowance-vault/issues/52)) ([8db4a0e](https://github.com/pandaa880/allowance-vault/commit/8db4a0e0e3a46fd5acc23b6bc1be01ddd2250ada))
+* compare the chain, the ledger and the partner ([#64](https://github.com/pandaa880/allowance-vault/issues/64)) ([a03eb2f](https://github.com/pandaa880/allowance-vault/commit/a03eb2f36687addf82d35ced084bf04c87c7e58f))
+* let the mock partner capture claims on chain ([#60](https://github.com/pandaa880/allowance-vault/issues/60)) ([fd9944a](https://github.com/pandaa880/allowance-vault/commit/fd9944ab3318b405e25824f3dd0cc48a98a0d64a))
+* let the payout workflow pay claims on chain ([#61](https://github.com/pandaa880/allowance-vault/issues/61)) ([2e6a4b7](https://github.com/pandaa880/allowance-vault/commit/2e6a4b7173b37a9451a98f9e8ccd80cdb968e282))
+* read the vault's events from the chain ([#58](https://github.com/pandaa880/allowance-vault/issues/58)) ([1b9a76a](https://github.com/pandaa880/allowance-vault/commit/1b9a76a3485bfff7f495e6c2e9d23924f182a83a))
+* record a full run on devnet ([#66](https://github.com/pandaa880/allowance-vault/issues/66)) ([944adc4](https://github.com/pandaa880/allowance-vault/commit/944adc4b42ade0167d3b445e254eeedf97f38032))
+* start payouts from approved claims on chain ([#63](https://github.com/pandaa880/allowance-vault/issues/63)) ([e80e41b](https://github.com/pandaa880/allowance-vault/commit/e80e41bc51a92267f737566b564133ef7be3af73))
+* tell how fresh the chain reader's picture is ([#62](https://github.com/pandaa880/allowance-vault/issues/62)) ([8652132](https://github.com/pandaa880/allowance-vault/commit/8652132b24b4e3b67dc20b44c6bd0eb13ad6accc))
+
+
+### Bug Fixes
+
+* close the gaps left in the chain reader ([#59](https://github.com/pandaa880/allowance-vault/issues/59)) ([48bc599](https://github.com/pandaa880/allowance-vault/commit/48bc599d892d2c606dc0674ffac7ae3116329c3c))
+* name the allowance in the partner's receipt instructions ([#57](https://github.com/pandaa880/allowance-vault/issues/57)) ([44e952d](https://github.com/pandaa880/allowance-vault/commit/44e952deba50cea828a4085d7be1c1dafafb4759))
+
 ## [0.3.0](https://github.com/pandaa880/allowance-vault/compare/v0.2.0...v0.3.0) (2026-12-24)
 
 
