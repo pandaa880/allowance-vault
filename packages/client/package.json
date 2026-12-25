@@ -1,0 +1,29 @@
+{
+  "name": "@allowance-vault/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/in-memory-record-store.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p .",
+    "generate": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs scripts/generate.ts",
+    "check:idl": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ../payout-workflow/test/support/ts-resolve.mjs scripts/check-idl.ts",
+    "test:validator": "vitest run --config vitest.validator.config.ts"
+  },
+  "dependencies": {
+    "@solana/kit": "8.7.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@codama/nodes-from-anchor": "1.5.7",
+    "@codama/renderers-js": "2.9.1",
+    "@types/node": "24.19.3",
+    "codama": "1.11.1",
+    "fast-check": "4.11.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

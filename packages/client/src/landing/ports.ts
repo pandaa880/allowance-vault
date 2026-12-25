@@ -1,0 +1,79 @@
+// The narrow interfaces landing depends on (ADR 0017). Nothing here can sign.
+import type { Address, Base64EncodedWireTransaction, Blockhash, Signature } from '@solana/kit';
+
+/** What is stored before the first send; enough to resume after a crash. */
+export interface LandingRecord {
+  readonly signature: Signature;
+  readonly wireTransaction: Base64EncodedWireTransaction;
+  readonly lastValidBlockHeight: bigint;
+}
+
+export interface RecordStore {
+  /**
+   * Stores the record durably. `already_recorded` means an earlier run stored this signature, so
+   * the bytes may have been sent before. Rejects if the record could not be stored.
+   */
+  save(record: LandingRecord): Promise<'saved' | 'already_recorded'>;
+}
+
+export type SendResult =
+  | { readonly kind: 'sent' }
+  /** The node's simulation refused it, so this call broadcast nothing. */
+  | { readonly kind: 'refused'; readonly error: unknown; readonly alreadyProcessed: boolean };
+
+export interface SignatureStatus {
+  readonly slot: bigint;
+  readonly confirmationStatus: 'processed' | 'confirmed' | 'finalized' | null;
+  /** The transaction's error, or `null` if it succeeded. */
+  readonly error: unknown;
+}
+
+export interface SignatureLookup {
+  /** The slot the node answered from. */
+  readonly contextSlot: bigint;
+  readonly status: SignatureStatus | null;
+}
+
+export interface FinalizedHeight {
+  readonly slot: bigint;
+  readonly blockHeight: bigint;
+}
+
+/** The only calls landing makes. A rejected promise means the node gave no answer. */
+export interface LandingRpc {
+  sendTransaction(wire: Base64EncodedWireTransaction, signal?: AbortSignal): Promise<SendResult>;
+  getSignatureStatus(
+    signature: Signature,
+    options: { readonly searchHistory: boolean },
+    signal?: AbortSignal,
+  ): Promise<SignatureLookup>;
+  getFinalizedHeight(signal?: AbortSignal): Promise<FinalizedHeight>;
+}
+
+export interface Simulation {
+  readonly unitsConsumed: bigint | undefined;
+  readonly error: unknown;
+  readonly logs: ReadonlyArray<string>;
+}
+
+export interface BlockhashLifetime {
+  readonly blockhash: Blockhash;
+  readonly lastValidBlockHeight: bigint;
+}
+
+/** The only calls preparing a transaction makes. */
+export interface PrepareRpc {
+  simulate(wire: Base64EncodedWireTransaction, signal?: AbortSignal): Promise<Simulation>;
+  getRecentPriorityFees(
+    writableAccounts: ReadonlyArray<Address>,
+    signal?: AbortSignal,
+  ): Promise<ReadonlyArray<bigint>>;
+  getLatestBlockhash(signal?: AbortSignal): Promise<BlockhashLifetime>;
+}
+
+export interface Clock {
+  /** Milliseconds; only differences are used. */
+  now(): number;
+  /** Resolves early, without failing, when the signal aborts. */
+  sleep(milliseconds: number, signal?: AbortSignal): Promise<void>;
+}
