@@ -38,6 +38,11 @@ import { PgDetailsStore } from '../../src/infrastructure/pg/pg-details-store.js'
 import { freePort, startScript, until, USDC, type Child } from '../validator/world.js';
 
 const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+/** Mainnet and testnet: refused also behind a tunnel that makes them look local. */
+const FORBIDDEN = new Set([
+  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
+]);
 const MINUTE = 60_000;
 const SOL = 1_000_000_000n;
 /** The reader wants a transaction this many slots old before it trusts the node's history. */
@@ -63,24 +68,39 @@ function setting(name: string): string {
   return value;
 }
 
+/** An error may quote the RPC URL, which can carry an API key. Only the text around it is shown. */
+process.on('uncaughtException', (error) => {
+  const secrets = [process.env['RPC_URL'], URL.parse(process.env['RPC_URL'] ?? '')?.search];
+  const shown = secrets.reduce<string>(
+    (text, secret) => (secret ? text.replaceAll(secret, '<hidden>') : text),
+    error.stack ?? error.message,
+  );
+  process.stderr.write(`${shown}\n`);
+  process.exit(1);
+});
+
 const rpcUrl = setting('RPC_URL');
 const keysDir = setting('KEYS_DIR');
 const keyPath = (name: string) => join(keysDir, `${name}.json`);
-const key = async (name: string) =>
-  createKeyPairSignerFromBytes(
-    Uint8Array.from(
-      z
-        .array(z.number())
-        .length(64)
-        .parse(JSON.parse(await readFile(keyPath(name), 'utf8'))),
-    ),
-  );
+async function key(name: string) {
+  try {
+    const bytes: unknown = JSON.parse(await readFile(keyPath(name), 'utf8'));
+    const key = z.array(z.number()).length(64).parse(bytes);
+    return await createKeyPairSignerFromBytes(Uint8Array.from(key));
+  } catch {
+    // The reason is dropped: it may quote the file.
+    throw new Error(`the key ${name} is missing or not usable`);
+  }
+}
 
 const rpc = createSolanaRpc(rpcUrl);
 const cluster = vault.createClusterRpc(rpc);
 const genesisHash = await rpc.getGenesisHash().send();
 const local = ['127.0.0.1', 'localhost'].includes(new URL(rpcUrl).hostname);
-ok(local || genesisHash === DEVNET, 'only devnet or a validator on this machine');
+ok(
+  genesisHash === DEVNET || (local && !FORBIDDEN.has(genesisHash)),
+  'only devnet or a validator on this machine',
+);
 
 const [deployer, sender, spender, guardian, partner, relayer, pauseAuthority, mint] =
   await Promise.all([
@@ -320,6 +340,7 @@ async function main(): Promise<void> {
 
   const from = Date.now();
   const details = new PgDetailsStore(database.pool);
+  const partnerBefore = await tokens(allowance.partner.destination);
   const paid = await request(
     allowance,
     0n,
@@ -362,6 +383,7 @@ async function main(): Promise<void> {
     },
     10 * MINUTE,
   );
+  equal((await tokens(allowance.partner.destination)) - partnerBefore, PARTNER_CLAIM);
   say(
     '4. The partner collected the USDC on chain, waited until that was final, paid the simulated',
   );
@@ -390,6 +412,7 @@ async function main(): Promise<void> {
   say('7. The chain, the ledger and the partner agreed, and the claim was settled. The wallet');
   say('   payment has no partner, so it was only counted.');
   say(`\nProgram: \`${program}\` on ${local ? 'a local validator' : 'devnet'}.`);
+  if (local) return;
   await writeFile(
     keyPath('last-run'),
     JSON.stringify({ allowance: allowance.address, partnerClaim: paid.claim, mint: mint.address }),

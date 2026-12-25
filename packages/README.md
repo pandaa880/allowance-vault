@@ -283,6 +283,7 @@ after the work under way.
 `pnpm --filter @allowance-vault/vault-service devnet` writes `docs/devnet-run.md`, if every check
 holds. It refuses any cluster but devnet or a validator on this machine, and takes about 20 minutes.
 
+- On a local validator it checks everything and writes no page. Each run mints another 600 test USDC.
 - The program must be deployed at its address, with `deployer.json` as its upgrade authority.
 - `RPC_URL`: a node that keeps its history.
 - `KEYS_DIR`: a folder outside the repo with devnet-only keys: `deployer`, `sender`, `spender`,

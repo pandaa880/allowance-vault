@@ -207,7 +207,7 @@ The rules now live in a Solana program, so our servers cannot move money past th
 flowchart LR
   F[Family asks] --> C{Program: cap, route, threshold}
   C -- above the threshold --> G[Guardian approves] --> A[Approved claim]
-  C -- below --> A
+  C -- up to it --> A
   C -- wallet route --> W[USDC to the family wallet]
   A --> R[Chain reader: finalized events only] --> P[PayoutWorkflow]
   P --> K[Partner collects the USDC on chain, then pays INR]
@@ -220,7 +220,7 @@ flowchart LR
 - **No SOL needed.** A relayer pays the family's fees. It cannot change what they signed.
 - **USDC first, INR second** ([ADR 0018](docs/adr/0018-chain-events-and-payout-start.md)). The
   partner collects the USDC on chain and waits until that is final before it pays. If the payout
-  fails, the USDC goes back to the vault.
+  fails, the partner sends the USDC back to the vault.
 - **Three records, one report** ([ADR 0019](docs/adr/0019-three-way-reconciliation.md)).
   `pnpm reconcile --chain` compares the chain, the ledger and the partner's statement. A claim is
   settled only when all three agree.
@@ -234,7 +234,8 @@ straight to a wallet, and a clean report.
 **What is not proven or not safe yet:**
 - **A stolen sender key wins in the end.** The guardian cannot cancel their own removal, so after
   about eight days a patient thief can take over. The app must warn the sender loudly.
-- **On devnet one key can upgrade the program.** For real money that must be a multisig.
+- **On devnet one key can upgrade the program.** For real money that must be a multisig. The
+  deployed program is the normal build, not the `demo` one with short waits.
 - **One RPC node is trusted.** A node that lies consistently is not noticed.
 - **Payee details are stored unencrypted,** and nothing deletes them yet. Use invented ones.
 - **The automatic expiry of a claim** takes 24 hours and is tested only with a moved clock.

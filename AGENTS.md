@@ -124,7 +124,8 @@ as decisions.
 programs/allowance-vault/   Anchor program (slice 3, built). tests/ = Rust LiteSVM tests.
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
-                            reconciliation (slice 2, built); client (slice 3); ui (slice 4).
+                            reconciliation (slice 2, built); agent (slice 2b, built);
+                            client, vault-service (slice 3, built); ui (slice 4).
                             See packages/README.md.
 docs/                       design docs, ADRs, threat model, invariants.
 .github/workflows/ci.yml    TypeScript gates with Postgres; Rust fmt + clippy (library only).
