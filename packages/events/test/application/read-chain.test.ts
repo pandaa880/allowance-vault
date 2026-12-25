@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OLD_TRANSACTION_MIN_AGE_SLOTS } from '../../src/application/cluster.js';
+import { readChain, type ReadChainDeps, type Report } from '../../src/application/read-chain.js';
+import { createTestDatabase, type TestDatabase } from '../support/database.js';
+import { wrapEvent } from '../support/event-bytes.js';
+import { PROGRAM } from '../support/fake-chain.js';
+import { FakeVault } from '../support/fake-vault.js';
+import { newWorld, storedNames, trusted, type World } from '../support/world.js';
+
+const databases: TestDatabase[] = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(databases.splice(0).map((d) => d.drop()));
+});
+
+const SETTINGS = { pollMs: 1_000, sweepEveryMs: 10_000, maxBackoffMs: 8_000 };
+
+async function setup() {
+  const database = await createTestDatabase();
+  databases.push(database);
+  const w = await newWorld(database.pool);
+  const old = w.chain.unrelated();
+  w.chain.advance(OLD_TRANSACTION_MIN_AGE_SLOTS);
+  w.world.create();
+  w.world.fund(5n);
+  return { w, old };
+}
+
+/** Runs rounds on a clock that only moves when the reader sleeps. */
+async function rounds(
+  w: World,
+  old: string,
+  count: number,
+  onSleep: (round: number) => void | Promise<void> = () => undefined,
+) {
+  const stop = new AbortController();
+  const slept: number[] = [];
+  const reports: Report[] = [];
+  let now = 0;
+  const deps: ReadChainDeps = {
+    ...w.deps,
+    config: {
+      ...w.deps.config,
+      oldTransaction: w.chain.transactions.find((tx) => tx.signature === old)?.signature,
+    },
+    settings: SETTINGS,
+    clock: {
+      now: () => now,
+      async sleep(milliseconds) {
+        slept.push(milliseconds);
+        now += milliseconds;
+        await onSleep(slept.length);
+        if (slept.length >= count) stop.abort();
+      },
+    },
+    report: (report) => reports.push(report),
+  };
+  await readChain(deps, stop.signal);
+  return { slept, reports, deps };
+}
+
+const calls = (w: World, method: string) => w.node.calls.filter((c) => c.method === method).length;
+
+describe('reading the chain', () => {
+  it('reads every tracked allowance, sweeps every so often, and stops when told', async () => {
+    const { w, old } = await setup();
+
+    const { slept } = await rounds(w, old.signature, 21);
+
+    expect(slept).toEqual(Array<number>(21).fill(1_000));
+    expect(await storedNames(w)).toEqual(['AllowanceCreated', 'Funded']);
+    expect(await trusted(w)).toBe(true);
+    // Sweeps at 0 s, 10 s and 20 s, each reading the accounts three times.
+    expect(calls(w, 'getMultipleAccounts')).toBe(9);
+  });
+
+  it('goes on with the others when one allowance keeps failing, and backs that one off', async () => {
+    const { w, old } = await setup();
+    const bad = await FakeVault.open(w.chain);
+    await w.store.add(bad.address);
+    bad.create();
+    w.chain.send([bad.address], [[{ programId: PROGRAM, data: wrapEvent([1, 2, 3]) }]]);
+
+    const { reports } = await rounds(w, old.signature, 30, (round) => {
+      if (round === 2) w.world.fund(1n);
+    });
+
+    expect(await storedNames(w)).toEqual(['AllowanceCreated', 'Funded', 'Funded']);
+    const failed = reports.filter((r) => r.kind === 'failed');
+    expect(failed.every((r) => r.allowance === bad.address)).toBe(true);
+    // Tries at 0, 2, 6, 14 and 22 s: far fewer tries than the thirty rounds.
+    expect(failed.length).toBe(5);
+  });
+
+  it('backs off while the node is down and carries on after', async () => {
+    const { w, old } = await setup();
+    let down = false;
+    w.node.before = () => {
+      if (down) throw new Error('the node is down');
+    };
+
+    const { slept, reports } = await rounds(w, old.signature, 8, (round) => {
+      down = round < 5;
+      if (round === 5) w.world.fund(1n);
+    });
+
+    expect(slept).toEqual([1_000, 2_000, 4_000, 8_000, 8_000, 1_000, 1_000, 1_000]);
+    expect(reports.length).toBeGreaterThan(0);
+    expect(await storedNames(w)).toEqual(['AllowanceCreated', 'Funded', 'Funded']);
+  });
+
+  it('reports an allowance it distrusts', async () => {
+    const { w, old } = await setup();
+    const [first, second] = w.chain.transactions.slice(-2);
+    if (first === undefined || second === undefined) throw new Error('no history');
+    w.node.hidden.add(second.signature);
+
+    const { reports } = await rounds(w, old.signature, 1);
+
+    expect(reports).toContainEqual(
+      expect.objectContaining({ kind: 'untrusted', allowance: w.world.address }),
+    );
+  });
+
+  it('refuses to start on a node it cannot accept', async () => {
+    const { w, old } = await setup();
+    w.node.hidden.add(old.signature);
+
+    await expect(rounds(w, old.signature, 1)).rejects.toThrow(
+      expect.objectContaining({ name: 'NodeRefusedError' }),
+    );
+    expect(await storedNames(w)).toEqual([]);
+  });
+
+  it('stops for good when the node turns out to be of another cluster', async () => {
+    const { w, old } = await setup();
+
+    await expect(
+      rounds(w, old.signature, 5, () => {
+        w.node.genesis = w.world.other;
+      }),
+    ).rejects.toThrow(expect.objectContaining({ name: 'NodeRefusedError' }));
+  });
+
+  it('stops in the middle of a round', async () => {
+    const { w, old } = await setup();
+    const stop = new AbortController();
+    w.node.before = (call) => {
+      if (call.method === 'getTransaction' && call.params[0] !== old.signature) stop.abort();
+    };
+    const reports: Report[] = [];
+
+    await readChain(
+      {
+        ...w.deps,
+        config: { ...w.deps.config, oldTransaction: old.signature },
+        settings: SETTINGS,
+        clock: { now: () => 0, sleep: async () => undefined },
+        report: (report) => reports.push(report),
+      },
+      stop.signal,
+    );
+
+    expect(reports).toEqual([]);
+  });
+});
