@@ -17,6 +17,7 @@ import {
   type PartnerAnswer,
   type PayoutClaim,
 } from '../domain/payout.js';
+import { ledgerClaimId } from './chain-claim.js';
 import type { ChainClaims, ClaimDetails } from './ports.js';
 
 const inputFailure = (reason: string): ApplicationFailure =>
@@ -24,8 +25,12 @@ const inputFailure = (reason: string): ApplicationFailure =>
 
 export function createChainActivities({ chainClaims }: { readonly chainClaims?: ChainClaims }) {
   return {
-    chainEnding: async (claimAddress: string): Promise<ChainEnding | null> => {
+    /** `claimId` is given where money is booked under it: the two must be one claim. */
+    chainEnding: async (claimAddress: string, claimId?: string): Promise<ChainEnding | null> => {
       if (!chainClaims) throw inputFailure('chain mode needs the chainClaims port');
+      if (claimId !== undefined && ledgerClaimId(claimAddress) !== claimId.toLowerCase()) {
+        throw inputFailure('the claim id is not the one of the claim address');
+      }
       return chainClaims.ending(claimAddress);
     },
   };

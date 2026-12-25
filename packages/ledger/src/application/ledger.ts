@@ -544,6 +544,10 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     const { scope, currency, total } = cmd;
     // Locked before the read, so two raises cannot both add to the same figure.
     await tx.lockScopes([scope]);
+    // Posting would refuse it too, but nothing is posted at or below what is funded.
+    if (await tx.holdsOtherCurrency(scope, currency)) {
+      throw new CurrencyMismatch(currency, `scope ${scope} already holds another currency`);
+    }
     const { authorized } = summarize(await tx.scopeTotals(scope));
     if (total <= authorized) return { status: 'unchanged' };
     const idempotencyKey = `raise:${scope}:${total}`;

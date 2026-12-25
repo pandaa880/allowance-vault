@@ -158,7 +158,8 @@ export async function payoutWorkflow(input: PayoutWorkflowInput): Promise<Payout
   assertClaimAddress(chain?.claimAddress);
   const run = startRun(claim, resolved.timing, chain?.claimAddress);
 
-  await run.ledger.openClaim(claim);
+  // Passed on only in chain mode, so that other runs schedule exactly what they always did.
+  await run.ledger.openClaim(claim, ...(chain ? [chain] : []));
   const before = await run.ledger.claimStatus(claim.claimId);
   // A claim left `fx_hold` by an earlier run has no one waiting on it: a human decides.
   if (alreadyHandled(before) || before.state === 'fx_hold') {
@@ -711,7 +712,8 @@ async function awaitRefund(
   claimAddress: string,
   timing: PayoutTiming,
 ): Promise<void> {
-  const chainEnding = watchChain(claimAddress, timing);
+  // The id goes along, so that a wrong pair fails at the first look, not after the refund.
+  const chainEnding = watchChain(claimAddress, timing, claimId);
   const alertAt = Date.now() + timing.notFoundWindowMs;
   let alerted = false;
   for (let attempt = 0; (await chainEnding()) !== 'refunded'; attempt += 1) {
@@ -739,12 +741,12 @@ export async function reversalWorkflow(input: ReversalWorkflowInput): Promise<vo
   // the refund. Past the window it warns once and keeps waiting.
   const alertAt = Date.now() + resolved.timing.notFoundWindowMs;
   let alerted = false;
+  const reference: [string?] = chain ? [chain.claimAddress] : [];
   for (let attempt = 0; ; attempt += 1) {
-    const outcome = await activities.reverseClaim({
-      claimId,
-      partnerPayoutId: payoutId,
-      adjustmentReason: reason,
-    });
+    const outcome = await activities.reverseClaim(
+      { claimId, partnerPayoutId: payoutId, adjustmentReason: reason },
+      ...reference,
+    );
     if (outcome.ok) return;
 
     // Anything but "not booked yet" (a different payout id, a failed payout) can never succeed.

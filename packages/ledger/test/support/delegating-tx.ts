@@ -6,6 +6,7 @@ import type {
 } from '../../src/application/ports.js';
 import type { ClaimRecord, ClaimTransitionRow } from '../../src/domain/claims.js';
 import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../src/domain/fx.js';
+import type { Currency } from '../../src/domain/journal.js';
 
 /** A transaction that behaves like `inner`; subclass it to change one method. */
 export class DelegatingTx implements LedgerTx {
@@ -17,6 +18,8 @@ export class DelegatingTx implements LedgerTx {
   insertTransaction(txn: NewTransaction): Promise<void> {
     return this.inner.insertTransaction(txn);
   }
+  holdsOtherCurrency = (scope: string, currency: Currency) =>
+    this.inner.holdsOtherCurrency(scope, currency);
   scopeTotals(scope: string): ReturnType<LedgerTx['scopeTotals']> {
     return this.inner.scopeTotals(scope);
   }

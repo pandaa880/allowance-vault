@@ -5,8 +5,11 @@ import {
   CLAIM_DISCRIMINATOR,
   getAllowanceDecoder,
   getClaimDecoder,
+  getRouteDecoder,
+  ROUTE_DISCRIMINATOR,
   type Allowance,
   type Claim,
+  type Route,
 } from '@allowance-vault/client';
 import { containsBytes, type Decoder, type ReadonlyUint8Array } from '@solana/kit';
 import type { RawAccount } from './ports.js';
@@ -36,3 +39,6 @@ export const decodeAllowance = (account: RawAccount): Decoded<Allowance> =>
 
 export const decodeClaim = (account: RawAccount): Decoded<Claim> =>
   decodeOurs(account, CLAIM_DISCRIMINATOR, getClaimDecoder());
+
+export const decodeRoute = (account: RawAccount): Decoded<Route> =>
+  decodeOurs(account, ROUTE_DISCRIMINATOR, getRouteDecoder());

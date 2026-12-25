@@ -12,14 +12,16 @@ export const isFinalFailure = (error: ActivityFailure): boolean =>
  * Asks how the claim ended. One attempt: a chain that cannot be read says nothing (null), and the
  * caller's own loop asks again, so the partner is not left unasked meanwhile.
  */
-export function watchChain(claimAddress: string, timing: PayoutTiming) {
+export function watchChain(claimAddress: string, timing: PayoutTiming, claimId?: string) {
   const { chainEnding } = proxyActivities<ChainActivities>({
     startToCloseTimeout: timing.submitTimeoutMs,
     retry: { maximumAttempts: 1 },
   });
+  // Passed only when given, so that other runs schedule exactly what they always did.
+  const reference: [string?] = claimId === undefined ? [] : [claimId];
   return async (): Promise<ChainEnding | null> => {
     try {
-      const ending = await chainEnding(claimAddress);
+      const ending = await chainEnding(claimAddress, ...reference);
       return isChainEnding(ending) ? ending : null;
     } catch (error) {
       if (!(error instanceof ActivityFailure) || isFinalFailure(error)) throw error;

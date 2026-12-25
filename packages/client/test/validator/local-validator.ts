@@ -82,6 +82,7 @@ async function stopChild(child: ChildProcess): Promise<void> {
 export async function startValidator(
   programId: Address,
   upgradeAuthority: Address,
+  extraArgs: ReadonlyArray<string> = [],
 ): Promise<LocalValidator> {
   if (!existsSync(PROGRAM_BINARY)) throw new Error(`run \`anchor build\`: no ${PROGRAM_BINARY}`);
   const home = await mkdtemp(join(tmpdir(), 'vault-validator-'));
@@ -98,7 +99,7 @@ export async function startValidator(
     ['--dynamic-port-range', `${base + 10}-${base + PORTS_NEEDED}`],
     ['--upgradeable-program', programId, PROGRAM_BINARY, upgradeAuthority],
   ].flat();
-  const child = spawn('solana-test-validator', [...args, '--quiet'], {
+  const child = spawn('solana-test-validator', [...args, ...extraArgs, '--quiet'], {
     cwd: home,
     env: { ...process.env, HOME: home },
     stdio: 'ignore',

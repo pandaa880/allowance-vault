@@ -220,3 +220,39 @@ describe('the event store', () => {
     expect(listed).toHaveLength(ALLOWANCE_EVENT_NAMES.length);
   });
 });
+
+describe('claimEvents', () => {
+  it('returns the events that name the claim, of any allowance, oldest first', async () => {
+    const first = await tracked();
+    const other = await tracked();
+    const [wanted] = first.events('ClaimRequested', 7n);
+    const claim = wanted && 'claim' in wanted.body.data ? wanted.body.data.claim : newAddress();
+    // Another allowance's event that names the same claim, at an earlier slot.
+    const theirs = decodeEvents(
+      {
+        signature: newSignature(),
+        slot: 5n,
+        failed: false,
+        inner: [
+          {
+            outerIndex: 0,
+            instructions: [
+              { programId: PROGRAM, data: eventData(other.allowance, claim, 'ClaimRequested') },
+            ],
+          },
+        ],
+      },
+      PROGRAM,
+    );
+    await first.commit(7n, first.events('ClaimRequested', 7n));
+    await other.commit(5n, theirs);
+
+    const found = await store.claimEvents(claim);
+
+    expect(found.map((e) => [e.allowance, e.slot])).toEqual([
+      [other.allowance, 5n],
+      [first.allowance, 7n],
+    ]);
+    expect(await store.claimEvents(newAddress())).toEqual([]);
+  });
+});

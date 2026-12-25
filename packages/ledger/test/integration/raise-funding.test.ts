@@ -3,7 +3,13 @@ import * as fc from 'fast-check';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InvalidRequest } from '../../src/domain/errors.js';
-import { createPgLedger, createPgPool, migrate, type Ledger } from '../../src/index.js';
+import {
+  createPgLedger,
+  createPgLedgerReader,
+  createPgPool,
+  migrate,
+  type Ledger,
+} from '../../src/index.js';
 import { databaseUrl } from '../support/db.js';
 
 let pool: Pool;
@@ -44,6 +50,18 @@ describe('raiseFunding', () => {
 
     await raise(scope, 800n);
     expect(await funded(scope)).toBe(800n);
+  });
+
+  it('tells how much of a claim is still set aside', async () => {
+    const scope = newScope();
+    await raise(scope, 500n);
+    const held = createPgLedgerReader(pool);
+    const claim = await reservedClaim(scope, 120n);
+
+    expect(await held.claimReserve(claim.claimId)).toBe(120n);
+    await ledger.releaseClaim({ ...claim, idempotencyKey: randomUUID() });
+    expect(await held.claimReserve(claim.claimId)).toBe(0n);
+    expect(await held.claimReserve(randomUUID())).toBe(0n);
   });
 
   it('counts funding made under another key', async () => {
@@ -98,6 +116,20 @@ describe('raiseFunding', () => {
       ok: false,
       error: { kind: 'CurrencyMismatch', currency: 'INR' },
     });
+  });
+
+  it.each([
+    ['equal to', 10n],
+    ['lower than', 4n],
+  ])('refuses another currency with a total %s what is funded', async (_how, total) => {
+    const scope = newScope();
+    await raise(scope, 10n);
+
+    expect(await ledger.raiseFunding({ scope, currency: 'INR', total })).toEqual({
+      ok: false,
+      error: { kind: 'CurrencyMismatch', currency: 'INR' },
+    });
+    expect(await funded(scope)).toBe(10n);
   });
 
   it.each([0n, -1n, 2n ** 63n])('rejects a total of %s', async (total) => {

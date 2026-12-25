@@ -161,6 +161,12 @@ export class PgEventStore implements EventStore {
     return this.#with((client) => readEvents(client, allowance));
   }
 
+  /** Every stored event that names the claim, whichever allowance it is of. */
+  async claimEvents(claim: Address): Promise<ChainEvent[]> {
+    const rows = await this.#rows(chainQueries.selectClaimEvents, [claim]);
+    return eventRows.parse(rows).map(toEvent);
+  }
+
   async oldestTransaction(): Promise<Cursor | null> {
     const [row] = cursorRows.parse(await this.#rows(chainQueries.oldestEvent));
     return row ?? null;

@@ -44,6 +44,8 @@ export interface ReadChainDeps extends ReaderDeps {
   readonly settings: ReadChainSettings;
   readonly clock: ReaderClock;
   report(report: Report): void;
+  /** Called after each round, whether or not it found anything. */
+  onRound?: () => void;
 }
 
 interface Watch {
@@ -168,6 +170,7 @@ export async function readChain(deps: ReadChainDeps, signal: AbortSignal): Promi
       deps.report({ kind: 'failed', allowance: null, error });
     }
     if (signal.aborted) return;
+    deps.onRound?.();
     try {
       await reportStale(deps, reported);
     } catch (error) {

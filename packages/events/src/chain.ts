@@ -1,5 +1,6 @@
 // Reading the chain (ADR 0018, part A). Its own entry point, so that importers of the event source
 // do not load Postgres and the Solana client.
+export { decodeRoute, type Decoded } from './application/accounts.js';
 export { catchUp } from './application/catch-up.js';
 export { checkNode, OLD_TRANSACTION_MIN_AGE_SLOTS } from './application/cluster.js';
 export type * from './application/ports.js';
