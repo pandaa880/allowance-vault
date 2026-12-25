@@ -6,7 +6,10 @@ use allowance_vault::{
     Change, ChangeKind, LimitsChange, RouteKind, TightenArgs, CLAIM_LIFETIME_SECONDS,
     CLOSE_DELAY_SECONDS, LONG_DELAY_SECONDS, UNDO_WINDOW_SECONDS,
 };
-use anchor_lang::{prelude::Pubkey, solana_program::instruction::Instruction};
+use anchor_lang::{
+    prelude::Pubkey,
+    solana_program::{instruction::Instruction, system_instruction},
+};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -28,6 +31,9 @@ pub struct Cast {
     pub relayer: Keypair,
 }
 
+/// The queued route's and the added routes' numbers start here.
+pub const INITIAL_ROUTES: usize = 3;
+
 /// A step resolved against the state, ready to send.
 pub struct Resolved {
     pub target: usize,
@@ -35,8 +41,8 @@ pub struct Resolved {
     pub signer: Pubkey,
     /// Absent for steps that only move the clock or mint.
     pub instruction: Option<Instruction>,
-    /// An account was replaced with the other allowance's.
-    pub tampered: bool,
+    /// The accounts that were put in place of the right ones, if any was.
+    pub swapped: Option<AccountSwap>,
 }
 
 pub struct Harness {
@@ -46,6 +52,10 @@ pub struct Harness {
     pub model: Model,
     /// Every token account that can hold the mint.
     pub token_accounts: Vec<Pubkey>,
+    /// A second mint that looks like the first.
+    pub other_mint: Pubkey,
+    /// Every signing key's token account of the other mint.
+    pub other_mint_accounts: Vec<Pubkey>,
 }
 
 impl Harness {
@@ -58,6 +68,8 @@ impl Harness {
             pause_authority,
             relayer: world.funded_keypair(),
         };
+        let other_mint = world.create_mint(TOKEN, 6);
+        let mut other_mint_accounts = Vec::new();
         let mut token_accounts = Vec::new();
         for owner in signing_keys(&parties, &cast).iter().map(|k| k.pubkey()) {
             world.airdrop(owner);
@@ -65,8 +77,15 @@ impl Harness {
             let mint = world.mint;
             world.mint_to(mint, account, PURSE);
             token_accounts.push(account);
+            // Funded too, so that only the program's mint checks stand in the way.
+            let other = world.create_ata(owner, other_mint);
+            world.mint_to(other_mint, other, PURSE);
+            other_mint_accounts.push(other);
         }
         for p in &parties {
+            for own in [p.f.allowance, p.f.reserve, change_address(p.f.allowance)] {
+                token_accounts.push(ensure_ata(&mut world, own));
+            }
             token_accounts.push(ensure_ata(&mut world, p.f.wallet));
             token_accounts.push(world.destination_of(p, WALLET));
             token_accounts.push(p.f.vault);
@@ -78,6 +97,8 @@ impl Harness {
             cast,
             model,
             token_accounts,
+            other_mint,
+            other_mint_accounts,
         }
     }
 
@@ -104,16 +125,18 @@ impl Harness {
             }
         };
         let mut instruction = self.instruction(target, intent, signer);
-        let tampered = match (step.foreign, instruction.as_mut()) {
-            (Some(pick), Some(ix)) => self.tamper(ix, target, intent, signer, pick),
-            _ => false,
-        };
+        let swapped = step.swap.filter(|&swap| {
+            instruction.as_mut().is_some_and(|ix| match swap {
+                AccountSwap::Foreign(pick) => self.tamper(ix, target, intent, signer, pick),
+                AccountSwap::WrongMint => self.use_other_mint(ix, intent, signer),
+            })
+        });
         Resolved {
             target,
             intent,
             signer,
             instruction,
-            tampered,
+            swapped,
         }
     }
 
@@ -125,7 +148,7 @@ impl Harness {
             intent,
             signer,
             instruction: self.instruction(x, intent, signer),
-            tampered: false,
+            swapped: None,
         }
     }
 
@@ -161,6 +184,10 @@ impl Harness {
         signer: Pubkey,
         pick: u8,
     ) -> bool {
+        // A system transfer to the other reserve is only a different, valid transfer.
+        if matches!(intent, Intent::FundRent(_)) {
+            return false;
+        }
         let other = self
             .instruction(1 - target, intent, signer)
             .expect("the same kind of step");
@@ -178,6 +205,24 @@ impl Harness {
         }
         let i = foreign[usize::from(pick) % foreign.len()];
         ix.accounts[i].pubkey = other.accounts[i].pubkey;
+        true
+    }
+
+    /// Puts the other mint where the instruction names the mint. False if it names none.
+    fn use_other_mint(&self, ix: &mut Instruction, intent: Intent, signer: Pubkey) -> bool {
+        let mint = self.world.mint;
+        let pays = matches!(intent, Intent::Fund(_) | Intent::Refund(_));
+        let source = pays.then(|| ata(signer, mint));
+        if !ix.accounts.iter().any(|meta| meta.pubkey == mint) {
+            return false;
+        }
+        for meta in &mut ix.accounts {
+            if meta.pubkey == mint {
+                meta.pubkey = self.other_mint;
+            } else if Some(meta.pubkey) == source {
+                meta.pubkey = ata(signer, self.other_mint);
+            }
+        }
         true
     }
 
@@ -222,6 +267,7 @@ impl Harness {
         match *act {
             Act::Fund(amount) => Intent::Fund(self.amount(x, amount)),
             Act::DirectTransfer(n) => Intent::DirectTransfer(small(n)),
+            Act::FundRent(amount) => Intent::FundRent(self.rent_amount(amount)),
             Act::AddRoute {
                 kind,
                 payee,
@@ -231,15 +277,17 @@ impl Harness {
                 route,
                 amount,
                 number_off,
+                biller,
                 ..
             } => Intent::Request {
-                route: usize::from(route) % allowance.routes.len(),
+                route: route_index(allowance, route),
                 amount: self.amount(x, amount),
                 number: allowance.claims.len() as u64 + u64::from(number_off),
+                biller: [biller; 32],
             },
-            Act::Approve { claim, wrong_term } => Intent::Approve {
+            Act::Approve { claim, wrong } => Intent::Approve {
                 claim: claim_index(allowance, claim),
-                terms_match: wrong_term == 0,
+                wrong,
             },
             Act::Reject(claim) => Intent::Reject(claim_index(allowance, claim)),
             Act::Cancel(claim) => Intent::Cancel(claim_index(allowance, claim)),
@@ -275,9 +323,7 @@ impl Harness {
                 pause,
                 revoke_spender: revoke,
             }),
-            Act::DisableRoute(route) => {
-                Intent::DisableRoute(usize::from(route) % allowance.routes.len())
-            }
+            Act::DisableRoute(route) => Intent::DisableRoute(route_index(allowance, route)),
             Act::QueueLimits {
                 cap,
                 threshold,
@@ -351,6 +397,16 @@ impl Harness {
             Candidate::Sender => p.f.sender.pubkey(),
             Candidate::Spare => self.cast.spare.pubkey(),
             Candidate::Stranger => self.cast.stranger.pubkey(),
+            Candidate::Default => Pubkey::default(),
+        }
+    }
+
+    fn rent_amount(&self, pick: RentAmount) -> u64 {
+        let rents = self.model.rents;
+        match pick {
+            RentAmount::Dust(n) => u64::from(n) + 1,
+            RentAmount::Claim => rents.claim,
+            RentAmount::Plenty(n) => rents.empty + u64::from(n) * 1_000,
         }
     }
 
@@ -360,11 +416,14 @@ impl Harness {
             WalletPick::Spare => self.cast.spare.pubkey(),
             WalletPick::Stranger => self.cast.stranger.pubkey(),
             WalletPick::OwnReserve => self.parties[x].f.reserve,
+            WalletPick::OwnAllowance => self.parties[x].f.allowance,
+            WalletPick::OwnVault => self.parties[x].f.vault,
+            WalletPick::OwnChange => change_address(self.parties[x].f.allowance),
+            WalletPick::Default => Pubkey::default(),
         }
     }
 
-    /// `attester` false gets the attester wrong: absent on a partner route, present on a wallet one.
-    fn new_route(&self, x: usize, kind: u8, payee: Payee, attester: bool) -> NewRoute {
+    fn new_route(&self, x: usize, kind: u8, payee: Payee, attester: AttesterPick) -> NewRoute {
         let p = &self.parties[x];
         let mint = self.world.mint;
         let kind = [
@@ -385,11 +444,31 @@ impl Harness {
                 self.cast.stranger.pubkey(),
             ),
             Payee::OwnVault => (p.f.vault, p.attester.pubkey()),
+            Payee::OwnedBy(own) => (ata(self.own_address(x, own), mint), p.attester.pubkey()),
+            Payee::OtherMint => (
+                ata(p.attester.pubkey(), self.other_mint),
+                p.attester.pubkey(),
+            ),
+            Payee::NotAToken => (p.attester.pubkey(), p.attester.pubkey()),
+        };
+        let attester = match attester {
+            AttesterPick::AsTheKindNeeds => kind.is_partner().then_some(key),
+            AttesterPick::TheOtherWayRound => (!kind.is_partner()).then_some(key),
+            AttesterPick::Default => Some(Pubkey::default()),
         };
         NewRoute {
             kind,
             destination,
-            attester: (kind.is_partner() == attester).then_some(key),
+            attester,
+        }
+    }
+
+    fn own_address(&self, x: usize, own: Own) -> Pubkey {
+        let f = &self.parties[x].f;
+        match own {
+            Own::Allowance => f.allowance,
+            Own::Reserve => f.reserve,
+            Own::Change => change_address(f.allowance),
         }
     }
 
@@ -468,10 +547,14 @@ impl Harness {
                 accounts.sender = signer;
                 add_route_ix(accounts, route_args(route))
             }
+            Intent::FundRent(lamports) => {
+                system_instruction::transfer(&signer, &p.f.reserve, lamports)
+            }
             Intent::Request {
                 route,
                 amount,
                 number,
+                biller,
             } => {
                 let destination = allowance
                     .routes
@@ -479,19 +562,9 @@ impl Harness {
                     .map_or(p.f.vault, |r| r.destination);
                 let route = u8::try_from(route).unwrap();
                 let accounts = request_accounts_to(p, signer, route, destination, number);
-                request_ix(accounts, number, amount, BILLER)
+                request_ix(accounts, number, amount, biller)
             }
-            Intent::Approve { claim, terms_match } => {
-                let (route, destination) = self.claim_route(x, claim);
-                let mut accounts = approve_accounts_on(p, number(claim), route, destination);
-                accounts.guardian = signer;
-                let (amount, mut biller) =
-                    (allowance.claims.get(claim).map_or(1, |c| c.amount), BILLER);
-                if !terms_match {
-                    biller[31] ^= 1;
-                }
-                approve_ix(accounts, amount, route_of(claim), biller)
-            }
+            Intent::Approve { claim, wrong } => self.approve_instruction(x, claim, wrong, signer),
             Intent::Reject(claim) => {
                 let mut accounts = reject_accounts(p, number(claim));
                 accounts.guardian = signer;
@@ -508,7 +581,7 @@ impl Harness {
             Intent::Confirm(claim) => {
                 let mut accounts = confirm_accounts_on(p, number(claim), route_of(claim));
                 accounts.attester = signer;
-                confirm_ix(accounts, RECEIPT)
+                confirm_ix(accounts, receipt_of(claim))
             }
             Intent::Fail(claim) => {
                 let mut accounts = fail_accounts_on(p, number(claim), route_of(claim));
@@ -564,6 +637,33 @@ impl Harness {
             Intent::LiftPause => lift_pause_ix(pause_accounts(signer)),
         };
         Some(ix)
+    }
+
+    /// The accounts of the claim with the terms as the guardian would sign them, one of them off.
+    fn approve_instruction(
+        &self,
+        x: usize,
+        claim: usize,
+        wrong: Option<Term>,
+        signer: Pubkey,
+    ) -> Instruction {
+        let p = &self.parties[x];
+        let (route, destination) = self.claim_route(x, claim);
+        let mut accounts = approve_accounts_on(p, claim as u64, route, destination);
+        accounts.guardian = signer;
+        let found = self.model.allowances[x].claims.get(claim);
+        let mut amount = found.map_or(1, |c| c.amount);
+        let mut biller = found.map_or([0; 32], |c| c.biller);
+        let mut signed_route = route;
+        match wrong {
+            Some(Term::Amount) => amount += 1,
+            // Another route of the same allowance.
+            Some(Term::Route) => signed_route = u8::from(route == 0),
+            Some(Term::Biller) => biller[31] ^= 1,
+            None => {}
+        }
+        let signed_route = route_address(p.f.allowance, signed_route);
+        approve_ix(accounts, amount, signed_route, biller)
     }
 
     fn queue_by(&self, x: usize, signer: Pubkey) -> allowance_vault::accounts::QueueChange {
@@ -622,6 +722,14 @@ fn limit(current: u64, pick: Limit) -> u64 {
     }
 }
 
+fn route_index(allowance: &ModelAllowance, pick: RoutePick) -> usize {
+    let routes = allowance.routes.len();
+    match pick {
+        RoutePick::Any(i) => usize::from(i) % routes,
+        RoutePick::Newest => routes - 1,
+    }
+}
+
 fn claim_index(allowance: &ModelAllowance, pick: ClaimPick) -> usize {
     let made = allowance.claims.len();
     match pick {
@@ -661,8 +769,14 @@ fn initial_model(
 ) -> Model {
     let rents = Rents {
         claim: claim_rent(world),
+        route: route_rent(world),
+        change: change_rent(world),
         empty: world.svm.minimum_balance_for_rent_exemption(0),
     };
+    let lamports = signing_keys(parties, cast)
+        .iter()
+        .map(|key| (key.pubkey(), world.lamports(key.pubkey())))
+        .collect();
     let balances: HashMap<Pubkey, u64> = token_accounts
         .iter()
         .map(|&account| (account, world.token_balance(account)))
@@ -679,14 +793,15 @@ fn initial_model(
             initial_allowance(world, &parties[1]),
         ],
         balances,
+        lamports,
     }
 }
 
 /// What `World::party` sets up, written from its arguments.
 fn initial_allowance(world: &World, p: &Party) -> ModelAllowance {
     let args = &p.f.args;
-    let route = |partner, destination, attester: Option<Pubkey>| ModelRoute {
-        partner,
+    let route = |kind, destination, attester: Option<Pubkey>| ModelRoute {
+        kind,
         destination,
         attester,
         active: true,
@@ -710,9 +825,13 @@ fn initial_allowance(world: &World, p: &Party) -> ModelAllowance {
         ever_funded: true,
         reserve: args.rent_lamports,
         routes: vec![
-            route(true, ata(attester, p.f.mint), Some(attester)),
-            route(false, world.destination_of(p, WALLET), None),
-            route(true, ata(other, p.f.mint), Some(other)),
+            route(
+                RouteKind::AdBankWire,
+                ata(attester, p.f.mint),
+                Some(attester),
+            ),
+            route(RouteKind::Wallet, world.destination_of(p, WALLET), None),
+            route(RouteKind::Rda, ata(other, p.f.mint), Some(other)),
         ],
         claims: Vec::new(),
         pending: None,
@@ -724,6 +843,12 @@ fn initial_allowance(world: &World, p: &Party) -> ModelAllowance {
             p.f.vault,
             p.f.reserve,
             change_address(p.f.allowance),
+        ],
+        own_payees: [
+            p.f.vault,
+            ata(p.f.allowance, p.f.mint),
+            ata(p.f.reserve, p.f.mint),
+            ata(change_address(p.f.allowance), p.f.mint),
         ],
     }
 }

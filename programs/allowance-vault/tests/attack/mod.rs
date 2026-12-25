@@ -12,5 +12,6 @@ pub mod harness;
 pub mod model;
 mod model_claims;
 mod model_rules;
+pub mod repair;
 pub mod runner;
 pub mod thief;

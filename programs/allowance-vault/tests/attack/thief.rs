@@ -2,7 +2,9 @@
 //! roles stay honest. After every step, what the thief got is held against what ADR 0016 says that
 //! key may cost at most. The model and the invariants run as well.
 
-use allowance_vault::{Allowance, ChangeKind, ClaimState, LONG_DELAY_SECONDS, SHORT_DELAY_SECONDS};
+use allowance_vault::{
+    Allowance, ChangeKind, ClaimState, RouteKind, LONG_DELAY_SECONDS, SHORT_DELAY_SECONDS,
+};
 use anchor_lang::prelude::Pubkey;
 use proptest::{prelude::*, strategy::Union};
 use solana_signer::Signer;
@@ -10,9 +12,15 @@ use solana_signer::Signer;
 use super::{
     action::*,
     generate,
-    runner::{Counts, Play},
+    harness::INITIAL_ROUTES,
+    runner::{Actor, Counts, Play},
 };
 use crate::support::*;
+
+/// The routes the family added before the key was stolen, so that every run can pay on later ones.
+const ADDED_PARTNER: u8 = INITIAL_ROUTES as u8;
+const ADDED_WALLET: u8 = ADDED_PARTNER + 1;
+const ROUTES: u8 = ADDED_WALLET + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stolen {
@@ -57,7 +65,7 @@ pub enum Turn {
 
 fn honest() -> impl Strategy<Value = Honest> {
     let request =
-        (0..3u8, generate::amount(), any::<bool>()).prop_map(|(route, amount, as_sender)| {
+        (0..ROUTES, generate::amount(), any::<bool>()).prop_map(|(route, amount, as_sender)| {
             Honest::Request {
                 route,
                 amount,
@@ -111,6 +119,14 @@ fn takeover() -> impl Strategy<Value = Vec<Turn>> {
 /// The situation in which this key is worth the most: the family asks, then the thief acts.
 /// Random turns alone rarely line these up.
 fn moment(stolen: Stolen) -> BoxedStrategy<Vec<Turn>> {
+    let wallet = prop_oneof![Just(WALLET), Just(ADDED_WALLET)];
+    let partner = prop_oneof![Just(PARTNER), Just(ADDED_PARTNER)];
+    (wallet, partner)
+        .prop_flat_map(move |(wallet, partner)| moment_on(stolen, wallet, partner))
+        .boxed()
+}
+
+fn moment_on(stolen: Stolen, wallet: u8, partner: u8) -> BoxedStrategy<Vec<Turn>> {
     let current = ClaimPick::Current;
     let mine = |act| Turn::Thief(vec![(0, act, None)]);
     let asks = |route, amount| {
@@ -139,23 +155,24 @@ fn moment(stolen: Stolen) -> BoxedStrategy<Vec<Turn>> {
         ],
         Stolen::Spender => vec![first(vec![
             mine(Act::Request {
-                route: WALLET,
+                route: RoutePick::Any(wallet),
                 amount: Amount::Threshold,
                 as_sender: false,
                 number_off: 0,
+                biller: wallet,
             }),
             Turn::Honest(Honest::Guard),
         ])],
         Stolen::Guardian => vec![
             first(vec![
-                asks(WALLET, Amount::AboveThreshold),
+                asks(wallet, Amount::AboveThreshold),
                 mine(Act::Approve {
                     claim: current,
-                    wrong_term: 0,
+                    wrong: None,
                 }),
             ]),
             first(vec![
-                asks(PARTNER, Amount::AboveThreshold),
+                asks(partner, Amount::AboveThreshold),
                 mine(Act::Reject(current)),
             ]),
             Just(vec![
@@ -176,7 +193,7 @@ fn moment(stolen: Stolen) -> BoxedStrategy<Vec<Turn>> {
         .into_iter()
         .map(|answer| {
             first(vec![
-                asks(PARTNER, Amount::Threshold),
+                asks(partner, Amount::Threshold),
                 mine(Act::Capture {
                     claim: current,
                     off: 0,
@@ -240,11 +257,14 @@ struct Theft {
     start: u64,
     /// A guardian change has applied: the honest guardian stopped watching at least once.
     guardian_removed: bool,
+    /// When the key was stolen.
+    stolen_at: i64,
 }
 
 impl Theft {
     fn new(stolen: Stolen) -> Self {
-        let play = Play::new();
+        let mut play = Play::new();
+        add_routes(&mut play);
         let p = &play.h.parties[0];
         let key = match stolen {
             Stolen::Sender => p.f.sender.pubkey(),
@@ -255,6 +275,7 @@ impl Theft {
         let mint = play.h.world.mint;
         let loot = [ata(key, mint), ata(play.h.cast.stranger.pubkey(), mint)];
         let start = loot.iter().map(|&a| play.h.model.balance(a)).sum();
+        let stolen_at = play.h.model.now;
         Self {
             play,
             stolen,
@@ -262,6 +283,7 @@ impl Theft {
             loot,
             start,
             guardian_removed: false,
+            stolen_at,
         }
     }
 
@@ -283,10 +305,10 @@ impl Theft {
             act,
             target,
             who: Who::Key(self.key_index()),
-            foreign,
+            swap: foreign.map(AccountSwap::Foreign),
         };
         let before = rules_of(&self.play.seen.allowances[0]);
-        let (resolved, accepted) = self.play.step(&step, counts);
+        let (resolved, accepted) = self.play.step(&step, Actor::Thief, counts);
         if accepted && self.stolen != Stolen::Sender {
             self.rules_were_not_loosened(&before, resolved.intent);
         }
@@ -303,7 +325,7 @@ impl Theft {
         let watching = allowance.current_guardian(self.play.h.model.now) == Some(honest);
         if watching && queued.is_some_and(|kind| kind != ChangeKind::Guardian) {
             let step = Step::rightful(0, Act::CancelChange { by_guardian: true });
-            let (_, accepted) = self.play.step(&step, counts);
+            let (_, accepted) = self.play.step(&step, Actor::Family, counts);
             assert!(accepted, "the guardian could not cancel a queued loosening");
         }
     }
@@ -321,14 +343,15 @@ impl Theft {
             } => unless(
                 if as_sender { Sender } else { Spender },
                 Act::Request {
-                    route,
+                    route: RoutePick::Any(route),
                     amount,
                     as_sender,
                     number_off: 0,
+                    biller: route,
                 },
             ),
             Honest::Guard => unless(Guardian, self.guard()),
-            // Only the first partner's key can be stolen; the second stays honest.
+            // The stolen attester key is the first partner's; the second stays honest.
             Honest::Capture => self.honest_partner(Act::Capture {
                 claim: current,
                 off: 0,
@@ -355,6 +378,7 @@ impl Theft {
 
     /// The claim the honest partner and guardian would look at.
     fn latest_claim(&self) -> Option<(usize, Pubkey)> {
+        // The route's number, and the claim's address.
         let allowance = &self.play.h.model.allowances[0];
         let number = allowance
             .pending
@@ -363,9 +387,13 @@ impl Theft {
         Some((allowance.claims[number].route, address))
     }
 
+    /// An honest partner signs only with its own key. On a wallet route the step would be signed
+    /// with the first partner's key.
     fn honest_partner(&self, act: Act) -> Option<Act> {
         let (route, _) = self.latest_claim()?;
-        (self.stolen != Stolen::Attester || route != usize::from(PARTNER)).then_some(act)
+        let attester = self.play.h.model.allowances[0].routes[route].attester;
+        let stolen = attester.is_none_or(|attester| attester == self.key);
+        (self.stolen != Stolen::Attester || !stolen).then_some(act)
     }
 
     fn guard(&self) -> Act {
@@ -377,22 +405,20 @@ impl Theft {
         if theirs {
             Act::Reject(claim)
         } else {
-            Act::Approve {
-                claim,
-                wrong_term: 0,
-            }
+            Act::Approve { claim, wrong: None }
         }
     }
 
     fn honest(&mut self, honest: &Honest, counts: &mut Counts) {
         if let Some(act) = self.honest_act(honest) {
-            self.play.step(&Step::rightful(0, act), counts);
+            self.play
+                .step(&Step::rightful(0, act), Actor::Family, counts);
         }
     }
 
     fn wait(&mut self, clock: Clock, counts: &mut Counts) {
-        self.play
-            .step(&Step::rightful(0, Act::Advance(clock)), counts);
+        let step = Step::rightful(0, Act::Advance(clock));
+        self.play.step(&step, Actor::Family, counts);
     }
 
     /// An accepted step of a stolen spender, guardian or attester key never loosens a rule.
@@ -425,7 +451,7 @@ impl Theft {
         if self.stolen != Stolen::Sender {
             assert!(rules.cap <= CAP && rules.threshold <= THRESHOLD);
             assert_eq!(rules.withdrawal_wallet, p.f.wallet);
-            assert_eq!(rules.routes, 3);
+            assert_eq!(rules.routes, ROUTES);
         }
         match self.stolen {
             Stolen::Sender => self.check_sender_bound(gained, &rules),
@@ -435,17 +461,19 @@ impl Theft {
             }
             Stolen::Guardian => assert_eq!(gained, 0, "a stolen guardian key got USDC"),
             Stolen::Attester => {
-                let captured: u64 = self
+                // What it captured and did not give back.
+                let kept: u64 = self
                     .play
                     .history
                     .claims
                     .values()
                     .filter(|c| c.paid && c.destination == self.loot[0])
+                    .filter(|c| c.state != ClaimState::Refunded)
                     .map(|c| c.amount)
                     .sum();
                 assert!(
-                    gained <= captured,
-                    "a stolen attester key got {gained}, its approved claims were {captured}"
+                    gained <= kept,
+                    "a stolen attester key got {gained}, its approved claims left it {kept}"
                 );
             }
         }
@@ -477,11 +505,11 @@ impl Theft {
     /// their own route a short one.
     fn check_sender_bound(&self, gained: u64, rules: &Rules) {
         let p = &self.play.h.parties[0];
-        let since = self.play.h.model.now - NOW;
+        let since = self.play.h.model.now - self.stolen_at;
         if !self.guardian_removed {
             assert!(rules.cap <= CAP && rules.threshold <= THRESHOLD);
             assert_eq!(rules.withdrawal_wallet, p.f.wallet);
-            assert_eq!(rules.routes, 3);
+            assert_eq!(rules.routes, ROUTES);
         } else {
             assert!(since >= LONG_DELAY_SECONDS, "the guardian went early");
         }
@@ -511,19 +539,45 @@ impl Theft {
         let right = |act| Step::rightful(0, act);
         if self.play.h.model.allowances[0].queued.is_some() {
             let cancel = right(Act::CancelChange { by_guardian: false });
-            assert!(self.play.step(&cancel, counts).1);
+            assert!(self.play.step(&cancel, Actor::Family, counts).1);
         }
         // The thief may have made the spare key the spender's or left no guardian at all.
         let queue = right(Act::QueueGuardian(Some(Candidate::Spare)));
-        assert!(self.play.step(&queue, counts).1, "queue the replacement");
+        let (_, queued) = self.play.step(&queue, Actor::Family, counts);
+        assert!(queued, "queue the replacement");
         self.thief(0, Act::CancelChange { by_guardian: true }, None, counts);
         assert!(
             self.play.h.model.allowances[0].queued.is_some(),
             "the guardian cancelled their own replacement"
         );
         self.wait(Clock::Near(Boundary::ChangeDue, 0), counts);
-        assert!(self.play.step(&right(Act::Apply(None)), counts).1);
+        let apply = right(Act::Apply(None));
+        assert!(self.play.step(&apply, Actor::Family, counts).1);
         assert_eq!(self.play.h.model.allowances[0].guardian, Some(spare));
+    }
+}
+
+/// The sender queues each route, waits and applies it, as any family would.
+fn add_routes(play: &mut Play) {
+    let p = &play.h.parties[0];
+    let mint = play.h.world.mint;
+    let attester = p.attester.pubkey();
+    let routes = [
+        NewRoute {
+            kind: RouteKind::Mtss,
+            destination: ata(attester, mint),
+            attester: Some(attester),
+        },
+        NewRoute {
+            kind: RouteKind::Wallet,
+            destination: play.h.world.destination_of(p, WALLET),
+            attester: None,
+        },
+    ];
+    for route in routes {
+        play.by_sender(0, Intent::QueueRoute(route));
+        play.by_sender(0, Intent::Advance(SHORT_DELAY_SECONDS));
+        play.by_sender(0, Intent::Apply(ChangeKind::Route));
     }
 }
 

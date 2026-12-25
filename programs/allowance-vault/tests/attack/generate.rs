@@ -1,6 +1,7 @@
 //! Random steps. The weights lean towards what keeps a sequence going, so that it gets deep: most
 //! steps are signed by the right key, take a valid value and swap no account.
 
+use allowance_vault::MAX_ROUTES;
 use proptest::{prelude::*, strategy::Union};
 
 use super::action::*;
@@ -50,16 +51,43 @@ fn candidate() -> impl Strategy<Value = Candidate> {
         (1, Candidate::Sender),
         (4, Candidate::Spare),
         (1, Candidate::Stranger),
+        (3, Candidate::Default),
     ])
 }
 
 fn payee() -> impl Strategy<Value = Payee> {
     pick(vec![
-        (4, Payee::Partner),
-        (4, Payee::Wallet),
-        (2, Payee::OtherPartner),
-        (2, Payee::Stranger),
+        (8, Payee::Partner),
+        (8, Payee::Wallet),
+        (4, Payee::OtherPartner),
+        (4, Payee::Stranger),
         (1, Payee::OwnVault),
+        (2, Payee::OwnedBy(Own::Allowance)),
+        (2, Payee::OwnedBy(Own::Reserve)),
+        (2, Payee::OwnedBy(Own::Change)),
+        (4, Payee::OtherMint),
+        (4, Payee::NotAToken),
+    ])
+}
+
+/// Mostly among the routes an allowance starts with and the ones added to it since.
+pub fn route() -> impl Strategy<Value = RoutePick> {
+    weighted(vec![
+        (3, (0..3u8).prop_map(RoutePick::Any).boxed()),
+        (3, (0..MAX_ROUTES).prop_map(RoutePick::Any).boxed()),
+        (2, Just(RoutePick::Newest).boxed()),
+    ])
+}
+
+fn term() -> impl Strategy<Value = Term> {
+    pick(vec![(1, Term::Amount), (1, Term::Route), (1, Term::Biller)])
+}
+
+fn rent_amount() -> impl Strategy<Value = RentAmount> {
+    weighted(vec![
+        (1, any::<u16>().prop_map(RentAmount::Dust).boxed()),
+        (2, Just(RentAmount::Claim).boxed()),
+        (2, any::<u16>().prop_map(RentAmount::Plenty).boxed()),
     ])
 }
 
@@ -102,6 +130,7 @@ fn money() -> impl Strategy<Value = Act> {
         (3, amount().prop_map(Act::Fund).boxed()),
         (2, any::<u16>().prop_map(Act::DirectTransfer).boxed()),
         (3, amount().prop_map(Act::Withdraw).boxed()),
+        (2, rent_amount().prop_map(Act::FundRent).boxed()),
         (
             2,
             proptest::option::weighted(0.8, any::<u16>())
@@ -113,19 +142,23 @@ fn money() -> impl Strategy<Value = Act> {
 
 fn claims() -> impl Strategy<Value = Act> {
     let request = (
-        0..3u8,
+        route(),
         amount(),
         proptest::bool::weighted(0.3),
         pick(vec![(15, 0u8), (1, 1)]),
+        any::<u8>(),
     )
-        .prop_map(|(route, amount, as_sender, number_off)| Act::Request {
-            route,
-            amount,
-            as_sender,
-            number_off,
-        });
-    let approve = (claim(), pick(vec![(8, 0u8), (1, 1)]))
-        .prop_map(|(claim, wrong_term)| Act::Approve { claim, wrong_term });
+        .prop_map(
+            |(route, amount, as_sender, number_off, biller)| Act::Request {
+                route,
+                amount,
+                as_sender,
+                number_off,
+                biller,
+            },
+        );
+    let wrong = proptest::option::weighted(0.2, term());
+    let approve = (claim(), wrong).prop_map(|(claim, wrong)| Act::Approve { claim, wrong });
     let capture = (claim(), pick(vec![(8, 0u8), (1, 1), (1, 2)]))
         .prop_map(|(claim, off)| Act::Capture { claim, off });
     weighted(vec![
@@ -142,9 +175,14 @@ fn claims() -> impl Strategy<Value = Act> {
     ])
 }
 
-/// Kind, payee and whether the attester is given or left out as the kind needs.
-fn new_route() -> impl Strategy<Value = (u8, Payee, bool)> {
-    (0..4u8, payee(), proptest::bool::weighted(0.9))
+/// Kind, payee and attester.
+fn new_route() -> impl Strategy<Value = (u8, Payee, AttesterPick)> {
+    let attester = pick(vec![
+        (18, AttesterPick::AsTheKindNeeds),
+        (1, AttesterPick::TheOtherWayRound),
+        (3, AttesterPick::Default),
+    ]);
+    (0..4u8, payee(), attester)
 }
 
 fn rules() -> impl Strategy<Value = Act> {
@@ -187,12 +225,16 @@ fn rules() -> impl Strategy<Value = Act> {
         (3, WalletPick::Spare),
         (2, WalletPick::Stranger),
         (1, WalletPick::OwnReserve),
+        (1, WalletPick::OwnAllowance),
+        (1, WalletPick::OwnVault),
+        (1, WalletPick::OwnChange),
+        (1, WalletPick::Default),
     ]);
     let cancel = any::<bool>().prop_map(|by_guardian| Act::CancelChange { by_guardian });
     weighted(vec![
         (1, add_route.boxed()),
         (6, tighten.boxed()),
-        (1, (0..4u8).prop_map(Act::DisableRoute).boxed()),
+        (1, route().prop_map(Act::DisableRoute).boxed()),
         (5, limits.boxed()),
         (3, queue_route.boxed()),
         (
@@ -233,17 +275,21 @@ pub fn step() -> impl Strategy<Value = Step> {
         (12, Just(Who::Right).boxed()),
         (1, any::<u8>().prop_map(Who::Key).boxed()),
     ]);
+    let swap = weighted(vec![
+        (5, any::<u8>().prop_map(AccountSwap::Foreign).boxed()),
+        (1, Just(AccountSwap::WrongMint).boxed()),
+    ]);
     (
         act(),
         0..2usize,
         who,
-        proptest::option::weighted(0.06, any::<u8>()),
+        proptest::option::weighted(0.07, swap),
     )
-        .prop_map(|(act, target, who, foreign)| Step {
+        .prop_map(|(act, target, who, swap)| Step {
             act,
             target,
             who,
-            foreign,
+            swap,
         })
 }
 
@@ -252,17 +298,19 @@ pub fn step() -> impl Strategy<Value = Step> {
 enum Probe {
     SwappedAccount(u8),
     OtherKey(u8),
+    WrongMint,
 }
 
 fn probe() -> impl Strategy<Value = Probe> {
     prop_oneof![
         any::<u8>().prop_map(Probe::SwappedAccount),
         any::<u8>().prop_map(Probe::OtherKey),
+        Just(Probe::WrongMint),
     ]
 }
 
-/// The acts by the right keys on one target. Where `probes` says so, a step is first tried with an
-/// account swapped or by another key.
+/// The acts by the right keys on one target. Where `probes` says so, a step is first tried with
+/// something about it wrong.
 fn honest(target: usize, acts: Vec<Act>, probes: &[Option<Probe>]) -> Vec<Step> {
     let mut steps = Vec::new();
     for (i, act) in acts.into_iter().enumerate() {
@@ -271,14 +319,23 @@ fn honest(target: usize, acts: Vec<Act>, probes: &[Option<Probe>]) -> Vec<Step> 
         if let Some(probe) = probe.filter(|_| !matches!(step.act, Act::Advance(_))) {
             let mut attack = step.clone();
             match probe {
-                Probe::SwappedAccount(pick) => attack.foreign = Some(pick),
+                Probe::SwappedAccount(pick) => attack.swap = Some(AccountSwap::Foreign(pick)),
                 Probe::OtherKey(key) => attack.who = Who::Key(key),
+                Probe::WrongMint => attack.swap = Some(AccountSwap::WrongMint),
             }
             steps.push(attack);
         }
         steps.push(step);
     }
     steps
+}
+
+/// The guardian's approval, tried first with one of the signed terms wrong.
+fn approval(wrong: Term) -> [Act; 2] {
+    [Some(wrong), None].map(|wrong| Act::Approve {
+        claim: ClaimPick::Current,
+        wrong,
+    })
 }
 
 /// Something that happens between a claim and its payment, and may kill the claim.
@@ -302,9 +359,10 @@ pub fn payment() -> impl Strategy<Value = Vec<Act>> {
         (3, claim().prop_map(Act::Refund).boxed()),
     ]);
     // Before the approval or before the capture.
-    let meanwhile = proptest::option::weighted(0.3, (interruption(), 2..4usize));
-    (0..3u8, amount(), any::<bool>(), answer, clock(), meanwhile).prop_map(
-        |(route, amount, as_sender, answer, wait, meanwhile)| {
+    let meanwhile = proptest::option::weighted(0.3, (interruption(), 2..5usize));
+    let request = (route(), amount(), any::<bool>(), any::<u8>());
+    (request, term(), answer, clock(), meanwhile).prop_map(
+        |((route, amount, as_sender, biller), wrong, answer, wait, meanwhile)| {
             let mut acts = vec![
                 Act::Cancel(ClaimPick::Current),
                 Act::Request {
@@ -312,10 +370,7 @@ pub fn payment() -> impl Strategy<Value = Vec<Act>> {
                     amount,
                     as_sender,
                     number_off: 0,
-                },
-                Act::Approve {
-                    claim: ClaimPick::Current,
-                    wrong_term: 0,
+                    biller,
                 },
                 Act::Capture {
                     claim: ClaimPick::Current,
@@ -325,12 +380,49 @@ pub fn payment() -> impl Strategy<Value = Vec<Act>> {
                 Act::Advance(wait),
                 Act::Close(ClaimPick::Current),
             ];
+            acts.splice(2..2, approval(wrong));
             if let Some((act, at)) = meanwhile {
                 acts.insert(at, act);
             }
             acts
         },
     )
+}
+
+/// A route added after the start and then paid on.
+fn added_route() -> impl Strategy<Value = Vec<Act>> {
+    let payee = pick(vec![
+        (1, Payee::Partner),
+        (1, Payee::Wallet),
+        (1, Payee::OtherPartner),
+    ]);
+    let terms = (amount(), any::<u8>(), term());
+    (0..4u8, payee, terms).prop_map(|(kind, payee, (amount, biller, wrong))| {
+        let mut acts = vec![
+            Act::QueueRoute {
+                kind,
+                payee,
+                attester: AttesterPick::AsTheKindNeeds,
+            },
+            Act::Advance(Clock::Near(Boundary::ChangeDue, 0)),
+            Act::Apply(None),
+            Act::Cancel(ClaimPick::Current),
+            Act::Request {
+                route: RoutePick::Newest,
+                amount,
+                as_sender: false,
+                number_off: 0,
+                biller,
+            },
+        ];
+        acts.extend(approval(wrong));
+        acts.push(Act::Capture {
+            claim: ClaimPick::Current,
+            off: 0,
+        });
+        acts.push(Act::Confirm(ClaimPick::Current));
+        acts
+    })
 }
 
 /// A queued change that is waited for.
@@ -379,7 +471,7 @@ fn refusal() -> impl Strategy<Value = Vec<Act>> {
                 .boxed(),
         ),
     ]);
-    (0..3u8, end).prop_map(|(route, end)| {
+    (route(), end, any::<u8>()).prop_map(|(route, end, biller)| {
         let mut acts = vec![
             Act::Cancel(ClaimPick::Current),
             Act::Request {
@@ -387,6 +479,7 @@ fn refusal() -> impl Strategy<Value = Vec<Act>> {
                 amount: Amount::AboveThreshold,
                 as_sender: false,
                 number_off: 0,
+                biller,
             },
         ];
         acts.extend(end);
@@ -434,6 +527,7 @@ fn chunk() -> impl Strategy<Value = Vec<Step>> {
         (1, flow(resignation()).boxed()),
         (1, flow(refusal()).boxed()),
         (1, flow(reversal()).boxed()),
+        (2, flow(added_route()).boxed()),
     ])
 }
 

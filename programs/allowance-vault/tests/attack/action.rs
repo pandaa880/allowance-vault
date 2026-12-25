@@ -9,8 +9,7 @@ pub struct Step {
     pub act: Act,
     pub target: usize,
     pub who: Who,
-    /// Replace one account with the other allowance's; the value picks which.
-    pub foreign: Option<u8>,
+    pub swap: Option<AccountSwap>,
 }
 
 impl Step {
@@ -20,9 +19,19 @@ impl Step {
             act,
             target,
             who: Who::Right,
-            foreign: None,
+            swap: None,
         }
     }
+}
+
+/// Accounts put in place of the right ones.
+#[derive(Clone, Copy, Debug)]
+pub enum AccountSwap {
+    /// One account becomes the other allowance's; the value picks which.
+    Foreign(u8),
+    /// The mint, and the account the signer pays from, become another mint's. Every other account
+    /// stays, so that the program's mint checks are what has to refuse it.
+    WrongMint,
 }
 
 /// Who signs.
@@ -40,6 +49,31 @@ pub enum ClaimPick {
     /// The pending one, or the newest.
     Current,
     Any(u8),
+}
+
+/// Which route of the target allowance.
+#[derive(Clone, Copy, Debug)]
+pub enum RoutePick {
+    Any(u8),
+    /// The one added last.
+    Newest,
+}
+
+/// One of the three terms the guardian signs, given wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Term {
+    Amount,
+    Route,
+    Biller,
+}
+
+/// Lamports sent to a rent reserve.
+#[derive(Clone, Copy, Debug)]
+pub enum RentAmount {
+    /// Too little to open an empty reserve.
+    Dust(u16),
+    Claim,
+    Plenty(u16),
 }
 
 /// An amount, mostly at a limit.
@@ -74,9 +108,11 @@ pub enum Candidate {
     Sender,
     Spare,
     Stranger,
+    /// The all-zero address.
+    Default,
 }
 
-/// A token account a new route may pay.
+/// A destination for a new route.
 #[derive(Clone, Copy, Debug)]
 pub enum Payee {
     Partner,
@@ -84,6 +120,30 @@ pub enum Payee {
     OtherPartner,
     Stranger,
     OwnVault,
+    /// A token account of the right mint owned by one of the allowance's addresses.
+    OwnedBy(Own),
+    /// The partner's account, of another mint.
+    OtherMint,
+    /// A wallet's address where a token account belongs.
+    NotAToken,
+}
+
+/// An address of the allowance besides the vault.
+#[derive(Clone, Copy, Debug)]
+pub enum Own {
+    Allowance,
+    Reserve,
+    Change,
+}
+
+/// The attester given with a new route.
+#[derive(Clone, Copy, Debug)]
+pub enum AttesterPick {
+    /// Present on a partner route and absent on a wallet one.
+    AsTheKindNeeds,
+    TheOtherWayRound,
+    /// The all-zero address.
+    Default,
 }
 
 /// A withdrawal wallet to queue.
@@ -93,6 +153,11 @@ pub enum WalletPick {
     Spare,
     Stranger,
     OwnReserve,
+    OwnAllowance,
+    OwnVault,
+    OwnChange,
+    /// The all-zero address.
+    Default,
 }
 
 /// A moment to move the clock next to.
@@ -122,20 +187,24 @@ pub enum Clock {
 pub enum Act {
     Fund(Amount),
     DirectTransfer(u16),
+    /// A plain system transfer to the rent reserve, which anyone can make.
+    FundRent(RentAmount),
     AddRoute {
         kind: u8,
         payee: Payee,
-        attester: bool,
+        attester: AttesterPick,
     },
     Request {
-        route: u8,
+        route: RoutePick,
         amount: Amount,
         as_sender: bool,
         number_off: u8,
+        /// Fills the biller hash.
+        biller: u8,
     },
     Approve {
         claim: ClaimPick,
-        wrong_term: u8,
+        wrong: Option<Term>,
     },
     Reject(ClaimPick),
     Cancel(ClaimPick),
@@ -156,7 +225,7 @@ pub enum Act {
         pause: bool,
         revoke: bool,
     },
-    DisableRoute(u8),
+    DisableRoute(RoutePick),
     QueueLimits {
         cap: Option<Limit>,
         threshold: Option<Limit>,
@@ -166,7 +235,7 @@ pub enum Act {
     QueueRoute {
         kind: u8,
         payee: Payee,
-        attester: bool,
+        attester: AttesterPick,
     },
     QueueGuardian(Option<Candidate>),
     QueueWallet(WalletPick),
@@ -221,12 +290,13 @@ impl Act {
             Self::SetPause(_) => 27,
             Self::LiftPause => 28,
             Self::Advance(_) => 29,
+            Self::FundRent(_) => 30,
         }
     }
 }
 
 /// Every action, in the order of [`Act::index`].
-pub const NAMES: [&str; 30] = [
+pub const NAMES: [&str; 31] = [
     "fund",
     "direct transfer",
     "add initial route",
@@ -257,22 +327,30 @@ pub const NAMES: [&str; 30] = [
     "set program pause",
     "lift program pause",
     "advance clock",
+    "fund rent",
 ];
+
+/// The receipt the partner signs for a claim; each claim has its own.
+pub fn receipt_of(claim: usize) -> [u8; 32] {
+    [u8::try_from(claim % 251).unwrap(); 32]
+}
 
 /// A step with concrete values, as the model judges it.
 #[derive(Clone, Copy, Debug)]
 pub enum Intent {
     Fund(u64),
     DirectTransfer(u64),
+    FundRent(u64),
     AddRoute(NewRoute),
     Request {
         route: usize,
         amount: u64,
         number: u64,
+        biller: [u8; 32],
     },
     Approve {
         claim: usize,
-        terms_match: bool,
+        wrong: Option<Term>,
     },
     Reject(usize),
     Cancel(usize),
