@@ -41,6 +41,7 @@ const rejected = then((v) => v.reject(0n), guarded);
 
 /** Deleted while it is the newest thing of its sort, the sweep sees each of these. */
 const NOTICED: Partial<Record<EventName, Scenario>> = {
+  AllowanceCreated: funded,
   ClaimRequested: guarded,
   ClaimApproved: requested,
   ClaimReleased: released,
@@ -65,7 +66,6 @@ const NOTICED: Partial<Record<EventName, Scenario>> = {
 
 /** Nothing the sweep compares depends on these, so it never misses them. */
 const NEVER_NOTICED = [
-  'AllowanceCreated',
   'ChangeCancelled',
   'GuardianQueued',
   'GuardianResigning',
@@ -103,13 +103,16 @@ describe('the sweep', () => {
     async (name, scenario) => {
       const lost = ALLOWANCE_EVENT_NAMES.find((known) => known === name);
       if (lost === undefined) throw new Error(name);
-      const w = await read(scenario);
+      const w = await read(then((v) => v.note('RentWithdrawn'), scenario));
       const complete = await storedNames(w);
       await lose(w, lost);
 
       const without = await run(w);
 
       expect(without.outcome).toBe('untrusted');
+      expect(without).not.toMatchObject({
+        differences: expect.arrayContaining([{ name: 'cursor_lost' }]),
+      });
       expect(await trusted(w)).toBe(false);
       w.node.hidden.clear();
       expect(await run(w)).toEqual({ outcome: 'trusted' });
@@ -119,7 +122,12 @@ describe('the sweep', () => {
   );
 
   it.each(NEVER_NOTICED)('cannot notice a lost %s', async (name) => {
-    const w = await read(then((v) => v.note(name), name === 'AllowanceCreated' ? () => 0 : funded));
+    const w = await read(
+      then(
+        (v) => v.fund(1n),
+        then((v) => v.note(name)),
+      ),
+    );
     await lose(w, name);
 
     expect(await run(w)).toEqual({ outcome: 'trusted' });
@@ -211,8 +219,40 @@ describe('the sweep', () => {
 
     expect(await run(w)).toEqual({
       outcome: 'untrusted',
-      differences: [{ name: 'tracked_funds', chain: 500n, events: [0n] }],
+      differences: [{ name: 'cursor_lost' }, { name: 'tracked_funds', chain: 500n, events: [0n] }],
     });
+  });
+
+  it('settles on not trusted while the node does not list the cursor', async () => {
+    const w = await read(then((v) => v.note('RentWithdrawn')));
+    await lose(w, 'RentWithdrawn');
+    const stuck = { outcome: 'untrusted', differences: [{ name: 'cursor_lost' }] };
+
+    expect(await run(w)).toEqual(stuck);
+    expect(await run(w)).toEqual(stuck);
+    expect(await trusted(w)).toBe(false);
+    w.world.fund(1n);
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+  });
+
+  it('says what differed when the account then changes during the second reading', async () => {
+    const w = await read(then((v) => v.fund(1n)));
+    await lose(w, 'AllowanceCreated');
+    let listings = 0;
+    w.node.before = (call) => {
+      if (call.method !== 'getSignaturesForAddress') return;
+      const [, config] = call.params;
+      const first = typeof config === 'object' && config !== null && !('before' in config);
+      if (first) listings += 1;
+      if (first && listings === 2) w.world.fund(1n);
+    };
+
+    expect(await run(w)).toEqual({
+      outcome: 'changed',
+      differences: [{ name: 'creation', events: 0 }],
+    });
+    expect(await trusted(w)).toBe(false);
   });
 
   it('leaves it distrusted when the second reading fails', async () => {
@@ -237,7 +277,7 @@ describe('the sweep', () => {
         w.world.fund(2n);
       };
 
-      expect(await run(w)).toEqual({ outcome: 'changed' });
+      expect(await run(w)).toEqual({ outcome: 'changed', differences: [] });
       expect(await trusted(w)).toBe(true);
       expect(await run(w)).toEqual({ outcome: 'trusted' });
     },

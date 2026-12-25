@@ -23,6 +23,7 @@ Until now a fake source started payouts. From slice 3 an approved claim on chain
 7. **How we notice a missed event.** A cursor alone can skip silently. So a sweep compares the stored events with the accounts themselves:
    - Read the allowance account and its open claims, catch up with the events, then read them again. If they changed in between, try again later.
    - The number of claims, the rules version, the tracked funds and the state of each open claim must match what the events say. A closed claim has no account, so its closing event says in which state it ended.
+   - There must be exactly one creation of the allowance, or the start of its history is missing.
    - On a mismatch, or when the last transaction we read is gone from the list, read the allowance's whole history once more. If it still does not match, mark the allowance as **not trusted** until a later sweep matches. No payout starts for it, and the operator sees it. An event we cannot read, or two contents under one key, also ends the trust at once.
    - It cannot notice a missing event that changes none of these, such as a queued change, an added route or a withdrawal of rent. Code that needs those reads the accounts, not the events.
 8. **The node must keep history.** At startup the reader checks the genesis hash against the configured one, and that the node can still return a finalized transaction much older than its short-term memory. If not, it refuses to run. The database remembers the genesis hash, so a cursor from one cluster is never used on another.

@@ -145,7 +145,7 @@ After changing the program: run `anchor build` (the normal build, not `demo`), c
   updated and a migration adds its name.
 - A slot is `numeric(20,0)`. Amounts are in `data` (the chain's bytes) and as strings in `payload`.
 
-**What the sweep cannot notice when missing:** `AllowanceCreated`, `RouteAdded`, the four `*Queued`
+**What the sweep cannot notice when missing:** `RouteAdded`, the four `*Queued`
 events, `ChangeCancelled`, `GuardianResigning`, `ResignationCancelled` and `RentWithdrawn`, ever.
 A change to the rules, the funds or a claim is noticed until something later covers it: a newer
 rules version, newer tracked funds or a later state of the claim. How a claim ended is always

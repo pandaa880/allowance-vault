@@ -7,6 +7,11 @@ export interface Cursor {
   readonly slot: bigint;
 }
 
+/** A transaction as the node lists it. */
+export interface ListedTransaction extends Cursor {
+  readonly failed: boolean;
+}
+
 export interface RawAccount {
   readonly owner: Address;
   readonly data: Uint8Array;
@@ -35,7 +40,7 @@ export interface ChainRpc {
     address: Address,
     page: { readonly before?: Signature | undefined; readonly limit: number },
     signal?: AbortSignal,
-  ): Promise<Cursor[]>;
+  ): Promise<ListedTransaction[]>;
   getTransaction(signature: Signature, signal?: AbortSignal): Promise<ChainTransaction | null>;
   getAccounts(
     addresses: ReadonlyArray<Address>,

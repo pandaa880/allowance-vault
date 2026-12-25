@@ -122,6 +122,21 @@ describe('reading the chain', () => {
     );
   });
 
+  it('sweeps at once, and only once, when the cursor is lost', async () => {
+    const { w, old } = await setup();
+
+    const { reports } = await rounds(w, old.signature, 8, (round) => {
+      const newest = w.chain.transactions.at(-1);
+      if (round === 2 && newest !== undefined) w.node.hidden.add(newest.signature);
+    });
+
+    // Noticed at 2 s and swept at 4 s, long before the next sweep is due at 10 s.
+    const untrusted = reports.filter((r) => r.kind === 'untrusted');
+    expect(untrusted).toHaveLength(1);
+    expect(untrusted[0]?.differences).toContainEqual({ name: 'cursor_lost' });
+    expect(await trusted(w)).toBe(false);
+  });
+
   it('refuses to start on a node it cannot accept', async () => {
     const { w, old } = await setup();
     w.node.hidden.add(old.signature);

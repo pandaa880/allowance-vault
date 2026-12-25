@@ -29,6 +29,8 @@ export interface FakeAccount {
 
 export class FakeChain {
   slot = 1_000n;
+  /** Puts what comes next in the slot of the last transaction. */
+  sharesSlot = false;
   readonly transactions: FakeTransaction[] = [];
   readonly accounts = new Map<Address, FakeAccount>();
 
@@ -43,7 +45,7 @@ export class FakeChain {
       sameSlot?: boolean;
     } = {},
   ): FakeTransaction {
-    if (!options.sameSlot) this.slot += 10n;
+    if (!options.sameSlot && !this.sharesSlot) this.slot += 10n;
     const outer =
       options.outer ?? groups.map(() => ({ programId: PROGRAM, data: new Uint8Array([1]) }));
     const transaction: FakeTransaction = {

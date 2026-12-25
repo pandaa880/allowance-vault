@@ -20,9 +20,15 @@ const ACCOUNTS_PER_REQUEST = 100;
 export type SweepResult =
   | { readonly outcome: 'trusted' }
   | { readonly outcome: 'untrusted'; readonly differences: Difference[] }
-  /** The accounts moved while we read; try again later. Trust was not raised. */
-  | { readonly outcome: 'changed' }
+  /**
+   * The accounts moved while we read; try again later. Trust was not raised, and is gone if there
+   * were differences before the whole history was read again.
+   */
+  | { readonly outcome: 'changed'; readonly differences: Difference[] }
   | { readonly outcome: 'busy' };
+
+const CHANGED: SweepResult = { outcome: 'changed', differences: [] };
+const CURSOR_LOST: Difference = { name: 'cursor_lost' };
 
 async function readAccounts(
   deps: ReaderDeps,
@@ -127,8 +133,10 @@ async function judge(
   session: AllowanceSession,
   allowance: Address,
   reading: Reading,
+  known: Difference[] = [],
 ): Promise<SweepResult> {
-  const differences = compareWithChain(await session.events(), chainAccounts(allowance, reading));
+  const found = compareWithChain(await session.events(), chainAccounts(allowance, reading));
+  const differences = [...known, ...found];
   const trusted = differences.length === 0;
   await session.setTrusted(trusted);
   return trusted ? { outcome: 'trusted' } : { outcome: 'untrusted', differences };
@@ -144,7 +152,7 @@ async function sinceCursor(
 ): Promise<SweepResult | null> {
   try {
     const second = await readBetween(deps, session, allowance, first, 'cursor', signal);
-    return second === null ? { outcome: 'changed' } : await judge(session, allowance, second);
+    return second === null ? CHANGED : await judge(session, allowance, second);
   } catch (error) {
     if (error instanceof CursorLostError) return null;
     throw error;
@@ -158,12 +166,20 @@ async function sweepLocked(
   signal?: AbortSignal,
 ): Promise<SweepResult> {
   const first = await firstReading(deps, session, allowance, signal);
-  if (first === null) return { outcome: 'changed' };
+  if (first === null) return CHANGED;
+  const start = await session.cursor();
   const result = await sinceCursor(deps, session, allowance, first, signal);
   if (result !== null && result.outcome !== 'untrusted') return result;
   // Distrusted from here on, so that a reading that fails now leaves it that way.
   const third = await readBetween(deps, session, allowance, first, 'start', signal);
-  return third === null ? { outcome: 'changed' } : judge(session, allowance, third);
+  if (third === null) {
+    const differences = result?.differences ?? [CURSOR_LOST];
+    return { outcome: 'changed', differences };
+  }
+  // The history may agree, but until a newer transaction takes its place we cannot read on from
+  // a cursor that the node does not list.
+  const stuck = result === null && (await session.cursor())?.signature === start?.signature;
+  return judge(session, allowance, third, stuck ? [CURSOR_LOST] : []);
 }
 
 /** Catches up, and says whether the stored events agree with the chain. */

@@ -1,7 +1,7 @@
 // The loop: every tracked allowance, one at a time, until told to stop.
 import type { Address } from '@solana/kit';
 import type { Difference } from '../domain/compare.js';
-import { NodeRefusedError } from '../domain/errors.js';
+import { CursorLostError, NodeRefusedError } from '../domain/errors.js';
 import { catchUp } from './catch-up.js';
 import { checkCluster, checkNode } from './cluster.js';
 import type { ReaderDeps } from './ports.js';
@@ -45,6 +45,8 @@ interface Watch {
   failures: number;
   retryAt: number;
   sweepAt: number;
+  /** Set from a lost cursor until a sweep agrees again, so that only the first one hurries it. */
+  cursorLost: boolean;
 }
 
 const backoff = ({ pollMs, maxBackoffMs }: ReadChainSettings, failures: number): number =>
@@ -61,12 +63,13 @@ async function read(
     return;
   }
   const result = await sweep(deps, allowance, signal);
+  if ('differences' in result && result.differences.length > 0) {
+    deps.report({ kind: 'untrusted', allowance, differences: result.differences });
+  }
   // After `changed` or `busy` the sweep is still due.
   if (result.outcome === 'changed' || result.outcome === 'busy') return;
   watch.sweepAt = deps.clock.now() + deps.settings.sweepEveryMs;
-  if (result.outcome === 'untrusted') {
-    deps.report({ kind: 'untrusted', allowance, differences: result.differences });
-  }
+  if (result.outcome === 'trusted') watch.cursorLost = false;
 }
 
 /** A failing allowance waits longer each time, and the others are read as usual. */
@@ -83,6 +86,10 @@ async function visit(
   } catch (error) {
     if (signal.aborted) return;
     watch.failures += 1;
+    if (error instanceof CursorLostError && !watch.cursorLost) {
+      watch.cursorLost = true;
+      watch.sweepAt = 0;
+    }
     watch.retryAt = deps.clock.now() + backoff(deps.settings, watch.failures);
     deps.report({ kind: 'failed', allowance, error });
   }
@@ -97,7 +104,12 @@ async function round(
   await checkCluster(deps, signal);
   for (const { address } of await deps.store.allowances()) {
     if (signal.aborted) return;
-    const watch = watches.get(address) ?? { failures: 0, retryAt: 0, sweepAt: 0 };
+    const watch = watches.get(address) ?? {
+      failures: 0,
+      retryAt: 0,
+      sweepAt: 0,
+      cursorLost: false,
+    };
     watches.set(address, watch);
     await visit(deps, address, watch, signal);
   }

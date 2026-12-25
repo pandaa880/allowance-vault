@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ALLOWANCE_EVENT_NAMES, decodeEvents } from '../../src/domain/chain-events.js';
 import { EventConflictError, NotTrackedError } from '../../src/domain/errors.js';
 import { PgEventStore } from '../../src/infrastructure/pg/pg-event-store.js';
+import { chainQueries } from '../../src/infrastructure/pg/queries.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
 import { eventData } from '../support/event-bytes.js';
 import { PROGRAM } from '../support/fake-chain.js';
@@ -99,6 +100,40 @@ describe('the event store', () => {
       busy: false,
       value: 'ran',
     });
+  });
+
+  it('drops a connection whose transaction it could not end', async () => {
+    const { allowance, commit } = await tracked();
+    await commit(5n);
+    const released: unknown[] = [];
+    const flaky = new PgEventStore({
+      async connect() {
+        const client = await db.pool.connect();
+        return {
+          async query(text: string, values?: unknown[]) {
+            if (text === chainQueries.rollback) throw new Error('no answer');
+            if (text === chainQueries.advanceCursor) throw new Error('interrupted');
+            return client.query(text, values);
+          },
+          on: (event: 'error', listener: (error: Error) => void) => client.on(event, listener),
+          off: (event: 'error', listener: (error: Error) => void) => client.off(event, listener),
+          release(destroy?: Error | boolean) {
+            released.push(destroy);
+            client.release(destroy);
+          },
+        };
+      },
+    });
+
+    const work = flaky.withAllowance(allowance, async (session) => {
+      const through = { signature: newSignature(), slot: 6n };
+      await expect(session.commit(through, [])).rejects.toThrow('interrupted');
+      await session.setTrusted(true);
+    });
+
+    await expect(work).rejects.toThrow('did not end');
+    expect(released).toEqual([true]);
+    expect((await store.allowances()).find((a) => a.address === allowance)?.trusted).toBe(false);
   });
 
   it('gives no session for an allowance it does not track', async () => {

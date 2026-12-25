@@ -40,15 +40,15 @@ const addressSchema = z.custom<Address>((value) => typeof value === 'string' && 
 const signatureSchema = z.custom<Signature>(
   (value) => typeof value === 'string' && isSignature(value),
 );
-/** Present, even when it is `null`. */
-const errorField = z.unknown().refine((value) => value !== undefined, 'no `err`');
+/** Present, even when it is `null`, and nothing that could pass for a failure by mistake. */
+const errorField = z.union([z.null(), z.string().min(1), z.record(z.string(), z.unknown())]);
 const base58Data = z
   .string()
   .regex(/^[1-9A-HJ-NP-Za-km-z]*$/)
   .transform((text) => new Uint8Array(getBase58Encoder().encode(text)));
 const base64Data = z
   .string()
-  .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+  .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
   .transform((text) => new Uint8Array(getBase64Encoder().encode(text)));
 
 const signaturesSchema = z.array(
@@ -176,7 +176,7 @@ export function createChainRpc(
         })
         .send(limited(signal));
       return parse(signaturesSchema, answer, 'getSignaturesForAddress').map(
-        ({ signature, slot }) => ({ signature, slot }),
+        ({ signature, slot, err }) => ({ signature, slot, failed: err !== null }),
       );
     },
 
