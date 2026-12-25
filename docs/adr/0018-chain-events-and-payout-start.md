@@ -1,0 +1,51 @@
+# 0018 — Reading the chain, and starting payouts from it
+
+- **Status:** accepted
+- **Date:** 2026-12-25
+- **Requirements:** FR-36, FR-37, OQ-27
+
+## Context
+
+Until now a fake source started payouts. From slice 3 an approved claim on chain does. Three things can go wrong:
+
+- **We miss an event.** A claim is never paid, or a cancelled one keeps its reserve.
+- **We believe a false event.** Anyone can create an allowance in our program, with any destination and any attester.
+- **We act on something that later disappears.** Only finalized transactions are safe from that.
+
+## Part A: reading (PR 6a)
+
+1. **Only allowances we track are read.** Each has its own cursor. Tracking one checks that the account belongs to our program, sits at the address derived from its sender and id, and uses a mint we accept. A stranger's allowance is never read, so it cannot start anything.
+2. **Finalized only**, in every call.
+3. **From old to new.** The node lists signatures newest first. We page back to the cursor, collect the whole gap, then store from the oldest on. The events of one transaction and the new cursor are stored in one database transaction, and one process at a time works on an allowance.
+4. **An answer we cannot use stops the run and moves no cursor:** a listed transaction the node cannot return, a malformed answer, an event we cannot decode.
+5. **What counts as an event.** An inner instruction to our program that starts with Anchor's event tag, in a transaction that succeeded. The program accepts such a call only with a signature from its own event address, so nobody else can fake one. Log lines are never read. Events of another allowance in the same transaction are left to that allowance's cursor.
+6. **Safe to repeat.** The key is the signature, the outer instruction's index and the inner instruction's index. The same key with other content is an error: finalized history does not change. Events are never updated or deleted.
+7. **How we notice a missed event.** A cursor alone can skip silently. So a sweep compares the stored events with the accounts themselves:
+   - Read the allowance account and its open claims, catch up with the events, then read them again. If they changed in between, try again later.
+   - The number of claims, the rules version, the tracked funds and the state of each open claim must match what the events say.
+   - On a mismatch, read the allowance's whole history once more. If it still does not match, mark the allowance as **not trusted** until a later sweep matches. No payout starts for it, and the operator sees it.
+8. **The node must keep history.** At startup the reader checks the genesis hash against the configured one, and that the node can still return a finalized transaction much older than its short-term memory. If not, it refuses to run. The database remembers the genesis hash, so a cursor from one cluster is never used on another.
+9. **Order.** Within one slot we do not rely on the order the node reports. A claim's state is worked out from the set of its events, not from their sequence.
+
+## Part B: paying (PR 6b)
+
+1. **Claim id.** The partner knows a claim by its address. The ledger keeps its UUID key: the first 128 bits of `sha256("allowance-vault:claim:" + address)`, marked as UUID version 8. It is always the same for an address, and finding another address with the same id is not practical.
+2. **Scope.** The ledger scope is the allowance address and the claim's period index. The program sets the period; off-chain code only reads it.
+3. **When a payout starts.** The claim has a finalized `ClaimApproved` and no later ending, the allowance is tracked and trusted, and the route is our partner's: its attester key and its settlement account, from configuration. What was already started is asked of the workflow and the ledger, not remembered separately, so a crash between reading and starting loses nothing and starts nothing twice.
+4. **The partner captures, then pays.** The pay call carries the claim's address and the payee's details with the salt. The partner makes its five checks (ADR 0016) against the chain, captures through `land`, waits for `landed`, and only then pays INR. `unknown` is never treated as "not captured".
+5. **Who expires a claim.** Our server, some minutes after the expiry, with a key that holds only SOL for fees. Anyone may send it, so it needs no trust, and if our server is down anyone else can.
+6. **Who returns the reserve.** Only a finalized `ClaimRejected`, `ClaimCancelled`, `ClaimExpired` or `ClaimRefunded` returns it. While the payout workflow runs, it does so. If the workflow has ended, the reader's consumer posts the return itself. Both use the same idempotency key, so it happens once. A declined rate therefore no longer returns the reserve at once.
+7. **Capture wins a race.** If the capture lands before a cancel, the claim is released and the payout goes on.
+
+## Consequences
+
+- A missed event is found by the next sweep, not only when somebody complains.
+- A stranger can mention a tracked allowance in many transactions of their own and slow the reader down. They cannot make it believe anything. If it happens, it costs RPC calls and delay.
+- One node is trusted to tell the truth, as in ADR 0017. The sweep asks the same node, so it finds gaps, not lies.
+- Every program upgrade that adds or changes an event needs the reader updated first, or the reader stops.
+
+## Rejected
+
+- **Subscriptions (websocket) as the source.** They drop events on every reconnect. They may later wake the poller sooner.
+- **Reading by program id.** Strangers' allowances would fill our database, and one cursor would block everybody.
+- **A sequence number in every event.** It would show gaps directly, but it means changing the program and its tests. The sweep needs no change.

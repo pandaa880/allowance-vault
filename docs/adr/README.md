@@ -22,6 +22,7 @@ Write it when you decide, not after. Superseded ADRs stay, marked "Superseded by
 | [0015](0015-agent-proposals-and-policy-gate.md) | Agent proposals: the model proposes, a policy gate decides | proposed | 2026-12-23 |
 | [0016](0016-on-chain-vault-and-claims.md) | The on-chain program: vault, claims and how a payout is captured | accepted | 2026-12-25 |
 | [0017](0017-transaction-landing.md) | Transaction landing: record first, resend the same bytes, prove expiry | accepted | 2026-12-25 |
+| [0018](0018-chain-events-and-payout-start.md) | Reading the chain with a gap check, and starting payouts from finalized approvals | accepted | 2026-12-25 |
 
 Slice 2 also adds an addendum to 0012 (reversals and the restore entry, 2026-12-09). ADR 0017 covers transaction
 landing and the durable-nonce stance (slice 3). v2+ notes (2026-11-20) are appended as "Update" sections to
