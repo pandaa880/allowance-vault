@@ -8,9 +8,9 @@
 
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status:** slices 1, 2 and 2b (off-chain payout path, webhooks, reversals, FX quote and hold,
-> reconciliation, property tests, plain-words requests) are released as `v0.3.0`. Slice 3 is replacing Anchor's
-> template with the real program. Everything marked *proposed* below is
+> **Status:** slices 1, 2 and 2b (off-chain payout path, agent) are released as `v0.3.0`. Slice 3
+> (Solana program, client, chain reader, vault service, three-way report) is built and runs on
+> devnet; ADRs 0016 to 0019 describe it. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
 ## What this project is
@@ -121,7 +121,7 @@ as decisions.
 
 ## Repo map
 ```text
-programs/allowance-vault/   Anchor program (template sample until slice 3). tests/ = Rust LiteSVM tests.
+programs/allowance-vault/   Anchor program (slice 3, built). tests/ = Rust LiteSVM tests.
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
                             reconciliation (slice 2, built); client (slice 3); ui (slice 4).
