@@ -34,13 +34,26 @@ import {
   type PayoutClaim,
   type ReserveOutcome,
 } from '../domain/payout.js';
-import { claimRecordOf, InvalidPayoutClaim, parsePayoutClaim, parseRate } from './payout-claim.js';
+import { ledgerClaimId } from './chain-claim.js';
+import { createChainActivities, enquireForClaim, submitForClaim } from './chain-activities.js';
+import type { PayoutWorkflowInput } from './workflows.js';
+import {
+  claimRecordOf,
+  InvalidPayoutClaim,
+  parsePayoutClaim,
+  parsePeriodCap,
+  parseRate,
+} from './payout-claim.js';
+import type { ChainClaims, ClaimDetails } from './ports.js';
 
 export interface PayoutActivityDeps {
   readonly ledger: Ledger;
   readonly partner: PartnerPort;
   /** Snapshotted on a claim when its first rate is recorded. */
   readonly quotePolicy?: QuotePolicy;
+  /** Both are needed for claims on chain. */
+  readonly chainClaims?: ChainClaims;
+  readonly claimDetails?: ClaimDetails;
 }
 
 /** A claim's FX state when a run starts paying it. */
@@ -185,14 +198,51 @@ function createFxActivities({
   };
 }
 
+/** The payee is looked up by address and the money booked by id: they must be one claim. */
+function assertClaimOfAddress(claimId: string, claimAddress: string): void {
+  if (ledgerClaimId(claimAddress) !== claimId.toLowerCase()) {
+    throw new InvalidPayoutClaim('the claim id is not the one of the claim address');
+  }
+}
+
+/** What a claim on chain adds to the workflow's input. */
+type ChainInput = NonNullable<PayoutWorkflowInput['chain']>;
+
+/** The period's funding is the allowance's cap, raised when a claim first needs it. */
+function createFundingActivities({ ledger, chainClaims, claimDetails }: PayoutActivityDeps) {
+  return {
+    raiseFunding: (input: PayoutClaim, claimAddress: string, periodCap: string): Promise<void> =>
+      finalOnBug(async () => {
+        // Before anything is reserved, so a worker that cannot finish the claim does not start it.
+        if (!chainClaims || !claimDetails) {
+          throw new InvalidPayoutClaim('chain mode needs the chainClaims and claimDetails ports');
+        }
+        const { claimId, scope, currency } = claimRecordOf(input);
+        assertClaimOfAddress(claimId, claimAddress);
+        const total = parsePeriodCap(periodCap);
+        const outcome = await ledger.raiseFunding({ scope, currency, total });
+        if (!outcome.ok) throw refused(NEEDS_ATTENTION.posting, 'funding', outcome.error.kind);
+      }),
+  };
+}
+
 export function createPayoutActivities(deps: PayoutActivityDeps) {
   const { ledger, partner } = deps;
   return {
     ...createFxActivities(deps),
+    ...createFundingActivities(deps),
+    ...createChainActivities(deps),
 
-    /** Records the claim. Replaying the same claim is fine; another claim under its id is not. */
-    openClaim: (claim: PayoutClaim): Promise<void> =>
+    /**
+     * Records the claim. Replaying the same claim is fine; another claim under its id is not. A
+     * claim on chain is checked first, so that a wrong input leaves no row.
+     */
+    openClaim: (claim: PayoutClaim, chain?: ChainInput): Promise<void> =>
       finalOnBug(async () => {
+        if (chain) {
+          parsePeriodCap(chain.periodCap);
+          assertClaimOfAddress(claimRecordOf(claim).claimId, chain.claimAddress);
+        }
         const outcome = await ledger.openClaim(claimRecordOf(claim));
         if (!outcome.ok) throw refused(NEEDS_ATTENTION.claim, 'open claim', outcome.error.kind);
       }),
@@ -229,12 +279,21 @@ export function createPayoutActivities(deps: PayoutActivityDeps) {
       }),
 
     /**
-     * One pay call: reference = claim id, the same idempotency key on every call, the bound quote.
-     * Never throws for an unknown outcome; the workflow decides what to do with the answer.
+     * One pay call: reference = claim id (a claim on chain: its address, plus the payee), the same
+     * idempotency key on every call, the bound quote. Never throws for an unknown outcome; the
+     * workflow decides what to do with the answer.
      */
-    submitPayout: (input: PayoutClaim, quote: QuoteRef): Promise<PartnerAnswer> =>
+    submitPayout: (
+      input: PayoutClaim,
+      quote: QuoteRef,
+      claimAddress?: string,
+    ): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
+        if (claimAddress !== undefined) {
+          const { claimDetails } = deps;
+          return submitForClaim({ partner, claimDetails, claim, quote, claimAddress });
+        }
         const reply = await partner.submit({
           idempotencyKey: payoutKeys.partner(claim.claimId),
           amount: claim.amount,
@@ -246,9 +305,14 @@ export function createPayoutActivities(deps: PayoutActivityDeps) {
       }),
 
     /** Asks the partner what happened to the claim's payout. Read-only. */
-    enquirePayout: (input: PayoutClaim, quote: QuoteRef | null): Promise<PartnerAnswer> =>
+    enquirePayout: (
+      input: PayoutClaim,
+      quote: QuoteRef | null,
+      claimAddress?: string,
+    ): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
+        if (claimAddress !== undefined) return enquireForClaim(partner, claim, quote, claimAddress);
         return answerToEnquiry(await partner.enquire(claim.claimId), claim, quote);
       }),
 
@@ -269,6 +333,8 @@ export interface ReversalActivityDeps {
   /** The scope the reversal restores against: the claim's period is no longer trustworthy inside a
    * workflow, so the caller names it (S8, R5). */
   readonly currentScopeFor: (claim: ClaimRecord) => string | Promise<string>;
+  /** Needed to reverse a claim on chain. */
+  readonly chainClaims?: ChainClaims;
 }
 
 /**
@@ -320,16 +386,24 @@ async function bookReversal(ledger: Ledger, input: ReverseClaimInput): Promise<R
   return { ok: false, refusal: await reversalRefusalOf(ledger, input.claimId, second.error) };
 }
 
-export function createReversalActivities({ ledger, currentScopeFor }: ReversalActivityDeps) {
+export function createReversalActivities(deps: ReversalActivityDeps) {
+  const { ledger, currentScopeFor } = deps;
   return {
+    ...createChainActivities(deps),
+
     /**
      * Books the reversal. The current scope is resolved on every attempt, because the period can
      * close while the workflow waits. Refusals are answers, not errors, stripped to their kind so
      * the workflow decides whether to wait (payout not booked yet) or stop (a different payout id,
      * a failed payout) without carrying bigint amounts over the boundary.
      */
-    reverseClaim: (cmd: Omit<ReverseClaimInput, 'currentScope'>): Promise<ReversalOutcome> =>
+    reverseClaim: (
+      cmd: Omit<ReverseClaimInput, 'currentScope'>,
+      claimAddress?: string,
+    ): Promise<ReversalOutcome> =>
       finalOnBug(async () => {
+        // The refund was awaited at the address: nothing is booked for another claim.
+        if (claimAddress !== undefined) assertClaimOfAddress(cmd.claimId, claimAddress);
         const record = await ledger.claimRecord(cmd.claimId);
         if (!record.ok) return { ok: false, refusal: { kind: 'UnknownClaim' } };
         const currentScope = await currentScopeFor(record.value);

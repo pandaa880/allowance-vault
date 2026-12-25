@@ -1,0 +1,7338 @@
+{
+  "address": "CQBUdQmDXbYWFPMv6PtuATqj9ACJvKpF3BiRy58fPtqp",
+  "metadata": {
+    "name": "allowance_vault",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Created with Anchor"
+  },
+  "docs": [
+    "Instruction entry points. The rules live in `instructions/`."
+  ],
+  "instructions": [
+    {
+      "name": "add_initial_route",
+      "docs": [
+        "Adds a route while the allowance has never been used."
+      ],
+      "discriminator": [
+        33,
+        248,
+        221,
+        34,
+        56,
+        207,
+        13,
+        227
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays for the route."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance getting the route."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault, which no route may pay into."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_reserve",
+          "docs": [
+            "The allowance's rent reserve, whose address no destination may belong to."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "Classic token account the route will pay into."
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The new route."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "AddRouteArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_guardian",
+      "docs": [
+        "Applies a queued guardian change."
+      ],
+      "discriminator": [
+        21,
+        53,
+        96,
+        47,
+        52,
+        160,
+        87,
+        189
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the change's rent back.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The queued change, closed here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "apply_limits",
+      "docs": [
+        "Applies queued limits."
+      ],
+      "discriminator": [
+        41,
+        4,
+        24,
+        137,
+        3,
+        205,
+        147,
+        83
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the change's rent back.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The queued change, closed here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "apply_route",
+      "docs": [
+        "Adds a queued route."
+      ],
+      "discriminator": [
+        44,
+        155,
+        26,
+        29,
+        249,
+        46,
+        22,
+        200
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the change's rent and whatever the route did not need.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The queued change, which holds the route's rent."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "The queued destination, checked again."
+          ]
+        },
+        {
+          "name": "route",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "apply_withdrawal_wallet",
+      "docs": [
+        "Applies a queued withdrawal wallet."
+      ],
+      "discriminator": [
+        38,
+        122,
+        136,
+        237,
+        154,
+        32,
+        241,
+        51
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the change's rent back.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The queued change, closed here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "approve_claim",
+      "docs": [
+        "The guardian approves a claim."
+      ],
+      "discriminator": [
+        74,
+        228,
+        211,
+        63,
+        140,
+        255,
+        69,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "guardian",
+          "docs": [
+            "The allowance's guardian."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The level-2 pause; without it no claim moves."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "The route's recorded destination."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "route",
+          "type": "pubkey"
+        },
+        {
+          "name": "biller_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_change",
+      "docs": [
+        "Drops a queued change."
+      ],
+      "discriminator": [
+        100,
+        30,
+        4,
+        148,
+        3,
+        244,
+        243,
+        168
+      ],
+      "accounts": [
+        {
+          "name": "canceller",
+          "docs": [
+            "The sender, or the guardian for anything but a guardian change."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the change's rent back.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The queued change, closed here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "cancel_claim",
+      "docs": [
+        "Takes a pending claim back."
+      ],
+      "discriminator": [
+        179,
+        1,
+        212,
+        49,
+        81,
+        144,
+        221,
+        140
+      ],
+      "accounts": [
+        {
+          "name": "canceller",
+          "docs": [
+            "The sender or the spender; anyone once the claim is under older rules."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "cancel_resignation",
+      "docs": [
+        "Takes the notice back."
+      ],
+      "discriminator": [
+        0,
+        205,
+        131,
+        103,
+        185,
+        40,
+        211,
+        76
+      ],
+      "accounts": [
+        {
+          "name": "guardian",
+          "docs": [
+            "The allowance's guardian."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "capture_claim",
+      "docs": [
+        "The partner takes an approved claim's USDC."
+      ],
+      "discriminator": [
+        87,
+        159,
+        31,
+        138,
+        202,
+        50,
+        183,
+        127
+      ],
+      "accounts": [
+        {
+          "name": "attester",
+          "docs": [
+            "The route's attester."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The level-2 pause; without it no claim moves."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "The route's recorded destination."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "close_claim",
+      "docs": [
+        "Closes a finished claim."
+      ],
+      "discriminator": [
+        42,
+        177,
+        165,
+        35,
+        213,
+        179,
+        211,
+        19
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim; its lamports go to the reserve that paid them."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_reserve",
+          "docs": [
+            "The allowance's rent reserve."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "confirm_payout",
+      "docs": [
+        "The partner records its receipt."
+      ],
+      "discriminator": [
+        148,
+        97,
+        145,
+        2,
+        85,
+        139,
+        4,
+        140
+      ],
+      "accounts": [
+        {
+          "name": "attester",
+          "docs": [
+            "The route's attester."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance. Only read: naming it lets a reader that follows the allowance find",
+            "this transaction."
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "receipt_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_allowance",
+      "docs": [
+        "Creates an allowance with its vault and rent reserve."
+      ],
+      "discriminator": [
+        190,
+        211,
+        142,
+        34,
+        59,
+        121,
+        122,
+        141
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays for the accounts and becomes the sender."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The vault's mint; the account type requires the classic Token program."
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The new allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sender"
+              },
+              {
+                "kind": "arg",
+                "path": "args.id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "Holds the USDC; only the allowance's address can move it."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_reserve",
+          "docs": [
+            "Holds the lamports that will pay for claim accounts."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "CreateAllowanceArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_config",
+      "docs": [
+        "Sets up the level-2 pause."
+      ],
+      "discriminator": [
+        201,
+        207,
+        243,
+        114,
+        75,
+        111,
+        47,
+        189
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "docs": [
+            "The program's upgrade authority, who also pays the rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The one config."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program_data",
+          "docs": [
+            "The loader's record of this program, which names the upgrade authority. Its address is",
+            "derived from our own id, so no other program's record can stand in."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  169,
+                  96,
+                  194,
+                  171,
+                  216,
+                  118,
+                  181,
+                  121,
+                  99,
+                  38,
+                  128,
+                  66,
+                  221,
+                  139,
+                  65,
+                  226,
+                  198,
+                  220,
+                  248,
+                  116,
+                  198,
+                  56,
+                  67,
+                  156,
+                  218,
+                  4,
+                  191,
+                  62,
+                  53,
+                  50,
+                  207,
+                  107
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                2,
+                168,
+                246,
+                145,
+                78,
+                136,
+                161,
+                176,
+                226,
+                16,
+                21,
+                62,
+                247,
+                99,
+                174,
+                43,
+                0,
+                194,
+                185,
+                61,
+                22,
+                193,
+                36,
+                210,
+                192,
+                83,
+                122,
+                16,
+                4,
+                128,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "pause_authority",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "disable_route",
+      "docs": [
+        "Switches a route off for good."
+      ],
+      "discriminator": [
+        113,
+        226,
+        157,
+        91,
+        114,
+        105,
+        201,
+        208
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Also gets the rent of a dropped change."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The route to switch off."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "asked for, so a change that was cancelled or applied a moment ago cannot make this fail."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "expire_claim",
+      "docs": [
+        "Clears a claim that ran out of time."
+      ],
+      "discriminator": [
+        176,
+        78,
+        241,
+        29,
+        159,
+        81,
+        26,
+        6
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "fail_payout",
+      "docs": [
+        "The partner reports a failed payout."
+      ],
+      "discriminator": [
+        22,
+        230,
+        119,
+        81,
+        205,
+        216,
+        134,
+        50
+      ],
+      "accounts": [
+        {
+          "name": "attester",
+          "docs": [
+            "The route's attester."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance. Only read: naming it lets a reader that follows the allowance find",
+            "this transaction."
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "reason",
+          "type": "u16"
+        }
+      ]
+    },
+    {
+      "name": "finish_resignation",
+      "docs": [
+        "Removes a guardian whose notice ended."
+      ],
+      "discriminator": [
+        18,
+        15,
+        167,
+        142,
+        13,
+        10,
+        26,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "fund",
+      "docs": [
+        "Moves USDC from the funder into the vault."
+      ],
+      "discriminator": [
+        218,
+        188,
+        111,
+        221,
+        152,
+        113,
+        174,
+        7
+      ],
+      "accounts": [
+        {
+          "name": "funder",
+          "docs": [
+            "Owner or delegate of `source`; the Token program checks it."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance being funded."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "source",
+          "docs": [
+            "Token account the USDC comes from."
+          ],
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "lift_program_pause",
+      "docs": [
+        "Ends that pause early."
+      ],
+      "discriminator": [
+        208,
+        161,
+        135,
+        7,
+        201,
+        117,
+        116,
+        137
+      ],
+      "accounts": [
+        {
+          "name": "pause_authority",
+          "docs": [
+            "The key recorded in `Config`."
+          ],
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The one config."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "queue_guardian",
+      "docs": [
+        "Queues a guardian change."
+      ],
+      "discriminator": [
+        162,
+        109,
+        143,
+        68,
+        13,
+        78,
+        27,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays the change's rent and gets it back when the change closes."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The one queued change; there can be no second while it exists."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "guardian",
+          "type": {
+            "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
+      "name": "queue_limits",
+      "docs": [
+        "Queues looser, or mixed, limits."
+      ],
+      "discriminator": [
+        94,
+        206,
+        179,
+        246,
+        158,
+        200,
+        159,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays the change's rent and gets it back when the change closes."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The one queued change; there can be no second while it exists."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "change",
+          "type": {
+            "defined": {
+              "name": "LimitsChange"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "queue_route",
+      "docs": [
+        "Queues a new route."
+      ],
+      "discriminator": [
+        66,
+        196,
+        61,
+        199,
+        56,
+        101,
+        159,
+        202
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays the change's and the route's rent now."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "Classic token account the route will pay into."
+          ]
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The one queued change."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "AddRouteArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "queue_withdrawal_wallet",
+      "docs": [
+        "Queues a new withdrawal wallet."
+      ],
+      "discriminator": [
+        73,
+        108,
+        63,
+        61,
+        68,
+        248,
+        110,
+        173
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Pays the change's rent and gets it back when the change closes."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "The one queued change; there can be no second while it exists."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "wallet",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "refund_claim",
+      "docs": [
+        "The partner returns a claim's USDC."
+      ],
+      "discriminator": [
+        157,
+        23,
+        164,
+        146,
+        176,
+        53,
+        147,
+        143
+      ],
+      "accounts": [
+        {
+          "name": "attester",
+          "docs": [
+            "The route's attester, who also owns the source tokens."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The claim's route."
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "source",
+          "docs": [
+            "The attester's own token account. A delegation to the attester is not enough."
+          ],
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "reject_claim",
+      "docs": [
+        "The guardian refuses a claim."
+      ],
+      "discriminator": [
+        238,
+        185,
+        227,
+        8,
+        51,
+        188,
+        35,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "guardian",
+          "docs": [
+            "The allowance's guardian."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          },
+          "relations": [
+            "claim"
+          ]
+        },
+        {
+          "name": "claim",
+          "docs": [
+            "The claim."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "claim.allowance",
+                "account": "Claim"
+              },
+              {
+                "kind": "account",
+                "path": "claim.number",
+                "account": "Claim"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "request_claim",
+      "docs": [
+        "Asks for money on a route."
+      ],
+      "discriminator": [
+        66,
+        26,
+        55,
+        136,
+        27,
+        129,
+        50,
+        254
+      ],
+      "accounts": [
+        {
+          "name": "requester",
+          "docs": [
+            "The spender or the sender. Needs no SOL."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The level-2 pause; without it no claim moves."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The claim's allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "route",
+          "docs": [
+            "The route to pay on."
+          ]
+        },
+        {
+          "name": "claim",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              },
+              {
+                "kind": "arg",
+                "path": "number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_reserve",
+          "docs": [
+            "Pays the claim's rent."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "The route's recorded destination."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "number",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "biller_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "resign",
+      "docs": [
+        "Gives the guardian's notice."
+      ],
+      "discriminator": [
+        177,
+        177,
+        153,
+        96,
+        88,
+        149,
+        206,
+        225
+      ],
+      "accounts": [
+        {
+          "name": "guardian",
+          "docs": [
+            "The allowance's guardian."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_program_pause",
+      "docs": [
+        "Stops claims for every allowance, for a while."
+      ],
+      "discriminator": [
+        65,
+        58,
+        255,
+        225,
+        51,
+        31,
+        134,
+        51
+      ],
+      "accounts": [
+        {
+          "name": "pause_authority",
+          "docs": [
+            "The key recorded in `Config`."
+          ],
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The one config."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "seconds",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "tighten",
+      "docs": [
+        "Makes the rules stricter at once."
+      ],
+      "discriminator": [
+        123,
+        119,
+        90,
+        10,
+        140,
+        44,
+        191,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Also gets the rent of a dropped change."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "asked for, so a change that was cancelled or applied a moment ago cannot make this fail."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "TightenArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "undo_tightening",
+      "docs": [
+        "Restores the limits from before a tightening."
+      ],
+      "discriminator": [
+        34,
+        26,
+        147,
+        136,
+        223,
+        27,
+        57,
+        225
+      ],
+      "accounts": [
+        {
+          "name": "guardian",
+          "docs": [
+            "The allowance's guardian."
+          ],
+          "signer": true
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sender",
+          "docs": [
+            "Gets the rent of a dropped change.",
+            "sender's key can reassign the wallet, which must not block anyone here."
+          ],
+          "writable": true
+        },
+        {
+          "name": "pending_change",
+          "docs": [
+            "asked for, so a change that was cancelled or applied a moment ago cannot make this fail."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  104,
+                  97,
+                  110,
+                  103,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "withdraw",
+      "docs": [
+        "Returns USDC to the recorded withdrawal wallet."
+      ],
+      "discriminator": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Also pays for the withdrawal token account if it has to be created."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance being withdrawn from."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The allowance's mint."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "The allowance's vault."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "withdrawal_wallet"
+        },
+        {
+          "name": "destination",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "docs": [
+            "The classic Token program."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "docs": [
+            "Creates the withdrawal token account."
+          ],
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "withdraw_rent",
+      "docs": [
+        "Returns SOL from the rent reserve to the sender."
+      ],
+      "discriminator": [
+        226,
+        7,
+        41,
+        158,
+        173,
+        111,
+        192,
+        107
+      ],
+      "accounts": [
+        {
+          "name": "sender",
+          "docs": [
+            "Receives the lamports."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "allowance"
+          ]
+        },
+        {
+          "name": "allowance",
+          "docs": [
+            "The allowance the reserve belongs to."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  108,
+                  108,
+                  111,
+                  119,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance.sender",
+                "account": "Allowance"
+              },
+              {
+                "kind": "account",
+                "path": "allowance.id",
+                "account": "Allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_reserve",
+          "docs": [
+            "The allowance's rent reserve."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "allowance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "The System program."
+          ],
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": {
+            "option": "u64"
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Allowance",
+      "discriminator": [
+        144,
+        8,
+        184,
+        213,
+        49,
+        248,
+        73,
+        131
+      ]
+    },
+    {
+      "name": "Claim",
+      "discriminator": [
+        155,
+        70,
+        22,
+        176,
+        123,
+        215,
+        246,
+        102
+      ]
+    },
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "PendingChange",
+      "discriminator": [
+        232,
+        183,
+        176,
+        196,
+        15,
+        195,
+        115,
+        147
+      ]
+    },
+    {
+      "name": "Route",
+      "discriminator": [
+        80,
+        179,
+        58,
+        115,
+        52,
+        19,
+        146,
+        134
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "AllowanceCreated",
+      "discriminator": [
+        94,
+        39,
+        221,
+        99,
+        199,
+        20,
+        181,
+        101
+      ]
+    },
+    {
+      "name": "ChangeCancelled",
+      "discriminator": [
+        139,
+        179,
+        97,
+        81,
+        214,
+        21,
+        119,
+        93
+      ]
+    },
+    {
+      "name": "ClaimApproved",
+      "discriminator": [
+        145,
+        132,
+        254,
+        121,
+        138,
+        95,
+        135,
+        51
+      ]
+    },
+    {
+      "name": "ClaimCancelled",
+      "discriminator": [
+        219,
+        39,
+        67,
+        208,
+        89,
+        48,
+        164,
+        167
+      ]
+    },
+    {
+      "name": "ClaimClosed",
+      "discriminator": [
+        73,
+        155,
+        63,
+        71,
+        195,
+        114,
+        28,
+        232
+      ]
+    },
+    {
+      "name": "ClaimExpired",
+      "discriminator": [
+        224,
+        96,
+        139,
+        90,
+        26,
+        10,
+        65,
+        93
+      ]
+    },
+    {
+      "name": "ClaimRefunded",
+      "discriminator": [
+        159,
+        119,
+        215,
+        150,
+        91,
+        104,
+        67,
+        142
+      ]
+    },
+    {
+      "name": "ClaimRejected",
+      "discriminator": [
+        108,
+        107,
+        44,
+        113,
+        45,
+        127,
+        6,
+        77
+      ]
+    },
+    {
+      "name": "ClaimReleased",
+      "discriminator": [
+        245,
+        109,
+        113,
+        221,
+        103,
+        69,
+        45,
+        93
+      ]
+    },
+    {
+      "name": "ClaimRequested",
+      "discriminator": [
+        204,
+        141,
+        47,
+        39,
+        51,
+        65,
+        169,
+        32
+      ]
+    },
+    {
+      "name": "ConfigCreated",
+      "discriminator": [
+        195,
+        73,
+        104,
+        161,
+        166,
+        245,
+        4,
+        120
+      ]
+    },
+    {
+      "name": "Funded",
+      "discriminator": [
+        67,
+        84,
+        56,
+        88,
+        192,
+        12,
+        201,
+        177
+      ]
+    },
+    {
+      "name": "GuardianApplied",
+      "discriminator": [
+        42,
+        206,
+        48,
+        253,
+        50,
+        222,
+        117,
+        77
+      ]
+    },
+    {
+      "name": "GuardianLeft",
+      "discriminator": [
+        148,
+        253,
+        167,
+        233,
+        52,
+        163,
+        115,
+        36
+      ]
+    },
+    {
+      "name": "GuardianQueued",
+      "discriminator": [
+        8,
+        210,
+        28,
+        122,
+        94,
+        119,
+        26,
+        238
+      ]
+    },
+    {
+      "name": "GuardianResigning",
+      "discriminator": [
+        87,
+        242,
+        141,
+        214,
+        51,
+        231,
+        107,
+        104
+      ]
+    },
+    {
+      "name": "LimitsApplied",
+      "discriminator": [
+        2,
+        13,
+        108,
+        124,
+        155,
+        79,
+        234,
+        74
+      ]
+    },
+    {
+      "name": "LimitsQueued",
+      "discriminator": [
+        7,
+        205,
+        207,
+        158,
+        20,
+        184,
+        176,
+        255
+      ]
+    },
+    {
+      "name": "PayoutConfirmed",
+      "discriminator": [
+        154,
+        88,
+        99,
+        253,
+        56,
+        50,
+        182,
+        126
+      ]
+    },
+    {
+      "name": "PayoutFailed",
+      "discriminator": [
+        152,
+        242,
+        208,
+        50,
+        199,
+        177,
+        175,
+        76
+      ]
+    },
+    {
+      "name": "ProgramPauseLifted",
+      "discriminator": [
+        149,
+        211,
+        13,
+        44,
+        138,
+        216,
+        184,
+        48
+      ]
+    },
+    {
+      "name": "ProgramPauseSet",
+      "discriminator": [
+        146,
+        26,
+        42,
+        126,
+        14,
+        104,
+        169,
+        161
+      ]
+    },
+    {
+      "name": "RentWithdrawn",
+      "discriminator": [
+        6,
+        196,
+        23,
+        154,
+        130,
+        106,
+        76,
+        2
+      ]
+    },
+    {
+      "name": "ResignationCancelled",
+      "discriminator": [
+        193,
+        17,
+        135,
+        98,
+        248,
+        79,
+        194,
+        40
+      ]
+    },
+    {
+      "name": "RouteAdded",
+      "discriminator": [
+        175,
+        203,
+        219,
+        165,
+        167,
+        147,
+        70,
+        213
+      ]
+    },
+    {
+      "name": "RouteApplied",
+      "discriminator": [
+        103,
+        108,
+        175,
+        51,
+        95,
+        199,
+        193,
+        135
+      ]
+    },
+    {
+      "name": "RouteDisabled",
+      "discriminator": [
+        84,
+        115,
+        237,
+        193,
+        210,
+        53,
+        101,
+        26
+      ]
+    },
+    {
+      "name": "RouteQueued",
+      "discriminator": [
+        254,
+        162,
+        239,
+        53,
+        163,
+        68,
+        49,
+        12
+      ]
+    },
+    {
+      "name": "RulesTightened",
+      "discriminator": [
+        149,
+        239,
+        147,
+        17,
+        90,
+        14,
+        173,
+        112
+      ]
+    },
+    {
+      "name": "TighteningUndone",
+      "discriminator": [
+        12,
+        180,
+        219,
+        61,
+        149,
+        52,
+        118,
+        14
+      ]
+    },
+    {
+      "name": "WithdrawalWalletApplied",
+      "discriminator": [
+        251,
+        19,
+        108,
+        190,
+        44,
+        198,
+        102,
+        253
+      ]
+    },
+    {
+      "name": "WithdrawalWalletQueued",
+      "discriminator": [
+        251,
+        150,
+        124,
+        129,
+        100,
+        212,
+        60,
+        255
+      ]
+    },
+    {
+      "name": "Withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "GuardianNotIndependent",
+      "msg": "The guardian must not be the sender or the spender"
+    },
+    {
+      "code": 6001,
+      "name": "DefaultAddress",
+      "msg": "The default address cannot hold a role"
+    },
+    {
+      "code": 6002,
+      "name": "WithdrawalWalletIsOwnAccount",
+      "msg": "The withdrawal wallet cannot be an account of this allowance"
+    },
+    {
+      "code": 6003,
+      "name": "AnchorInFuture",
+      "msg": "The period anchor cannot be in the future"
+    },
+    {
+      "code": 6004,
+      "name": "PeriodLengthOutOfBounds",
+      "msg": "The period length is outside the allowed bounds"
+    },
+    {
+      "code": 6005,
+      "name": "CapOutOfBounds",
+      "msg": "The cap must be above zero and at most 1,000,000 USDC"
+    },
+    {
+      "code": 6006,
+      "name": "ThresholdAboveCap",
+      "msg": "The threshold cannot be above the cap"
+    },
+    {
+      "code": 6007,
+      "name": "MintDecimals",
+      "msg": "The mint must have 6 decimals"
+    },
+    {
+      "code": 6008,
+      "name": "ReserveNotRentExempt",
+      "msg": "The rent reserve must end empty or rent-exempt"
+    },
+    {
+      "code": 6009,
+      "name": "NotSender",
+      "msg": "Only the sender of this allowance may do this"
+    },
+    {
+      "code": 6010,
+      "name": "AllowanceAlreadyUsed",
+      "msg": "Initial routes are only allowed before any funding or claim"
+    },
+    {
+      "code": 6011,
+      "name": "TooManyRoutes",
+      "msg": "An allowance has at most 16 routes"
+    },
+    {
+      "code": 6012,
+      "name": "WrongMint",
+      "msg": "The token account is for another mint"
+    },
+    {
+      "code": 6013,
+      "name": "DestinationIsVault",
+      "msg": "A route cannot pay into the vault"
+    },
+    {
+      "code": 6014,
+      "name": "DestinationOwnedByAllowance",
+      "msg": "A route cannot pay into an account the allowance owns"
+    },
+    {
+      "code": 6015,
+      "name": "AttesterRequired",
+      "msg": "A partner route needs an attester"
+    },
+    {
+      "code": 6016,
+      "name": "AttesterNotAllowed",
+      "msg": "A wallet route cannot have an attester"
+    },
+    {
+      "code": 6017,
+      "name": "ZeroAmount",
+      "msg": "The amount must be above zero"
+    },
+    {
+      "code": 6018,
+      "name": "InsufficientVaultBalance",
+      "msg": "The vault does not hold that much"
+    },
+    {
+      "code": 6019,
+      "name": "WrongWithdrawalWallet",
+      "msg": "Not the recorded withdrawal wallet"
+    },
+    {
+      "code": 6020,
+      "name": "WrongWithdrawalAccount",
+      "msg": "Not the associated token account of the withdrawal wallet"
+    },
+    {
+      "code": 6021,
+      "name": "WithdrawalAccountReassigned",
+      "msg": "The withdrawal token account no longer belongs to the withdrawal wallet"
+    },
+    {
+      "code": 6022,
+      "name": "InsufficientReserve",
+      "msg": "The rent reserve does not hold that much"
+    },
+    {
+      "code": 6023,
+      "name": "BeforePeriodAnchor",
+      "msg": "The time is before the period anchor"
+    },
+    {
+      "code": 6024,
+      "name": "MathOverflow",
+      "msg": "A number went out of range"
+    },
+    {
+      "code": 6025,
+      "name": "FirstFundingNotSender",
+      "msg": "The sender has to fund the allowance first"
+    },
+    {
+      "code": 6026,
+      "name": "NotUpgradeAuthority",
+      "msg": "Only the program's upgrade authority may do this"
+    },
+    {
+      "code": 6027,
+      "name": "AllowancePaused",
+      "msg": "The sender has paused this allowance"
+    },
+    {
+      "code": 6028,
+      "name": "ProgramPaused",
+      "msg": "Claims are paused for every allowance"
+    },
+    {
+      "code": 6029,
+      "name": "NotClaimant",
+      "msg": "Only the sender or the spender may do this"
+    },
+    {
+      "code": 6030,
+      "name": "ClaimPending",
+      "msg": "Another claim is still pending"
+    },
+    {
+      "code": 6031,
+      "name": "ClaimNumberMismatch",
+      "msg": "A claim must take the next number"
+    },
+    {
+      "code": 6032,
+      "name": "RouteInactive",
+      "msg": "The route is disabled"
+    },
+    {
+      "code": 6033,
+      "name": "CapExceeded",
+      "msg": "The amount is above what is left of the cap"
+    },
+    {
+      "code": 6034,
+      "name": "InsufficientTrackedFunds",
+      "msg": "The funded amount does not cover this"
+    },
+    {
+      "code": 6035,
+      "name": "GuardianRequired",
+      "msg": "Above the threshold a guardian is needed"
+    },
+    {
+      "code": 6036,
+      "name": "NotGuardian",
+      "msg": "Only the guardian of this allowance may do this"
+    },
+    {
+      "code": 6037,
+      "name": "WrongClaimState",
+      "msg": "The claim is not in a state that allows this"
+    },
+    {
+      "code": 6038,
+      "name": "RulesChanged",
+      "msg": "The rules changed since the claim was made"
+    },
+    {
+      "code": 6039,
+      "name": "ClaimExpired",
+      "msg": "The claim has expired"
+    },
+    {
+      "code": 6040,
+      "name": "ClaimNotExpired",
+      "msg": "The claim has not expired yet"
+    },
+    {
+      "code": 6041,
+      "name": "ClaimTermsMismatch",
+      "msg": "The claim's terms differ from what was signed"
+    },
+    {
+      "code": 6042,
+      "name": "ClaimAmountMismatch",
+      "msg": "Capture takes exactly the claim's amount"
+    },
+    {
+      "code": 6043,
+      "name": "NotPartnerRoute",
+      "msg": "Only a partner route allows this"
+    },
+    {
+      "code": 6044,
+      "name": "NotAttester",
+      "msg": "Only the route's attester may do this"
+    },
+    {
+      "code": 6045,
+      "name": "RefundSourceNotAttesters",
+      "msg": "A refund comes from the attester's own tokens"
+    },
+    {
+      "code": 6046,
+      "name": "WrongRoute",
+      "msg": "Not the claim's route"
+    },
+    {
+      "code": 6047,
+      "name": "WrongDestination",
+      "msg": "Not the route's destination"
+    },
+    {
+      "code": 6048,
+      "name": "WrongAllowance",
+      "msg": "The claim is of another allowance"
+    },
+    {
+      "code": 6049,
+      "name": "ClaimTooRecentToClose",
+      "msg": "A confirmed claim stays open for a while after release"
+    },
+    {
+      "code": 6050,
+      "name": "NothingToChange",
+      "msg": "This would change nothing"
+    },
+    {
+      "code": 6051,
+      "name": "NotStricter",
+      "msg": "Only a stricter value applies at once"
+    },
+    {
+      "code": 6052,
+      "name": "ChangeAlreadyQueued",
+      "msg": "Another change is already queued"
+    },
+    {
+      "code": 6053,
+      "name": "WrongChangeKind",
+      "msg": "The queued change is of another kind"
+    },
+    {
+      "code": 6054,
+      "name": "ChangeNotDue",
+      "msg": "The queued change cannot apply yet"
+    },
+    {
+      "code": 6055,
+      "name": "NotCanceller",
+      "msg": "Only the sender or the guardian may do this"
+    },
+    {
+      "code": 6056,
+      "name": "NothingToUndo",
+      "msg": "There is no tightening left to undo"
+    },
+    {
+      "code": 6057,
+      "name": "AlreadyResigning",
+      "msg": "The guardian is already resigning"
+    },
+    {
+      "code": 6058,
+      "name": "NotResigning",
+      "msg": "The guardian is not resigning"
+    },
+    {
+      "code": 6059,
+      "name": "ResignationNotDue",
+      "msg": "The resignation is not due yet"
+    },
+    {
+      "code": 6060,
+      "name": "PauseLengthOutOfBounds",
+      "msg": "A pause lasts above zero and at most the maximum"
+    },
+    {
+      "code": 6061,
+      "name": "PauseTooSoon",
+      "msg": "The next pause cannot be set yet"
+    },
+    {
+      "code": 6062,
+      "name": "ProgramNotPaused",
+      "msg": "No pause is running"
+    },
+    {
+      "code": 6063,
+      "name": "NotPauseAuthority",
+      "msg": "Only the pause authority may do this"
+    }
+  ],
+  "types": [
+    {
+      "name": "AddRouteArgs",
+      "docs": [
+        "What a new route is."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "kind",
+            "docs": [
+              "How money leaves on it."
+            ],
+            "type": {
+              "defined": {
+                "name": "RouteKind"
+              }
+            }
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "The partner's key: required on partner routes, forbidden on wallet routes."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Allowance",
+      "docs": [
+        "One sender's rules and the bookkeeping for one vault."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sender",
+            "docs": [
+              "Owns the rules and is the only one who can take money out."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "id",
+            "docs": [
+              "Chosen by the sender; part of the address, so it is kept to sign as the allowance."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "Who may claim besides the sender."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Co-signs claims above the threshold."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "mint",
+            "docs": [
+              "The only mint the vault accepts."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "withdrawal_wallet",
+            "docs": [
+              "Withdrawals go to this wallet's associated token account, nowhere else."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Most that claims can use in one period, in base units."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Claims above this need the guardian."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Level-1 pause. Never blocks withdrawal."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Only goes up; a claim of an older version is unusable."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "period_anchor",
+            "docs": [
+              "Start of period 0, a Unix time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "period_length",
+            "docs": [
+              "Seconds in one period. Fixed for the life of the allowance."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "period_index",
+            "docs": [
+              "Period that `period_used` belongs to."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "period_used",
+            "docs": [
+              "Amount counted against the cap in `period_index`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tracked_funds",
+            "docs": [
+              "What claims may use. Kept here so a direct transfer into the vault adds nothing."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "ever_funded",
+            "docs": [
+              "Set by the first funding and never cleared. `tracked_funds` can return to zero, and that",
+              "must not reopen the undelayed adding of routes."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "next_route",
+            "docs": [
+              "Number of the next route."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "next_claim",
+            "docs": [
+              "Number of the next claim. Only goes up, so a claim address is never reused."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending_claim",
+            "docs": [
+              "The one claim that is not finished yet."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "PendingClaim"
+                }
+              }
+            }
+          },
+          {
+            "name": "guardian_leave_at",
+            "docs": [
+              "When a resigning guardian leaves, a Unix time."
+            ],
+            "type": {
+              "option": "i64"
+            }
+          },
+          {
+            "name": "queued",
+            "docs": [
+              "What the one `PendingChange` holds, so an instruction that has to drop it cannot be given",
+              "none."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "ChangeKind"
+                }
+              }
+            }
+          },
+          {
+            "name": "undo",
+            "docs": [
+              "What the guardian can restore after a tightening."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "UndoSnapshot"
+                }
+              }
+            }
+          },
+          {
+            "name": "bumps",
+            "docs": [
+              "Canonical bumps, so later instructions do not search for them."
+            ],
+            "type": {
+              "defined": {
+                "name": "AllowanceBumps"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "AllowanceBumps",
+      "docs": [
+        "Bumps of the addresses that belong to one allowance."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "Bump of the `Allowance`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "vault",
+            "docs": [
+              "Bump of the vault token account."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "rent_reserve",
+            "docs": [
+              "Bump of the rent reserve."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AllowanceCreated",
+      "docs": [
+        "An allowance, its vault and its rent reserve were created."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The new allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "sender",
+            "docs": [
+              "Its sender."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "id",
+            "docs": [
+              "The sender's id for it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "mint",
+            "docs": [
+              "The vault's mint."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "Spender, if any."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Guardian, if any."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "withdrawal_wallet",
+            "docs": [
+              "Where withdrawals go."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Cap per period."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Guardian threshold."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "period_anchor",
+            "docs": [
+              "Start of period 0."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "period_length",
+            "docs": [
+              "Seconds in one period."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "rent_lamports",
+            "docs": [
+              "Lamports the sender put into the rent reserve."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Change",
+      "docs": [
+        "A queued change with its new values."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Limits",
+            "fields": [
+              {
+                "defined": {
+                  "name": "LimitsChange"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Route",
+            "fields": [
+              {
+                "name": "kind",
+                "docs": [
+                  "How money leaves on it."
+                ],
+                "type": {
+                  "defined": {
+                    "name": "RouteKind"
+                  }
+                }
+              },
+              {
+                "name": "destination",
+                "docs": [
+                  "The token account it pays."
+                ],
+                "type": "pubkey"
+              },
+              {
+                "name": "attester",
+                "docs": [
+                  "The partner's key, on partner routes."
+                ],
+                "type": {
+                  "option": "pubkey"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Guardian",
+            "fields": [
+              {
+                "option": "pubkey"
+              }
+            ]
+          },
+          {
+            "name": "WithdrawalWallet",
+            "fields": [
+              "pubkey"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ChangeCancelled",
+      "docs": [
+        "A queued change was dropped before it applied."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "What it was."
+            ],
+            "type": {
+              "defined": {
+                "name": "ChangeKind"
+              }
+            }
+          },
+          {
+            "name": "canceller",
+            "docs": [
+              "Who dropped it."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ChangeKind",
+      "docs": [
+        "What a queued change is about."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Limits"
+          },
+          {
+            "name": "Route"
+          },
+          {
+            "name": "Guardian"
+          },
+          {
+            "name": "WithdrawalWallet"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claim",
+      "docs": [
+        "One request for money. Its terms never change."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance it belongs to."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Position among the allowance's claims; never reused."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "The `Route` account it pays on."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "requester",
+            "docs": [
+              "Who asked."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "In base units."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "biller_hash",
+            "docs": [
+              "Salted hash of the payee's details."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "period_index",
+            "docs": [
+              "The period the amount counts against."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Unusable once the allowance's version differs."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "docs": [
+              "Where it is in its life."
+            ],
+            "type": {
+              "defined": {
+                "name": "ClaimState"
+              }
+            }
+          },
+          {
+            "name": "requested_at",
+            "docs": [
+              "When it was asked, a Unix time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "docs": [
+              "From this time on it cannot be approved or captured."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "released_at",
+            "docs": [
+              "When the USDC left the vault."
+            ],
+            "type": {
+              "option": "i64"
+            }
+          },
+          {
+            "name": "receipt_hash",
+            "docs": [
+              "The partner's receipt."
+            ],
+            "type": {
+              "option": {
+                "array": [
+                  "u8",
+                  32
+                ]
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "Canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimApproved",
+      "docs": [
+        "A claim may now be captured by the partner."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "Its route."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "biller_hash",
+            "docs": [
+              "Salted hash of the payee."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "The rules it was made under."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "expires_at",
+            "docs": [
+              "When it lapses."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimCancelled",
+      "docs": [
+        "A pending claim was cancelled."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "canceller",
+            "docs": [
+              "Who cleared it: a claimant, or anyone once the rules had changed."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimClosed",
+      "docs": [
+        "A finished claim account was closed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "docs": [
+              "How it ended. The account is gone, so this is the last record of it."
+            ],
+            "type": {
+              "defined": {
+                "name": "ClaimState"
+              }
+            }
+          },
+          {
+            "name": "lamports",
+            "docs": [
+              "Rent returned to the reserve."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimExpired",
+      "docs": [
+        "A pending claim ran out of time."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimRefunded",
+      "docs": [
+        "The partner returned the USDC."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tracked_funds",
+            "docs": [
+              "Tracked funds afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimRejected",
+      "docs": [
+        "The guardian refused a claim."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimReleased",
+      "docs": [
+        "A claim's USDC left the vault."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "Its route."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "The token account paid."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tracked_funds",
+            "docs": [
+              "Tracked funds afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimRequested",
+      "docs": [
+        "A claim was made."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "Its route."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "requester",
+            "docs": [
+              "Who asked."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "How much."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "biller_hash",
+            "docs": [
+              "Salted hash of the payee."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "period_index",
+            "docs": [
+              "The period it counts against."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "The rules it was made under."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "expires_at",
+            "docs": [
+              "When it lapses."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClaimState",
+      "docs": [
+        "Where a claim is in its life (ADR 0016)."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Requested"
+          },
+          {
+            "name": "Approved"
+          },
+          {
+            "name": "Released"
+          },
+          {
+            "name": "Rejected"
+          },
+          {
+            "name": "Cancelled"
+          },
+          {
+            "name": "Expired"
+          },
+          {
+            "name": "PartnerConfirmed"
+          },
+          {
+            "name": "PayoutFailed"
+          },
+          {
+            "name": "Refunded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "docs": [
+        "The program-wide level-2 pause."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pause_authority",
+            "docs": [
+              "Who may set the pause."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "paused_until",
+            "docs": [
+              "Claims are stopped before this Unix time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cooldown_end",
+            "docs": [
+              "No new pause before this Unix time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "Canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigCreated",
+      "docs": [
+        "The level-2 pause was set up."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "docs": [
+              "The config account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "pause_authority",
+            "docs": [
+              "Who may set the pause."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreateAllowanceArgs",
+      "docs": [
+        "Terms chosen by the sender when creating an allowance."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "docs": [
+              "Distinguishes the sender's allowances."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "Who may claim besides the sender."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Co-signs claims above the threshold."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "withdrawal_wallet",
+            "docs": [
+              "Where withdrawals will go."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Cap per period, in base units."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Claims above this need the guardian."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "period_anchor",
+            "docs": [
+              "Start of period 0, a Unix time not in the future."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "period_length",
+            "docs": [
+              "Seconds in one period."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "rent_lamports",
+            "docs": [
+              "Lamports to put into the rent reserve; may be zero."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Funded",
+      "docs": [
+        "The vault was funded."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "funder",
+            "docs": [
+              "Who paid."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "What the vault received."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tracked_funds",
+            "docs": [
+              "Tracked funds afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GuardianApplied",
+      "docs": [
+        "A queued guardian change took effect."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "The guardian afterwards."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GuardianLeft",
+      "docs": [
+        "A resignation ended and the guardian was removed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Who left."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GuardianQueued",
+      "docs": [
+        "A guardian change was queued."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "The new guardian; none removes the current one."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "applies_at",
+            "docs": [
+              "From when it can be applied."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GuardianResigning",
+      "docs": [
+        "The guardian gave notice."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Who is leaving."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "leave_at",
+            "docs": [
+              "From when they no longer count."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LimitsApplied",
+      "docs": [
+        "Queued limits took effect."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Cap afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Threshold afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Level-1 pause afterwards."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "Spender afterwards."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LimitsChange",
+      "docs": [
+        "New limits. An absent value stays as it is."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "cap",
+            "docs": [
+              "New cap per period."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "New guardian threshold."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "resume",
+            "docs": [
+              "Ends the level-1 pause."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "New spender. Revoking one is a tightening, so there is no way to say \"none\" here."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "LimitsQueued",
+      "docs": [
+        "New limits were queued. An absent value would stay as it is."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "New cap."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "New threshold."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "resume",
+            "docs": [
+              "Whether the pause would end."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "New spender."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "applies_at",
+            "docs": [
+              "From when it can be applied."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PayoutConfirmed",
+      "docs": [
+        "The partner paid and signed the receipt."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "receipt_hash",
+            "docs": [
+              "Hash of the receipt."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PayoutFailed",
+      "docs": [
+        "The partner could not pay; it still holds the USDC."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "claim",
+            "docs": [
+              "The claim account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "The partner's reason code."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PendingChange",
+      "docs": [
+        "The one queued change of an allowance."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance it would change."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "change",
+            "docs": [
+              "What it would do."
+            ],
+            "type": {
+              "defined": {
+                "name": "Change"
+              }
+            }
+          },
+          {
+            "name": "queued_at",
+            "docs": [
+              "When it was queued, a Unix time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "applies_at",
+            "docs": [
+              "From this time on anyone can apply it."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "Canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PendingClaim",
+      "docs": [
+        "What the allowance needs to know about its pending claim."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "docs": [
+              "The claim's number."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "The claim's amount."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProgramPauseLifted",
+      "docs": [
+        "The level-2 pause was lifted early."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "docs": [
+              "The config account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "paused_until",
+            "docs": [
+              "Claims are stopped before this time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cooldown_end",
+            "docs": [
+              "No new pause before this time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProgramPauseSet",
+      "docs": [
+        "The level-2 pause was set."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "docs": [
+              "The config account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "paused_until",
+            "docs": [
+              "Claims are stopped before this time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cooldown_end",
+            "docs": [
+              "No new pause before this time."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RentWithdrawn",
+      "docs": [
+        "The sender took SOL out of the rent reserve."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "How many lamports."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "remaining",
+            "docs": [
+              "Lamports left in the reserve."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResignationCancelled",
+      "docs": [
+        "The guardian took the notice back."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Who stays."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Route",
+      "docs": [
+        "An allowed destination. Never edited: a change is a new route."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance it belongs to."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Position among the allowance's routes, from 0."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "How money leaves on it."
+            ],
+            "type": {
+              "defined": {
+                "name": "RouteKind"
+              }
+            }
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "The token account money is paid into."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "The partner's key; only on partner routes."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "active",
+            "docs": [
+              "Cleared when the sender disables the route."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "Canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RouteAdded",
+      "docs": [
+        "A route was added."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "The route account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "How money leaves on it."
+            ],
+            "type": {
+              "defined": {
+                "name": "RouteKind"
+              }
+            }
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "Where it pays."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "The partner's key, on partner routes."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RouteApplied",
+      "docs": [
+        "A queued route was added."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "The route account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "How money leaves on it."
+            ],
+            "type": {
+              "defined": {
+                "name": "RouteKind"
+              }
+            }
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "Where it pays."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "The partner's key, on partner routes."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RouteDisabled",
+      "docs": [
+        "A route was switched off."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "route",
+            "docs": [
+              "The route account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "Its number."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "dropped",
+            "docs": [
+              "The queued change this dropped."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "ChangeKind"
+                }
+              }
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RouteKind",
+      "docs": [
+        "How money leaves on a route."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Wallet"
+          },
+          {
+            "name": "AdBankWire"
+          },
+          {
+            "name": "Rda"
+          },
+          {
+            "name": "Mtss"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RouteQueued",
+      "docs": [
+        "A route was queued."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "How money leaves on it."
+            ],
+            "type": {
+              "defined": {
+                "name": "RouteKind"
+              }
+            }
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "Where it pays."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "The partner's key, on partner routes."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "applies_at",
+            "docs": [
+              "From when it can be applied."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RulesTightened",
+      "docs": [
+        "The sender made the rules stricter."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Cap afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Threshold afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Level-1 pause afterwards."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "spender",
+            "docs": [
+              "Spender afterwards."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "dropped",
+            "docs": [
+              "The queued change this dropped."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "ChangeKind"
+                }
+              }
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TightenArgs",
+      "docs": [
+        "What to make stricter. An absent or false value stays as it is."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "cap",
+            "docs": [
+              "New cap per period, not above the current one."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "New threshold, not above the current one."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "pause",
+            "docs": [
+              "Sets the level-1 pause."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "revoke_spender",
+            "docs": [
+              "Removes the spender."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TighteningUndone",
+      "docs": [
+        "The guardian restored the limits from before a tightening."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "cap",
+            "docs": [
+              "Cap afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Threshold afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Level-1 pause afterwards."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "dropped",
+            "docs": [
+              "The queued change this dropped."
+            ],
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "ChangeKind"
+                }
+              }
+            }
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UndoSnapshot",
+      "docs": [
+        "The limits from before the first tightening of a window."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "cap",
+            "docs": [
+              "Cap per period."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Guardian threshold."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Level-1 pause."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "taken_at",
+            "docs": [
+              "When that first tightening happened; the window is counted from here."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawalWalletApplied",
+      "docs": [
+        "A queued withdrawal wallet took effect."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "withdrawal_wallet",
+            "docs": [
+              "The new withdrawal wallet."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawalWalletQueued",
+      "docs": [
+        "A new withdrawal wallet was queued."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "withdrawal_wallet",
+            "docs": [
+              "The new withdrawal wallet."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "applies_at",
+            "docs": [
+              "From when it can be applied."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Withdrawn",
+      "docs": [
+        "The sender took USDC out."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowance",
+            "docs": [
+              "The allowance."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "destination",
+            "docs": [
+              "The token account that received it."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "How much."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tracked_funds",
+            "docs": [
+              "Tracked funds afterwards."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "Rules version afterwards; higher if the pending claim can no longer be paid."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "time",
+            "docs": [
+              "When it happened."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    }
+  ],
+  "constants": [
+    {
+      "name": "ALLOWANCE_SEED",
+      "docs": [
+        "Seed of an `Allowance`, followed by the sender and the id."
+      ],
+      "type": "bytes",
+      "value": "[97, 108, 108, 111, 119, 97, 110, 99, 101]"
+    },
+    {
+      "name": "CHANGE_SEED",
+      "docs": [
+        "Seed of the one `PendingChange`, followed by the allowance."
+      ],
+      "type": "bytes",
+      "value": "[99, 104, 97, 110, 103, 101]"
+    },
+    {
+      "name": "CLAIM_SEED",
+      "docs": [
+        "Seed of a `Claim`, followed by the allowance and the claim number."
+      ],
+      "type": "bytes",
+      "value": "[99, 108, 97, 105, 109]"
+    },
+    {
+      "name": "CONFIG_SEED",
+      "docs": [
+        "Seed of the one `Config`."
+      ],
+      "type": "bytes",
+      "value": "[99, 111, 110, 102, 105, 103]"
+    },
+    {
+      "name": "IS_DEMO",
+      "docs": [
+        "Which build this is, readable from the IDL. A demo build shortens waiting times to minutes."
+      ],
+      "type": "bool",
+      "value": "false"
+    },
+    {
+      "name": "MAX_CAP",
+      "docs": [
+        "Largest cap per period: 1,000,000 USDC in base units."
+      ],
+      "type": "u64",
+      "value": "1000000000000"
+    },
+    {
+      "name": "MAX_ROUTES",
+      "docs": [
+        "Most routes one allowance can ever have."
+      ],
+      "type": "u8",
+      "value": "16"
+    },
+    {
+      "name": "RENT_SEED",
+      "docs": [
+        "Seed of the rent reserve, followed by the allowance."
+      ],
+      "type": "bytes",
+      "value": "[114, 101, 110, 116]"
+    },
+    {
+      "name": "ROUTE_SEED",
+      "docs": [
+        "Seed of a `Route`, followed by the allowance and the route number."
+      ],
+      "type": "bytes",
+      "value": "[114, 111, 117, 116, 101]"
+    },
+    {
+      "name": "VAULT_SEED",
+      "docs": [
+        "Seed of the vault token account, followed by the allowance."
+      ],
+      "type": "bytes",
+      "value": "[118, 97, 117, 108, 116]"
+    }
+  ]
+}

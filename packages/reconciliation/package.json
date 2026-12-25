@@ -12,15 +12,19 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@allowance-vault/events": "workspace:*",
     "@allowance-vault/ledger": "workspace:*",
     "@allowance-vault/mock-partner": "workspace:*",
     "@allowance-vault/payout-workflow": "workspace:*",
+    "@solana/kit": "8.7.0",
     "@temporalio/client": "1.26.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@allowance-vault/client": "workspace:*",
     "@temporalio/testing": "1.26.0",
     "@types/node": "24.19.3",
+    "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vitest": "5.1.1"
   }

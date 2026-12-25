@@ -23,7 +23,14 @@ export {
   type ReversalActivities,
   type ReversalActivityDeps,
 } from './application/activities.js';
-export { InvalidPayoutClaim, parsePayoutClaim } from './application/payout-claim.js';
+export {
+  CHAIN_SCOPE_PATTERN,
+  chainScope,
+  ledgerClaimId,
+  parseChainScope,
+} from './application/chain-claim.js';
+export type { ChainClaims, ClaimDetails } from './application/ports.js';
+export { InvalidPayoutClaim, parsePayoutClaim, parseRate } from './application/payout-claim.js';
 export {
   createWebhookHandler,
   type WebhookAlertKind,
@@ -44,6 +51,7 @@ export { declineSignal, reconfirmUpdate, type Reconfirmation } from './applicati
 export { DEFAULT_QUOTE_POLICY, type QuotePolicy, type QuoteRef } from './domain/fx.js';
 export { answerToEnquiry, answerToSubmit } from './domain/partner-answers.js';
 export {
+  CHAIN_ENDINGS,
   DEFAULT_TIMING,
   NEEDS_ATTENTION,
   alreadyHandled,
@@ -55,6 +63,7 @@ export {
   pollDelayMs,
   resolveTiming,
   reversalDelayMs,
+  type ChainEnding,
   type NextStep,
   type PayContext,
   type ReserveOutcome,
@@ -65,6 +74,7 @@ export {
   type PayoutView,
 } from './domain/payout.js';
 export {
+  CHAIN_TASK_QUEUE,
   PAYOUT_TASK_QUEUE,
   createPayoutWorker,
   createTemporalClaimStarter,

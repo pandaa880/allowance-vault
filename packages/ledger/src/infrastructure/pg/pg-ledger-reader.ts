@@ -1,12 +1,15 @@
 import type { Pool, PoolClient } from 'pg';
 import type {
   ClaimFactsQuery,
+  ClaimReserveReader,
   ClaimTimes,
   ClaimTimesReader,
   LedgerReader,
   PeriodFacts,
   PeriodFactsQuery,
   PeriodFactsReader,
+  ScopedClaimFacts,
+  ScopedClaimsReader,
 } from '../../application/ports.js';
 import {
   INITIAL_CLAIM_VIEW,
@@ -26,6 +29,8 @@ import {
   parseClaimTransitionRows,
   parsePayoutPostingRows,
   parseReserveAndRefundRows,
+  parseScopedClaimRows,
+  parseTotalsPairRows,
   parseTotalsRows,
   totalsByKind,
 } from './rows.js';
@@ -107,12 +112,48 @@ async function readClaimTimes(
   return { nowMs: Number(clock.now_ms), claims };
 }
 
+async function readScopedClaims(
+  client: PoolClient,
+  scopePattern: string,
+): Promise<ScopedClaimFacts[]> {
+  const found = parseScopedClaimRows(
+    (await client.query(ledgerQueries.claimsByScope, [scopePattern])).rows,
+  );
+  const claimIds = found.map((row) => row.claimId);
+  // An empty booking window: only the claims asked for are read.
+  const facts = await readFacts(client, { claimIds, bookedFrom: 0, bookedTo: 0 });
+  const times = await readClaimTimes(client, claimIds);
+  const sinceById = new Map(times.claims.map((claim) => [claim.claimId, claim.sinceMs]));
+  const byId = new Map(found.map((row) => [row.claimId, row]));
+  return facts.map((fact) => {
+    const { claimId } = fact.record;
+    const row = byId.get(claimId);
+    const statusAt = sinceById.get(claimId);
+    if (row === undefined || statusAt === undefined) throw new Error(`claim ${claimId} vanished`);
+    const { openedAt, reserve, reservedAt, returnedAt } = row;
+    return { ...fact, openedAt, statusAt, reserve, reservedAt, returnedAt };
+  });
+}
+
 export type PgLedgerReaderOptions = Pick<
   PgLedgerOptions,
   'lockTimeout' | 'statementTimeout' | 'idleInTransactionTimeout'
 >;
 
-export class PgLedgerReader implements LedgerReader, PeriodFactsReader, ClaimTimesReader {
+async function readClaimReserve(client: PoolClient, claimId: string): Promise<bigint> {
+  const { rows } = await client.query(ledgerQueries.claimReservedTotals, [claimId]);
+  const [row] = parseTotalsPairRows(rows);
+  return BigInt(row?.debits ?? '0') - BigInt(row?.credits ?? '0');
+}
+
+export class PgLedgerReader
+  implements
+    LedgerReader,
+    PeriodFactsReader,
+    ClaimTimesReader,
+    ClaimReserveReader,
+    ScopedClaimsReader
+{
   private readonly options: Required<PgLedgerReaderOptions>;
 
   constructor(
@@ -126,8 +167,20 @@ export class PgLedgerReader implements LedgerReader, PeriodFactsReader, ClaimTim
     return this.inSnapshot((client) => readFacts(client, query));
   }
 
+  claimsByScope({
+    scopePattern,
+  }: {
+    readonly scopePattern: string;
+  }): Promise<readonly ScopedClaimFacts[]> {
+    return this.inSnapshot((client) => readScopedClaims(client, scopePattern));
+  }
+
   periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts> {
     return this.inSnapshot((client) => readPeriodFacts(client, query));
+  }
+
+  claimReserve(claimId: string): Promise<bigint> {
+    return this.inSnapshot((client) => readClaimReserve(client, claimId));
   }
 
   claimTimes({ claimIds }: { readonly claimIds: readonly string[] }): Promise<ClaimTimes> {

@@ -1,15 +1,30 @@
 import type { ReversalReason } from '@allowance-vault/mock-partner';
 import type { Finding, FindingKind, Report } from './report.js';
 
+interface Target {
+  readonly claimId: string;
+  readonly payoutId: string;
+  /** Set for a claim on chain: its reversal waits for the refund there. */
+  readonly claimAddress?: string;
+}
+
 /** What a run may do about a claim. Neither posts money itself. */
 export type Action =
-  | { readonly type: 'settle'; readonly claimId: string; readonly payoutId: string }
-  | {
-      readonly type: 'start_reversal';
-      readonly claimId: string;
-      readonly payoutId: string;
-      readonly reason: ReversalReason;
-    };
+  | (Target & { readonly type: 'settle' })
+  | (Target & { readonly type: 'start_reversal'; readonly reason: ReversalReason });
+
+/** Claims a run must not act on, whatever its findings say. */
+export interface Holds {
+  readonly noSettle: ReadonlySet<string>;
+  readonly noReversal: ReadonlySet<string>;
+}
+
+const NO_HOLDS: Holds = { noSettle: new Set(), noReversal: new Set() };
+
+const addressOf = (findings: readonly Finding[]): { claimAddress?: string } => {
+  const claimAddress = findings.find((f) => f.claimAddress !== undefined)?.claimAddress;
+  return claimAddress === undefined ? {} : { claimAddress };
+};
 
 /** `already`: there was nothing left to do. */
 export type ActionResult = Action &
@@ -18,13 +33,21 @@ export type ActionResult = Action &
     | { readonly outcome: 'failed'; readonly failure: string }
   );
 
-/** `not_booked` may sit beside a reversal: the workflow waits until the claim is booked. */
-const REVERSIBLE: ReadonlySet<FindingKind> = new Set(['reversal_not_booked', 'not_booked']);
+/**
+ * What may sit beside a reversal. `not_booked`: the workflow waits until the claim is booked.
+ * `refund_not_booked`: the USDC is back on chain, which is what the reversal books (ADR 0019).
+ */
+const REVERSIBLE: ReadonlySet<FindingKind> = new Set([
+  'reversal_not_booked',
+  'not_booked',
+  'refund_not_booked',
+]);
 
 function settleActions(findings: readonly Finding[]): Action[] {
   const [only, ...others] = findings;
   if (only?.kind !== 'ready_to_settle' || others.length > 0) return [];
-  return [{ type: 'settle', claimId: only.claimId, payoutId: only.payoutId }];
+  const { claimId, payoutId } = only;
+  return [{ type: 'settle', claimId, payoutId, ...addressOf(findings) }];
 }
 
 /** The one reason the partner gave for a payout; `undefined` when its lines disagree. */
@@ -46,14 +69,17 @@ function reversalActions(findings: readonly Finding[]): Action[] {
     const reason = agreedReason(own);
     return claimId === undefined || reason === undefined
       ? []
-      : [{ type: 'start_reversal', claimId, payoutId, reason }];
+      : [{ type: 'start_reversal', claimId, payoutId, reason, ...addressOf(findings) }];
   });
 }
 
 /** A claim is acted on only when it has no other problem. Pure. */
-export function planActions({ findings }: Report): readonly Action[] {
+export function planActions({ findings }: Report, holds: Holds = NO_HOLDS): readonly Action[] {
   const byClaim = Map.groupBy(findings, (f) => f.claimId);
-  return [...byClaim.values()].flatMap((own) => [...settleActions(own), ...reversalActions(own)]);
+  return [...byClaim].flatMap(([claimId, own]) => [
+    ...(holds.noSettle.has(claimId) ? [] : settleActions(own)),
+    ...(holds.noReversal.has(claimId) ? [] : reversalActions(own)),
+  ]);
 }
 
 /** Non-zero when any action failed. A planned or already-done action is not a failure. */

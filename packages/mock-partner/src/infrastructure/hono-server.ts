@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import type { ClaimWorker } from '../application/claim-worker.js';
 import type { PayoutStore } from '../application/ports.js';
 import { createPayoutService, type HttpResponseResult } from '../application/payout-service.js';
 import { parseReversalRequest } from '../application/schemas.js';
@@ -13,6 +14,7 @@ import {
 } from '../domain/payout.js';
 import type { FxConfig } from '../domain/quote.js';
 import type { Result } from '../domain/result.js';
+import { createChainMode, type ChainModeConfig } from './chain-mode.js';
 import { InMemoryPayoutStore } from './in-memory-payout-store.js';
 import { createWebhookSender, type WebhookSenderConfig } from './webhook-sender.js';
 
@@ -47,6 +49,11 @@ export interface MockPartnerConfig {
   readonly fx?: Partial<FxConfig>;
   /** Mounts `POST /_admin/payouts/:id/reverse`. Off by default. */
   readonly admin?: boolean;
+  /**
+   * Capture claims on chain before paying INR (ADR 0018). Start the handle's `claims.run`, or
+   * nothing gets past `pending`.
+   */
+  readonly chain?: ChainModeConfig;
   readonly onExecute?: (ctx: {
     readonly reference: string;
     readonly idempotencyKey: string | undefined;
@@ -62,6 +69,8 @@ export interface MockPartnerHandle {
   forgetKey(key: string): Promise<void>;
   forgetReference(reference: string): Promise<void>;
   abortHangingRequests(): void;
+  /** Only in chain mode. */
+  readonly claims?: ClaimWorker;
 }
 
 function parseFaultHeader(raw: string | undefined): TimeoutFault | undefined | 'invalid' {
@@ -93,6 +102,15 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     return `po_mock_${counter}`;
   };
 
+  const chain =
+    config.chain &&
+    createChainMode(config.chain, {
+      store,
+      now: config.now ?? Date.now,
+      outcome: config.outcome ?? 'paid',
+      events,
+    });
+
   const service = createPayoutService({
     mode: config.mode,
     store,
@@ -107,6 +125,7 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     ...(config.timeout !== undefined ? { timeout: config.timeout } : {}),
     ...(config.outcome !== undefined ? { outcome: config.outcome } : {}),
     ...(events !== undefined ? { events } : {}),
+    ...(chain ? { claims: chain.gate } : {}),
     ...(config.onExecute ? { onExecute: config.onExecute } : {}),
   });
 
@@ -268,5 +287,6 @@ export function createMockPartner(config: MockPartnerConfig): MockPartnerHandle 
     forgetKey: (key) => service.forgetKey(key),
     forgetReference: (reference) => service.forgetReference(reference),
     abortHangingRequests,
+    ...(chain ? { claims: chain.worker } : {}),
   };
 }

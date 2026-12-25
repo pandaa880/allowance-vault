@@ -50,6 +50,8 @@ export interface LedgerTx {
    * currencies. Throws `CurrencyMismatch` when a touched scope already holds another currency.
    */
   insertTransaction(txn: NewTransaction): Promise<void>;
+  /** True when the scope already holds a currency other than this one. */
+  holdsOtherCurrency(scope: string, currency: Currency): Promise<boolean>;
   scopeTotals(scope: string): Promise<Partial<Record<AccountKind, Totals>>>;
 
   /** Serialises writers of one claim's status, until the unit of work ends. */
@@ -155,9 +157,33 @@ export interface ClaimTimes {
   readonly claims: readonly ClaimTime[];
 }
 
+/** Read-only: what of a claim is still set aside, whatever its status says. */
+export interface ClaimReserveReader {
+  /** Zero for a claim the ledger does not know. */
+  claimReserve(claimId: string): Promise<bigint>;
+}
+
 /** Read-only: how long each claim has been where it is. */
 export interface ClaimTimesReader {
   claimTimes(query: { readonly claimIds: readonly string[] }): Promise<ClaimTimes>;
+}
+
+/** A claim's facts, with what of it is set aside and when things happened, unix ms. */
+export interface ScopedClaimFacts extends ClaimFacts {
+  readonly openedAt: number;
+  /** When the unbroken run in the current state began. */
+  readonly statusAt: number;
+  readonly reserve: bigint;
+  /** The first reserve; `null` if nothing was ever set aside. */
+  readonly reservedAt: number | null;
+  /** The last time a reserve was given back; `null` if never. */
+  readonly returnedAt: number | null;
+}
+
+/** Read-only: every claim whose scope matches, for the comparison with the chain. */
+export interface ScopedClaimsReader {
+  /** `scopePattern` is a regular expression. All claims come from one database snapshot. */
+  claimsByScope(query: { readonly scopePattern: string }): Promise<readonly ScopedClaimFacts[]>;
 }
 
 /** Read-only port, apart from `LedgerRepository`: it takes no lock and can write nothing. */

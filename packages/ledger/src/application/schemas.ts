@@ -8,6 +8,7 @@ import {
   CURRENCIES,
   DIRECTIONS,
   MAX_AMOUNT,
+  type Currency,
   type PostingRequest,
 } from '../domain/journal.js';
 
@@ -81,6 +82,7 @@ const claimEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reconfirmed') }),
   z.object({ type: z.literal('fx_declined') }),
   z.object({ type: z.literal('fx_hold_expired') }),
+  z.object({ type: z.literal('ended_on_chain') }),
   z.object({ type: z.literal('partner_reversed') }),
 ]);
 
@@ -103,6 +105,12 @@ const recordFxAdjustment = z.object({
 const positiveBigint = z.bigint().min(1n).max(MAX_AMOUNT);
 const unixMs = z.int().min(1);
 const MAX_INT4 = 2_147_483_647;
+
+const raiseFunding = z.object({
+  scope: z.string().regex(SCOPE_PATTERN),
+  currency: z.enum(CURRENCIES),
+  total: z.bigint().min(1n).max(MAX_AMOUNT),
+});
 
 const fxTerms = z.object({
   policyId: z.string().regex(POLICY_ID_PATTERN),
@@ -180,6 +188,16 @@ export const parseReverseClaim = (input: unknown): ReverseClaimInput =>
 
 export const parseRecordFxAdjustment = (input: unknown): RecordFxAdjustmentInput =>
   parseOrThrow(recordFxAdjustment, input, 'fx adjustment');
+
+export interface RaiseFundingInput {
+  readonly scope: string;
+  readonly currency: Currency;
+  /** What the scope must have been funded with in all, not what to add. */
+  readonly total: bigint;
+}
+
+export const parseRaiseFunding = (input: unknown): RaiseFundingInput =>
+  parseOrThrow(raiseFunding, input, 'funding');
 
 export interface RecordFxTermsInput {
   readonly claimId: string;

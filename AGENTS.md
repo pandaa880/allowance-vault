@@ -2,11 +2,15 @@
 
 > **Scope v2 (2026-11-17):** slices per `../../colosseum/PLAN-roles-projects-prep-2026-11.md` §3. Slice 1 is off-chain (ledger, payout workflow, mock partner); program code starts in slice 3. Kora and SF `subscriptions` are backlog, so the trust-model lines that mention them describe the pre-v2 design until an ADR updates them. The invariants still apply. **v2+ (2026-11-20):** two payout routes under the same rules: wallet route (USDC straight to the family wallet, hosted devnet demo) and partner route (INR via the mock partner, local demo); FX quotes + reversals in slice 2; transaction landing + devnet setup in slice 3; hosted demo + fault panel in slice 4. Slice 1 is unchanged.
 
+> **Slice 3 (2026-12-25):** [ADR 0016](docs/adr/0016-on-chain-vault-and-claims.md) decides the program: our own vault,
+> no Squads integration, and partners capture approved claims. Where a line below differs, ADR 0016 and
+> `docs/05-invariants.md` win.
+
 Guidance for AI coding agents (and humans) working in this repo. Read this first, then `docs/README.md`.
 
-> **Status:** slices 1 and 2 (off-chain payout path, webhooks, reversals, FX quote and hold,
-> reconciliation, property tests) are released as `v0.2.0`. The program still contains Anchor's
-> template sample (`initialize` / `increment`) until slice 3. Everything marked *proposed* below is
+> **Status:** slices 1, 2 and 2b (off-chain payout path, agent) are released as `v0.3.0`. Slice 3
+> (Solana program, client, chain reader, vault service, three-way report) is built and runs on
+> devnet; ADRs 0016 to 0019 describe it. Everything marked *proposed* below is
 > a starting point for planning, not a decision. Business notes live outside this repo (`../`).
 
 ## What this project is
@@ -117,10 +121,11 @@ as decisions.
 
 ## Repo map
 ```text
-programs/allowance-vault/   Anchor program (template sample until slice 3). tests/ = Rust LiteSVM tests.
+programs/allowance-vault/   Anchor program (slice 3, built). tests/ = Rust LiteSVM tests.
 app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
-                            reconciliation (slice 2, built); client (slice 3); ui (slice 4).
+                            reconciliation (slice 2, built); agent (slice 2b, built);
+                            client, vault-service (slice 3, built); ui (slice 4).
                             See packages/README.md.
 docs/                       design docs, ADRs, threat model, invariants.
 .github/workflows/ci.yml    TypeScript gates with Postgres; Rust fmt + clippy (library only).

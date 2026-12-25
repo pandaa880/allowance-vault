@@ -40,6 +40,11 @@ describe('command line', () => {
     expect(() => args(text)).toThrow('--from');
   });
 
+  it('takes --chain, and leaves it out otherwise', () => {
+    expect(args('0', '1', '--chain').chain).toBe(true);
+    expect(args('0', '1')).not.toHaveProperty('chain');
+  });
+
   it('refuses an unknown format, a missing bound and an unknown option', () => {
     expect(() => args('0', '1', '--format', 'xml')).toThrow('--format');
     expect(() => parseCliArgs(['--from', '0'])).toThrow('--to');

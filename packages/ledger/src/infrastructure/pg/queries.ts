@@ -242,6 +242,24 @@ export const ledgerQueries = {
     WHERE t.claim_id = ANY($1::uuid[])
     GROUP BY t.claim_id`,
 
+  /** $1 scope pattern. Every claim of those scopes: what of it is set aside now, when something
+   * first was, and when a `release` last gave some back. One row per claim, postings or none. */
+  claimsByScope: `SELECT c.claim_id::text AS claim_id,
+      floor(extract(epoch FROM c.created_at) * 1000)::bigint::text AS opened_at,
+      (coalesce(sum(e.amount_base_units) FILTER (WHERE a.kind = 'reserved' AND e.direction = 'debit'), 0)
+        - coalesce(sum(e.amount_base_units) FILTER (WHERE a.kind = 'reserved' AND e.direction = 'credit'), 0)
+      )::text AS reserve,
+      floor(extract(epoch FROM min(t.created_at)
+        FILTER (WHERE a.kind = 'reserved' AND e.direction = 'debit')) * 1000)::bigint::text AS reserved_at,
+      floor(extract(epoch FROM max(t.created_at) FILTER (WHERE t.kind = 'release')) * 1000)::bigint::text
+        AS returned_at
+    FROM ledger.claims c
+    LEFT JOIN ledger.transactions t ON t.claim_id = c.claim_id
+    LEFT JOIN ledger.journal_entries e ON e.txn_id = t.id
+    LEFT JOIN ledger.accounts a ON a.id = e.account_id
+    WHERE c.scope ~ $1
+    GROUP BY c.claim_id ORDER BY c.claim_id`,
+
   /** $1 claim ids. The idempotency key carries the partner payout id. LEFT JOIN: a posting
    * without a key must reach the row parser and fail, not disappear. */
   claimPayoutPostings: `SELECT t.claim_id::text AS claim_id, t.kind, k.key,
@@ -269,10 +287,12 @@ export const migrationQueries = {
    * the ledger takes per scope. Session-level, so it needs a direct (non-pooled) connection. */
   lock: 'SELECT pg_advisory_lock($1::int, $2::int)',
   unlock: 'SELECT pg_advisory_unlock($1::int, $2::int)',
-  createTable: `CREATE TABLE IF NOT EXISTS schema_migrations (
+  /** Schema-qualified: a package's schema can be named like the database user, as `vault` is, and
+   * `"$user"` comes first in the default search path. A second table there would rerun everything. */
+  createTable: `CREATE TABLE IF NOT EXISTS public.schema_migrations (
     name text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now())`,
-  listApplied: 'SELECT name FROM schema_migrations',
+  listApplied: 'SELECT name FROM public.schema_migrations',
   /** $1 file name. */
-  record: 'INSERT INTO schema_migrations (name) VALUES ($1)',
+  record: 'INSERT INTO public.schema_migrations (name) VALUES ($1)',
 } as const;

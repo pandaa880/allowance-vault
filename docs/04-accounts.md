@@ -10,16 +10,51 @@
 > to the family wallet and is final at `Released`; (2) "Kora relayer" in the diagrams means the fee
 > payer, a rate-limited serverless function in the hosted demo; (3) the payout worker is a Temporal
 > workflow and the Postgres side is a double-entry ledger. Redraw in slice 3 with the program.
+>
+> **Slice 3 (2026-12-25):** ADR 0016 decides the program. The tables below follow it; the older diagrams still
+> show Squads top-ups, a hash-based approval and release before the rate check, and are wrong on those points.
 
 ## Accounts
-| Account | Owner program | Seeds | Size | Created by | Closed by |
-|---|---|---|---|---|---|
-| `[ ]` | | | | | |
+Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 310, `Route` 109, `Vault` 165, `Claim` 228,
+`Config` 57, `PendingChange` 124.
+
+| Account | Owner program | Seeds | Rent paid by | Closed by |
+|---|---|---|---|---|
+| `Config` | ours | `config` | deployer | never |
+| `Allowance` | ours | `allowance`, sender, id | sender | not in slice 3 |
+| `Vault` | Token | `vault`, allowance | sender | not in slice 3 |
+| `Route` | ours | `route`, allowance, number | sender (for a queued route: when it is queued) | not in slice 3: a claim may still refer to it |
+| `Claim` | ours | `claim`, allowance, number | `RentReserve` | anyone, once final (timing in ADR 0016); rent returns to the reserve |
+| `PendingChange` | ours | `change`, allowance | sender; for a route it also holds the new route's rent | apply, cancel, or a tightening or undo that drops it; rent returns to the sender |
+| `RentReserve` | System | `rent`, allowance | sender | sender withdraws the SOL at any time |
+
+`Allowance` also records the kind of the queued change, so an instruction that has to drop it cannot
+be given none, and the undo snapshot (cap, threshold, paused and the time of the first tightening).
+`PendingChange` holds the kind with its new values, `queued_at` and `applies_at`.
 
 ## Who signs what
-| Instruction | Signers | Writable accounts | Emits |
-|---|---|---|---|
-| `[ ]` | | | |
+The fee payer also signs every transaction and has no rights in the program.
+
+| Instruction | Signer | Moves USDC |
+|---|---|---|
+| create allowance, first routes | sender | no |
+| fund | whoever funds | into the vault |
+| withdraw | sender | to the registered withdrawal account |
+| request claim | spender or sender | wallet route up to the threshold: to the route |
+| approve claim | guardian | wallet route: to the route |
+| reject claim | guardian | no |
+| cancel claim | sender or spender; anyone after a rules change | no |
+| expire claim, close claim | anyone | no |
+| capture | the route's attester | to the route |
+| confirm or fail payout | the route's attester | no |
+| refund | the route's attester | back into the vault |
+| tighten, queue a change | sender | no |
+| apply a change | anyone, after the delay | no |
+| cancel a change | sender or guardian; only the sender for a guardian change | no |
+| undo a tightening | guardian | no |
+| resign, take it back | guardian | no |
+| finish a resignation | anyone, after the delay | no |
+| set or lift the level-2 pause | the pause authority in `Config` (a multisig) | no |
 
 ## Diagram v1 — architecture
 

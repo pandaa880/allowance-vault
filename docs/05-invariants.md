@@ -1,23 +1,24 @@
 # 05 — Invariants
 
-> Status: draft (proposed in AGENTS.md). Each confirmed invariant gets at least one property test
+> Status: I1 to I14 accepted 2026-12-25 (ADR 0016). Each confirmed invariant gets at least one property test
 > in `programs/allowance-vault/tests/` that fails before the code exists.
 
 | # | Invariant | How it's enforced | Test |
 |---|---|---|---|
-| I1 | No custody by us: no server key can move user funds | `[ ]` | `[ ]` |
-| I2 | Released ≤ funded; releases per period ≤ cap, per beneficiary | `[ ]` | `[ ]` |
-| I3 | A claim id releases at most once | `[ ]` | `[ ]` |
-| I4 | Claims above threshold need the guardian's signature | `[ ]` | `[ ]` |
-| I5 | Only the sender changes rules; changes apply from next period / after timelock | `[ ]` | `[ ]` |
-| I6 | Relayer sponsors only whitelisted instructions of this program | `[ ]` | `[ ]` |
+| I1 | No custody by us: no server key can move user funds | No instruction accepts a key of ours: funds move only on the spender's, sender's, guardian's or partner's signature | every instruction with a named signer fails for a stranger; the open ones move nothing to the caller |
+| I2 | Released ≤ funded; per period, released plus pending ≤ cap | Amount counted against the cap at request; tracked funds kept in `Allowance`, not read from the token balance | at the cap passes, one unit more fails; a direct transfer changes nothing |
+| I3 | A claim id releases at most once | State checked and changed in the instruction that moves the USDC | second capture and second release fail |
+| I4 | Claims above threshold need the guardian's signature | Above the threshold a claim starts in `Requested`; only the recorded guardian can approve | capture without approval fails; amount or route differs from what the guardian signed |
+| I5 | Only the sender changes rules; tightening applies at once, loosening after its delay. The guardian may cancel a queued loosening and undo a tightening, within the limits of ADR 0016 | Sender signature; tightening at once, loosening through `PendingChange` | one second before the delay fails, at the delay passes |
+| I6 | Relayer sponsors only whitelisted instructions of this program | Claim rent comes from `RentReserve`; the fee payer is never a rent payer | claim works with zero SOL in the spender's wallet |
 | I7 | Stablecoin leg stays offshore; INR payout is off-chain | design | n/a |
-| I8 | No personal data on-chain | review | `[ ]` |
+| I8 | No personal data on-chain | Accounts and events hold keys, amounts, codes, times and hashes only | review of the IDL |
 | I9 | Integer base units, checked arithmetic, no floats | review + clippy | `[ ]` |
-| I10 | Every money-moving instruction emits an event | `[ ]` | `[ ]` |
-| I11 | Every party can get their funds out of every state. The sender can revoke and withdraw unclaimed USDC without the guardian, family, relayer or our backend. A guardian veto window or time lock expires on its own, so silence never freezes funds. | `[ ]` | `[ ]` |
-| I12 | Every account has a named payer and a named closing handler. Closing returns the rent to whoever paid it. | `[ ]` | `[ ]` |
-| I13 | Claim ids come from a per-beneficiary counter that only goes up. Closing a claim account never makes its id reusable. | `[ ]` | `[ ]` |
+| I10 | Every money-moving instruction emits an event | Self-call event in every transition | each transition test reads its event |
+| I11 | Every party can get their funds out of every state. The sender can revoke and withdraw the vault's USDC to the registered withdrawal account without the guardian, family, relayer or our backend. A guardian veto window or time lock expires on its own, so silence never freezes funds. | Withdrawal checks only the sender and the registered account; every pending state expires | withdraw in every claim state and under both pauses |
+| I12 | Every account has a named payer and a named closing handler. Closing returns the rent to whoever paid it. | Table in `04-accounts.md` | closing returns the exact rent to the reserve |
+| I13 | Claim ids come from a per-allowance counter that only goes up. Closing a claim account never makes its id reusable. | Claim address uses `next_claim`, which only goes up | a closed number cannot be created again |
+| I14 | A partner claim's USDC leaves the vault only when the route's attester key captures an approved, unexpired claim of the current rules version, for its exact amount, to the route's recorded destination. The partner captures only an accepted mint into its own settlement account, and pays INR only to the payee in the claim's biller hash | Checks in the capture instruction | change the amount, route, destination, mint or signer; capture after expiry, a rules change or under a pause; mock partner refuses a foreign destination, a worthless mint, another payee and another amount |
 
 Property-test idea: generate random sequences of fund / claim / approve / period-advance / rule
 change, and assert I2–I5 and I11–I13 after every step.

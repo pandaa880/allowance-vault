@@ -33,8 +33,16 @@ export interface Payout {
   readonly quoteId?: string | undefined;
   readonly targetAmount?: string | undefined;
   readonly targetCurrency?: string | undefined;
+  /** Chain mode: when INR was paid, which is after `createdAt`. */
+  readonly paidAt?: number | undefined;
   readonly reversedAt?: number | undefined;
   readonly reversalReason?: ReversalReason | undefined;
+}
+
+/** Whom to pay, and the salt of the claim's biller hash. Personal data: never log or store it. */
+export interface Payee {
+  readonly details: string;
+  readonly saltHex: string;
 }
 
 export interface CreatePayoutRequest {
@@ -43,6 +51,8 @@ export interface CreatePayoutRequest {
   readonly reference: string;
   readonly metadata: PayoutMetadata;
   readonly quoteId?: string | undefined;
+  /** Chain mode only; `reference` is then the claim's address. */
+  readonly payee?: Payee | undefined;
 }
 
 export interface SubmitPayoutIntent {
@@ -52,6 +62,7 @@ export interface SubmitPayoutIntent {
   readonly reference: string;
   readonly quoteId?: string | undefined;
   readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+  readonly payee?: Payee | undefined;
 }
 
 export interface SubmitPayoutResult {

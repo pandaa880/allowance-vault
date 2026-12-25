@@ -11,6 +11,9 @@
 > become ADR text. Per CLAUDE.md, the answers are yours; I only explain and compare options.
 > Architecture changes come after you answer.
 
+> **2026-12-25:** ADR 0016 settles OQ-18, 19, 22, 25, 26, 28, 29 and 32. OQ-23 and 24 were about the Squads
+> option and no longer apply. OQ-27 is answered with the indexer.
+
 ## Suggested order
 1. **Before ADR 0011 (payout architecture):** OQ-01, 02, 03, 20.
 2. **Before ADR 0012 (ledger model):** OQ-04, 05, 07, 14 (ledger side), 17.

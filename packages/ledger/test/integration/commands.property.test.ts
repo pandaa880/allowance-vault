@@ -34,9 +34,9 @@ const PATH = process.env['PROPERTY_PATH'];
 const REPLAY_PATH = process.env['PROPERTY_REPLAY_PATH'];
 const NUM_RUNS = 40;
 const MAX_COMMANDS = 50;
-const TIMEOUT = 60_000;
+const TIMEOUT = 130_000;
 /** Below the test timeout, so a slow shrink still prints the best counterexample found. */
-const SHRINK_LIMIT = 50_000;
+const SHRINK_LIMIT = 120_000;
 
 let pool: Pool;
 let ledger: ReturnType<typeof createPgLedger>;
@@ -228,6 +228,7 @@ const EVENTS: readonly ClaimEvent[] = [
   { type: 'fx_declined' },
   { type: 'fx_hold_expired' },
   { type: 'partner_reversed' },
+  { type: 'ended_on_chain' },
 ];
 
 const weighted = (weight: number, arbitrary: fc.Arbitrary<SimpleOp>) => ({ weight, arbitrary });

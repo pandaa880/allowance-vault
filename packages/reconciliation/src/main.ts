@@ -1,10 +1,14 @@
-// The runnable entry: `pnpm reconcile --from <time> --to <time> [--apply] [--format json]`.
+// The runnable entry: `pnpm reconcile --from <time> --to <time> [--chain] [--apply]
+// [--format json]`.
+import { PgEventStore } from '@allowance-vault/events/chain';
 import { createPgLedger, createPgLedgerReader, createPgPool } from '@allowance-vault/ledger';
+import { isAddress } from '@solana/kit';
 import { Client, Connection } from '@temporalio/client';
 import { reconcileAndAct, type ReversalStarter } from './application/apply-actions.js';
 import { parseCliArgs } from './cli-args.js';
 import { exitCodeFor } from './domain/plan-actions.js';
 import { toJson, toMarkdown } from './domain/render.js';
+import { createChainFacts } from './infrastructure/event-chain-facts.js';
 import { createHttpStatementSource } from './infrastructure/http-statement-source.js';
 import { createTemporalReversalStarter } from './infrastructure/temporal-reversal-starter.js';
 
@@ -14,8 +18,16 @@ function setting(name: string): string {
   return value;
 }
 
-// First, so a bad command line fails before anything connects.
-const { from, to, apply, format } = parseCliArgs(process.argv.slice(2));
+// First, so a bad command line or setting fails before anything connects.
+const { from, to, apply, format, chain } = parseCliArgs(process.argv.slice(2));
+
+/** The key that makes a route ours. */
+function partnerAttester() {
+  const value = setting('PARTNER_ATTESTER');
+  if (!isAddress(value)) throw new Error('PARTNER_ATTESTER is not an address');
+  return value;
+}
+const attester = chain ? partnerAttester() : undefined;
 
 let connection: Connection | undefined;
 
@@ -31,11 +43,16 @@ const startReversal: ReversalStarter = async (input) => {
 
 const pool = createPgPool(setting('DATABASE_URL'));
 try {
+  const reader = createPgLedgerReader(pool);
   const { report, actions } = await reconcileAndAct(
     {
       source: createHttpStatementSource({ baseUrl: setting('PARTNER_URL'), fetch }),
-      reader: createPgLedgerReader(pool),
+      reader,
       now: Date.now,
+      chain: attester && {
+        source: createChainFacts(new PgEventStore(pool), { attester, now: Date.now }),
+        ledger: reader,
+      },
       ledgerWriter: createPgLedger(pool),
       startReversal,
     },

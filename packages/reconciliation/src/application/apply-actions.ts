@@ -2,7 +2,7 @@ import type { Ledger, LedgerReader } from '@allowance-vault/ledger';
 import { planActions, type Action, type ActionResult } from '../domain/plan-actions.js';
 import type { Report, ReportWindow } from '../domain/report.js';
 import {
-  runReconciliation,
+  gatherReconciliation,
   type ReconciliationDeps,
   type ReconciliationOptions,
 } from './run-reconciliation.js';
@@ -11,7 +11,7 @@ type Reversal = Omit<Extract<Action, { type: 'start_reversal' }>, 'type'>;
 
 /**
  * Port: starts the workflow that books a reversal. `running` or `completed` when the payout already
- * has one.
+ * has one. With `claimAddress` the workflow books only once the chain shows the refund.
  */
 export type ReversalStarter = (input: Reversal) => Promise<'started' | 'running' | 'completed'>;
 
@@ -50,8 +50,14 @@ async function perform(action: Action, deps: ApplyDeps): Promise<ActionResult> {
     if (action.type === 'settle') {
       return { ...action, ...(await settle(action.claimId, deps.ledger)) };
     }
-    const { claimId, payoutId, reason } = action;
-    return { ...action, ...(await reverse({ claimId, payoutId, reason }, deps)) };
+    const { claimId, payoutId, reason, claimAddress } = action;
+    const input = {
+      claimId,
+      payoutId,
+      reason,
+      ...(claimAddress === undefined ? {} : { claimAddress }),
+    };
+    return { ...action, ...(await reverse(input, deps)) };
   } catch (error) {
     const failure = error instanceof Error ? error.message : String(error);
     return { ...action, outcome: 'failed', failure };
@@ -82,13 +88,14 @@ export interface Run {
 
 /** Reports, then acts only with `apply`. */
 export async function reconcileAndAct(
-  { source, reader, now, ledgerWriter, startReversal }: ActingDeps,
+  { source, reader, now, chain, ledgerWriter, startReversal }: ActingDeps,
   window: ReportWindow,
   { apply = false, ...options }: ReconciliationOptions & { readonly apply?: boolean } = {},
 ): Promise<Run> {
-  const report = await runReconciliation({ source, ledger: reader, now }, window, options);
-  const planned = planActions(report);
+  const deps = { source, ledger: reader, now, chain };
+  const { report, holds } = await gatherReconciliation(deps, window, options);
+  const planned = planActions(report, holds);
   if (!apply) return { report, actions: planned };
-  const deps = { ledger: ledgerWriter, reader, startReversal };
-  return { report, actions: await applyActions(planned, deps) };
+  const acting = { ledger: ledgerWriter, reader, startReversal };
+  return { report, actions: await applyActions(planned, acting) };
 }

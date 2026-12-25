@@ -1,6 +1,6 @@
 # 0009 — Who pays fees and rent (I6 vs I12)
 
-- **Status:** proposed
+- **Status:** accepted 2026-12-25, as changed by [0016](0016-on-chain-vault-and-claims.md)
 - **Date:** 2026-11-11
 
 ## Context
@@ -24,7 +24,7 @@ by the partner, not by us.
 ## Consequences
 - Setup asks the owner for a little SOL in addition to USDC; the UI shows it in dollars.
 - Falsification test 8 must confirm a first-time claim works with zero SOL in the spender wallet
-  and measure rent vs fees. `[YOU: run before accepting]`
+  and measure rent vs fees.
 
 ## Update 2026-11-20 (v2+, proposed)
 Kora is backlog. The hosted wallet-route demo pays fees with one rate-limited serverless fee-payer

@@ -11,17 +11,21 @@ name = "allowance_vault"
 
 [features]
 default = []
+# Lowers the minimum period to minutes so a demo can show a new one; nothing else differs.
+demo = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-log-ix-name = []
-idl-build = ["anchor-lang/idl-build"]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 anchor-debug = []
 custom-heap = []
 custom-panic = []
 
 
 [dependencies]
-anchor-lang = "1.2.1"
+anchor-lang = { version = "1.2.1", features = ["event-cpi"] }
+# `token_2022` is only here because the crate cannot build its IDL types without it; the program accepts the classic Token program only.
+anchor-spl = { version = "1.2.1", default-features = false, features = ["solana-v3", "token", "token_2022", "associated_token"] }
 
 [dev-dependencies]
 litesvm = "0.18.1"
@@ -29,6 +33,7 @@ solana-message = "4.2.4"
 solana-transaction = "4.1.5"
 solana-signer = "3.0.1"
 solana-keypair = "3.1.2"
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 
 [lints.rust]

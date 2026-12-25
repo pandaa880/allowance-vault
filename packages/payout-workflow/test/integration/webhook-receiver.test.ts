@@ -535,6 +535,10 @@ async function fxDeclined(claim: Claim): Promise<void> {
   await ledger.applyClaimEvent(claim.claimId, { type: 'fx_hold' });
   await ledger.applyClaimEvent(claim.claimId, { type: 'fx_declined' });
 }
+async function endedOnChain(claim: Claim): Promise<void> {
+  await reserved(claim);
+  await ledger.applyClaimEvent(claim.claimId, { type: 'ended_on_chain' });
+}
 
 describe('webhook receiver: the rest of the status table', () => {
   it.each([
@@ -543,6 +547,18 @@ describe('webhook receiver: the rest of the status table', () => {
     { from: 'reversed', arrange: reversed, payout: failedPayout, contradicts: true },
     { from: 'paid, unverified', arrange: paidUnverified, payout: failedPayout, contradicts: true },
     { from: 'failed (fx_declined)', arrange: fxDeclined, payout: failedPayout, contradicts: true },
+    {
+      from: 'failed (ended_on_chain)',
+      arrange: endedOnChain,
+      payout: paidPayout,
+      contradicts: true,
+    },
+    {
+      from: 'failed (ended_on_chain)',
+      arrange: endedOnChain,
+      payout: failedPayout,
+      contradicts: false,
+    },
   ])('$from claim, $payout.name event: nothing written', async (row) => {
     const claim = await opened();
     await row.arrange(claim);

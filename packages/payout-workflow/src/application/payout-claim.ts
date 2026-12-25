@@ -33,6 +33,13 @@ export function parsePayoutClaim(input: unknown): PayoutClaim {
   return parsed.data;
 }
 
+export function parsePeriodCap(input: unknown): bigint {
+  if (typeof input !== 'string' || !POSITIVE_INTEGER.test(input)) {
+    throw new InvalidPayoutClaim('period cap must be a positive integer string in base units');
+  }
+  return BigInt(input);
+}
+
 export function parseRate(input: unknown): string {
   if (!isRateString(input)) {
     throw new InvalidPayoutClaim(

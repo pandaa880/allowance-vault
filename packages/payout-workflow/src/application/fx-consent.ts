@@ -22,7 +22,16 @@ export type HoldDecision =
   | { readonly kind: 'declined' }
   | { readonly kind: 'expired' }
   /** The partner says it paid: the reserve may not be released past that. */
-  | { readonly kind: 'signed_paid' };
+  | { readonly kind: 'signed_paid' }
+  | { readonly kind: 'ended_on_chain' };
+
+/** Chain mode: the claim can end while the family is being asked. */
+export interface EndingWatch {
+  /** Wait before check number `polls`. */
+  pollMs(polls: number): number;
+  /** True once the claim ended with nothing captured. */
+  ended(): Promise<boolean>;
+}
 
 /** What an accepted `reconfirm` waits for: the workflow recording it, or failing to. */
 interface Recording {
@@ -85,17 +94,33 @@ export function createHold() {
     /** Lets the accepted `reconfirm` resolve, or fail with `error`. */
     finishRecording,
 
-    /** Holds until the family answers, `endsAtMs` passes or the partner says it paid. */
-    async wait(rate: string, endsAtMs: number, paid: () => boolean): Promise<HoldDecision> {
+    /** Holds until the family answers, `endsAtMs` passes, the partner says it paid or `watch` ends it. */
+    async wait(
+      rate: string,
+      endsAtMs: number,
+      paid: () => boolean,
+      watch: EndingWatch | null,
+    ): Promise<HoldDecision> {
       decision = null;
       shownRate = rate;
-      const remainingMs = endsAtMs - Date.now();
-      if (remainingMs > 0) await condition(() => decision !== null || paid(), remainingMs);
+      let ended = false;
+      for (let polls = 0; !ended; polls += 1) {
+        const remainingMs = endsAtMs - Date.now();
+        if (remainingMs <= 0) break;
+        const napMs = watch ? Math.min(watch.pollMs(polls), remainingMs) : remainingMs;
+        const answered = await condition(() => decision !== null || paid(), napMs);
+        if (answered || !watch) break;
+        ended = await watch.ended();
+      }
       shownRate = null;
       // Checked first: it outranks an answer or an expiry that arrived with it.
       if (paid()) {
         finishRecording('the partner reports a payout; the claim needs a human');
         return { kind: 'signed_paid' };
+      }
+      if (ended) {
+        finishRecording('the claim has ended on chain');
+        return { kind: 'ended_on_chain' };
       }
       return decision ?? { kind: 'expired' };
     },

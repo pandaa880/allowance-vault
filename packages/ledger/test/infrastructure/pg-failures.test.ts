@@ -139,6 +139,7 @@ const APPLIED = [
   { name: '0002_claims.sql' },
   { name: '0003_reversals.sql' },
   { name: '0004_fx_terms.sql' },
+  { name: '0005_ended_on_chain.sql' },
 ];
 const happyQueries = (sql: string) => {
   if (sql === migrationQueries.listApplied) return { rows: APPLIED };

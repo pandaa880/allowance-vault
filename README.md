@@ -1,14 +1,15 @@
 # Family Allowance Vault
 
-Send a monthly USDC allowance to family, with rules they can see and you can trust: monthly caps,
-spending categories, time-locked releases, a guardian for large claims, and receipts on Solana.
+Send a monthly USDC allowance to family, with rules they can see and you can trust: a monthly cap,
+approved payees, a guardian for large claims, waiting periods before rules get looser, and receipts
+on Solana.
 Family members don't need SOL to claim.
 
-> **Status (Dec 2026):** slices 1 and 2 are released (`v0.2.0`): the off-chain payout path, with
-> webhooks, reversals, FX quote and hold, reconciliation and property tests, is built and tested.
-> Slice 2b, payouts asked for in plain words, is built and not released yet.
-> The Solana program is still Anchor's template. Devnet and test tokens only. The INR payout
-> partner is a mock; nothing here moves real money.
+> **Status (Dec 2026):** slices 1 to 3 are built. The Solana program runs on devnet, and a claim
+> approved on chain is paid and checked against the ledger and the partner
+> ([recorded run](docs/devnet-run.md)). There is no app yet (slice 4). The program has had no
+> external audit. Devnet and test tokens only. The INR payout partner is a mock; nothing here moves
+> real money.
 
 ## How it works
 A claim names one of two payout routes, under the same caps, periods and guardian:
@@ -17,9 +18,9 @@ A claim names one of two payout routes, under the same caps, periods and guardia
   workflow and a double-entry ledger make sure our side pays each claim once and books it at most
   once (details below).
 
-Funds stay with the sender in a Squads smart account, or in a program vault; that choice is made when
-the on-chain part is built ([ADR 0002](docs/adr/0002-where-funds-sit.md)). Every release emits an
-event, and an audit view shows the full history to both sides.
+Funds sit in a vault that only the program's rules can open
+([ADR 0016](docs/adr/0016-on-chain-vault-and-claims.md)). Every step emits an event. A view of that
+history for both sides comes with the app.
 
 ## Slice 1: paid exactly once
 A payout crosses two systems that cannot commit together: our ledger and the partner's bank. The
@@ -84,8 +85,7 @@ sequenceDiagram
   are out of scope. One test shows the backstop: when the mock forgets a reference and pays twice,
   the second payout's settle is refused. Nothing in slice 1 looks for such extra payouts; the
   reconciliation report against the partner's statement comes in slice 2.
-- **Events come from a fake source.** The on-chain program and the indexer that reads its events
-  arrive in slice 3.
+- **Events come from a fake source** in this slice. Slice 3 reads them from the chain.
 - **The tests stop the worker, not the infrastructure:** losing the Temporal server, losing
   Postgres, or a network split between them is not tested. Waiting windows are shortened to
   seconds in tests.
@@ -200,11 +200,52 @@ Commands and settings are in [`packages/README.md`](packages/README.md).
 **Not covered:** there is no login, so a receipt cannot prove who approved. There is no screen, only
 a command line. The message, first names and aliases go to DeepSeek, so use invented ones.
 
+## Slice 3: the real chain
+The rules now live in a Solana program, so our servers cannot move money past them.
+
+```mermaid
+flowchart LR
+  F[Family asks] --> C{Program: cap, route, threshold}
+  C -- above the threshold --> G[Guardian approves] --> A[Approved claim]
+  C -- up to it --> A
+  C -- wallet route --> W[USDC to the family wallet]
+  A --> R[Chain reader: finalized events only] --> P[PayoutWorkflow]
+  P --> K[Partner collects the USDC on chain, then pays INR]
+  K --> T[Report: chain, ledger, partner]
+```
+
+- **The program** ([ADR 0016](docs/adr/0016-on-chain-vault-and-claims.md)). A monthly cap, recorded
+  payees, a guardian above a threshold, and waiting periods for looser rules. The sender can always
+  withdraw what is not released yet.
+- **No SOL needed.** A relayer pays the family's fees. It cannot change what they signed.
+- **USDC first, INR second** ([ADR 0018](docs/adr/0018-chain-events-and-payout-start.md)). The
+  partner collects the USDC on chain and waits until that is final before it pays. If the payout
+  fails, the partner sends the USDC back to the vault.
+- **Three records, one report** ([ADR 0019](docs/adr/0019-three-way-reconciliation.md)).
+  `pnpm reconcile --chain` compares the chain, the ledger and the partner's statement. A claim is
+  settled only when all three agree.
+- **Attack tests.** Random action sequences are checked against a model after every step, and a
+  thief plays with each stolen key in turn. We also broke 20 program rules on purpose: 19 were
+  caught, and the last is also refused by the token program.
+
+**See it:** the [recorded run](docs/devnet-run.md) on devnet: one payout through the partner, one
+straight to a wallet, and a clean report.
+
+**What is not proven or not safe yet:**
+- **A stolen sender key wins in the end.** The guardian cannot cancel their own removal, so after
+  about eight days a patient thief can take over. The app must warn the sender loudly.
+- **On devnet one key can upgrade the program.** For real money that must be a multisig. The
+  deployed program is the normal build, not the `demo` one with short waits.
+- **One RPC node is trusted.** A node that lies consistently is not noticed.
+- **Payee details are stored unencrypted,** and nothing deletes them yet. Use invented ones.
+- **The automatic expiry of a claim** takes 24 hours and is tested only with a moved clock.
+- **The program's tests run locally,** not in CI.
+
 ## Roadmap
 1. **Paid exactly once** (off-chain): ledger, payout workflow, mock partner. Released as `v0.1.0`.
 2. **Webhooks, FX, reversals and reconciliation** (off-chain). Released as `v0.2.0`.
-   Then 2b, **payouts asked for in plain words**: built, not released yet.
-3. **Real chain:** Anchor program, wallet route, indexer.
+   Then 2b, **payouts asked for in plain words**. Released as `v0.3.0`.
+3. **Real chain:** Anchor program, wallet route, chain reader, three-way report. Built.
 4. **Product and hosted demo** on devnet.
 
 ## Repo layout
@@ -212,10 +253,12 @@ a command line. The message, first names and aliases go to DeepSeek, so use inve
 packages/ledger/            double-entry Postgres ledger, claim status history, FX terms and quotes
 packages/payout-workflow/   Temporal payout and reversal workflows, webhook receiver
 packages/mock-partner/      mock licensed payout partner: quotes, statements, signed webhooks, faults
-packages/reconciliation/    ledger-vs-statement report, apply mode, demo
+packages/reconciliation/    report on ledger, statement and chain, apply mode, demo
 packages/agent/             plain-words requests: policy gate, model adapter, evals, worker, CLI
-packages/events/            ClaimReleased contract and a fake source (the indexer replaces it in slice 3)
-programs/allowance-vault/   Anchor program (template until slice 3)
+packages/events/            chain reader and its event store, fake source for tests
+packages/client/            TypeScript client of the program, transaction landing
+packages/vault-service/     starts payouts from approved claims, chain-mode partner, devnet run
+programs/allowance-vault/   Anchor program
 app/                        web app (slice 4)
 docs/                       problem, options, ADRs, invariants, threat model
 ```

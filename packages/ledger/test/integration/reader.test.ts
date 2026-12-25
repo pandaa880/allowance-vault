@@ -193,3 +193,47 @@ describe('LedgerReader.periodFacts', () => {
     expect((await only(claim)).claims).toEqual([fact(claim.claimId, 'reversed', true, true)]);
   });
 });
+
+describe('ScopedClaimsReader.claimsByScope', () => {
+  it('reads every claim of a matching scope with its reserve and times, and no other', async () => {
+    const ledger = createPgLedger(pool);
+    const claims = reversalFixtures(ledger);
+    const [held, released, untouched] = [
+      await claims.openedClaim(),
+      await claims.openedClaim(),
+      await claims.openedClaim(),
+    ];
+    await claims.reserve(held);
+    await claims.reserve(released);
+    valueOf(await ledger.applyClaimEvent(released.claimId, { type: 'reserved' }));
+    valueOf(await ledger.applyClaimEvent(released.claimId, { type: 'ended_on_chain' }));
+    valueOf(await ledger.releaseClaim(released.posting(`release:${released.claimId}`)));
+    const scopes = [held, released, untouched].map((claim) => claim.scope);
+
+    const scoped = await createPgLedgerReader(pool).claimsByScope({
+      scopePattern: `^(${[...new Set(scopes)].join('|')})$`,
+    });
+
+    const byId = new Map(scoped.map((claim) => [claim.record.claimId, claim]));
+    expect(byId.get(held.claimId)).toMatchObject({
+      reserve: CLAIM,
+      reservedAt: expect.any(Number),
+      returnedAt: null,
+    });
+    expect(byId.get(released.claimId)).toMatchObject({
+      status: { state: 'failed', reason: 'ended_on_chain' },
+      reserve: 0n,
+      reservedAt: expect.any(Number),
+      returnedAt: expect.any(Number),
+      statusAt: expect.any(Number),
+    });
+    expect(byId.get(untouched.claimId)).toMatchObject({
+      reserve: 0n,
+      reservedAt: null,
+      returnedAt: null,
+      openedAt: expect.any(Number),
+    });
+    const none = await createPgLedgerReader(pool).claimsByScope({ scopePattern: '^nothing$' });
+    expect(none).toEqual([]);
+  });
+});

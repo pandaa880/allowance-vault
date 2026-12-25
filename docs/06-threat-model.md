@@ -9,9 +9,17 @@
 | Sender key lost | whole treasury | funds stuck | Squads multi-signer recovery `[ ]` | ADR |
 | Over-claim via repeated requests | treasury | drain beyond cap | per-period accounting, idempotent claim ids | I2, I3 |
 | Replay of an approved claim | treasury | double release | claim id consumed on release | I3 |
+| Our server taken over | vault, INR payout | payouts delayed, or paid at a rate the family did not agree to | the program accepts no key of ours; the partner checks payee and amount against the claim itself. The rate check stays our server's | I1, I14 |
+| Partner's attester key stolen | approved claims | captured early, skipping the rate check | exact amount, partner's own registered account only; sender disables the route at once | I14, ADR 0016 |
+| Stranger makes an allowance that names the real partner's key but their own account or a worthless mint | the partner's INR | partner pays INR and receives nothing | partner checks program, mint and destination against its own configuration; indexer checks too | I14, ADR 0016 |
+| Partner captures and never pays INR | one claim's amount | USDC with the partner, family unpaid | claim stays visibly unconfirmed; reconciliation reports it. The loss itself is not prevented | ADR 0016 |
+| Bug in our program | everything in the vault | theft or stuck funds | attack tests, named upgrade multisig, level-2 pause, withdrawal never paused | I11, ADR 0016 |
+| Upgrade authority misused | everything in the vault | rules replaced | named multisig; stays a trusted party | ADR 0008 |
+| SOL sent to a future claim address | family | claims cannot be created | creation accepts an address that already holds SOL | ADR 0016 |
+| Stolen sender key replaces the guardian | vault | protection gone after 7 days | long delay, change visible to all; only the sender can cancel it | I5, ADR 0016 |
 | Relayer fee drain (Kora) | relayer SOL | sponsor pays for spam or account creation | instruction allowlist, rate limits | I6 |
 | Over-broad approval shown in wallet ("approve any amount") | sender's trust | sender approves more than intended | scoped delegation; see SF subscriptions #264 | ADR |
-| Rule change front-running a claim | family / sender | rules changed mid-period | changes apply next period or after timelock | I5 |
+| Rule change front-running a claim | family / sender | rules changed mid-period | a claim carries its rules version; a changed version makes it unusable, never re-priced | I5 |
 | Clock / period boundary edge cases | treasury | double cap across boundary | single period function, tests at boundaries | I2 |
 | Personal data leak | family privacy | identity linked on-chain | no PII on-chain | I8 |
 | Owner pressured by a scammer (scenario B) | owner's savings | large payment to a scammer | new-payee delay, guardian above threshold, alerts | ADR (B) |

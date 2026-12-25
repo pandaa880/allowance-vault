@@ -113,6 +113,7 @@ export class MockPartnerClient implements PartnerPort {
         claimId: parsedIntent.reference,
       },
       ...(parsedIntent.quoteId !== undefined ? { quoteId: parsedIntent.quoteId } : {}),
+      ...(parsedIntent.payee !== undefined ? { payee: parsedIntent.payee } : {}),
     });
 
     const res = await this.#requestAndParse(
