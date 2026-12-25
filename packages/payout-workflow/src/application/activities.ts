@@ -34,13 +34,25 @@ import {
   type PayoutClaim,
   type ReserveOutcome,
 } from '../domain/payout.js';
-import { claimRecordOf, InvalidPayoutClaim, parsePayoutClaim, parseRate } from './payout-claim.js';
+import { ledgerClaimId } from './chain-claim.js';
+import { createChainActivities, submitForClaim, withoutPartnerText } from './chain-activities.js';
+import {
+  claimRecordOf,
+  InvalidPayoutClaim,
+  parsePayoutClaim,
+  parsePeriodCap,
+  parseRate,
+} from './payout-claim.js';
+import type { ChainClaims, ClaimDetails } from './ports.js';
 
 export interface PayoutActivityDeps {
   readonly ledger: Ledger;
   readonly partner: PartnerPort;
   /** Snapshotted on a claim when its first rate is recorded. */
   readonly quotePolicy?: QuotePolicy;
+  /** Both are needed for claims on chain. */
+  readonly chainClaims?: ChainClaims;
+  readonly claimDetails?: ClaimDetails;
 }
 
 /** A claim's FX state when a run starts paying it. */
@@ -185,10 +197,33 @@ function createFxActivities({
   };
 }
 
+/** The period's funding is the allowance's cap, raised when a claim first needs it. */
+function createFundingActivities({ ledger, chainClaims, claimDetails }: PayoutActivityDeps) {
+  return {
+    raiseFunding: (input: PayoutClaim, claimAddress: string, periodCap: string): Promise<void> =>
+      finalOnBug(async () => {
+        // Before anything is reserved, so a worker that cannot finish the claim does not start it.
+        if (!chainClaims || !claimDetails) {
+          throw new InvalidPayoutClaim('chain mode needs the chainClaims and claimDetails ports');
+        }
+        const { claimId, scope, currency } = claimRecordOf(input);
+        // The payee is looked up by address and the money booked by id: they must be one claim.
+        if (ledgerClaimId(claimAddress) !== claimId.toLowerCase()) {
+          throw new InvalidPayoutClaim('the claim id is not the one of the claim address');
+        }
+        const total = parsePeriodCap(periodCap);
+        const outcome = await ledger.raiseFunding({ scope, currency, total });
+        if (!outcome.ok) throw refused(NEEDS_ATTENTION.posting, 'funding', outcome.error.kind);
+      }),
+  };
+}
+
 export function createPayoutActivities(deps: PayoutActivityDeps) {
   const { ledger, partner } = deps;
   return {
     ...createFxActivities(deps),
+    ...createFundingActivities(deps),
+    ...createChainActivities(deps),
 
     /** Records the claim. Replaying the same claim is fine; another claim under its id is not. */
     openClaim: (claim: PayoutClaim): Promise<void> =>
@@ -229,12 +264,21 @@ export function createPayoutActivities(deps: PayoutActivityDeps) {
       }),
 
     /**
-     * One pay call: reference = claim id, the same idempotency key on every call, the bound quote.
-     * Never throws for an unknown outcome; the workflow decides what to do with the answer.
+     * One pay call: reference = claim id (a claim on chain: its address, plus the payee), the same
+     * idempotency key on every call, the bound quote. Never throws for an unknown outcome; the
+     * workflow decides what to do with the answer.
      */
-    submitPayout: (input: PayoutClaim, quote: QuoteRef): Promise<PartnerAnswer> =>
+    submitPayout: (
+      input: PayoutClaim,
+      quote: QuoteRef,
+      claimAddress?: string,
+    ): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
+        if (claimAddress !== undefined) {
+          const { claimDetails } = deps;
+          return submitForClaim({ partner, claimDetails, claim, quote, claimAddress });
+        }
         const reply = await partner.submit({
           idempotencyKey: payoutKeys.partner(claim.claimId),
           amount: claim.amount,
@@ -246,10 +290,17 @@ export function createPayoutActivities(deps: PayoutActivityDeps) {
       }),
 
     /** Asks the partner what happened to the claim's payout. Read-only. */
-    enquirePayout: (input: PayoutClaim, quote: QuoteRef | null): Promise<PartnerAnswer> =>
+    enquirePayout: (
+      input: PayoutClaim,
+      quote: QuoteRef | null,
+      claimAddress?: string,
+    ): Promise<PartnerAnswer> =>
       finalOnBug(async () => {
         const claim = parsePayoutClaim(input);
-        return answerToEnquiry(await partner.enquire(claim.claimId), claim, quote);
+        const reference = claimAddress ?? claim.claimId;
+        const reply = await partner.enquire(reference);
+        const answer = answerToEnquiry(reply, claim, quote, reference);
+        return claimAddress === undefined ? answer : withoutPartnerText(answer, 'enquiry', reply);
       }),
 
     /** The partner paid: `reserved → released`, keyed per payout so a second payout is refused. */
@@ -269,6 +320,8 @@ export interface ReversalActivityDeps {
   /** The scope the reversal restores against: the claim's period is no longer trustworthy inside a
    * workflow, so the caller names it (S8, R5). */
   readonly currentScopeFor: (claim: ClaimRecord) => string | Promise<string>;
+  /** Needed to reverse a claim on chain. */
+  readonly chainClaims?: ChainClaims;
 }
 
 /**
@@ -320,8 +373,11 @@ async function bookReversal(ledger: Ledger, input: ReverseClaimInput): Promise<R
   return { ok: false, refusal: await reversalRefusalOf(ledger, input.claimId, second.error) };
 }
 
-export function createReversalActivities({ ledger, currentScopeFor }: ReversalActivityDeps) {
+export function createReversalActivities(deps: ReversalActivityDeps) {
+  const { ledger, currentScopeFor } = deps;
   return {
+    ...createChainActivities(deps),
+
     /**
      * Books the reversal. The current scope is resolved on every attempt, because the period can
      * close while the workflow waits. Refusals are answers, not errors, stripped to their kind so

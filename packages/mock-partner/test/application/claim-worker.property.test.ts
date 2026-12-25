@@ -27,12 +27,34 @@ const step = fc.oneof(
   fc.record({ kind: fc.constant('loseAnswers' as const), on: fc.boolean() }),
   fc.record({ kind: fc.constant('hold' as const), on: fc.boolean() }),
   fc.constant({ kind: 'deliver' } as const),
+  // A tick that is not awaited, so that later steps happen while it is under way.
+  { weight: 4, arbitrary: fc.constant({ kind: 'overlap' } as const) },
+  fc.record({
+    kind: fc.constant('failReads' as const),
+    claim: fc.nat(CLAIMS - 1),
+    on: fc.boolean(),
+  }),
+  fc.record({ kind: fc.constant('pause' as const), on: fc.boolean() }),
 );
 type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
 
-async function apply(test: ChainPartner, claims: Address[], action: Step): Promise<void> {
+async function apply(
+  test: ChainPartner,
+  claims: Address[],
+  action: Step,
+  underWay: Promise<void>[],
+): Promise<void> {
   const claim = 'claim' in action ? claims[action.claim] : undefined;
-  if (action.kind === 'tick') {
+  if (action.kind === 'overlap') {
+    underWay.push(test.worker.tick());
+    test.clock.advance(3000);
+  } else if (action.kind === 'pause') {
+    test.chain.paused = action.on;
+  } else if (action.kind === 'failReads') {
+    if (claim === undefined) return;
+    if (action.on) test.chain.failingReads.add(claim);
+    else test.chain.failingReads.delete(claim);
+  } else if (action.kind === 'tick') {
     await test.worker.tick();
     test.clock.advance(3000);
   } else if (action.kind === 'loseAnswers') {
@@ -87,7 +109,11 @@ describe('claim worker, in any order of events', () => {
             return moved;
           };
 
-          for (const action of steps) await apply(test, claims, action);
+          const underWay: Promise<void>[] = [];
+          for (const action of steps) await apply(test, claims, action, underWay);
+          await Promise.all(underWay);
+          test.chain.paused = false;
+          test.chain.failingReads.clear();
           test.chain.holdSends = false;
           test.chain.loseSendAnswers = false;
           test.chain.finalize();

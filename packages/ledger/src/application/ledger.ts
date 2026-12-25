@@ -44,8 +44,10 @@ import {
   parseClaimId,
   parseClaimRecord,
   parsePostingRequest,
+  parseRaiseFunding,
   parseRecordFxAdjustment,
   parseReverseClaim,
+  type RaiseFundingInput,
   type RecordFxAdjustmentInput,
   type ReverseClaimInput,
 } from './schemas.js';
@@ -87,6 +89,11 @@ export interface Ledger extends FxLedger {
   postTransaction(request: unknown): Promise<PostOutcome>;
   /** `AllowanceFunded`: credit `authorized` against the system `source`. */
   fundAllowance(cmd: FundAllowance): Promise<PostOutcome>;
+  /**
+   * Funds the scope up to `total`: posts the difference to what was funded so far, or nothing.
+   * Safe to repeat and to race: the scope ends at the highest total anyone named.
+   */
+  raiseFunding(cmd: RaiseFundingInput): Promise<Result<RaiseFundingResult, PostRejection>>;
   /** Sets aside `amount` for a claim; refused when it would push `unused` below zero. */
   reserveClaim(cmd: ReserveClaim): Promise<PostOutcome>;
   /**
@@ -132,6 +139,10 @@ export interface Ledger extends FxLedger {
   ): Promise<Result<readonly PostSettlementAdjustment[], ClaimRejection>>;
 }
 
+export interface RaiseFundingResult {
+  readonly status: 'raised' | 'unchanged';
+}
+
 export interface OpenClaimResult {
   readonly status: 'created' | 'replayed';
 }
@@ -172,6 +183,17 @@ function asRejection(error: unknown): PostRejection | undefined {
   if (error instanceof ClaimMismatch) return { kind: error.kind, claimId: error.claimId };
   return undefined;
 }
+
+const fundPosting = (cmd: FundAllowance): PostingRequest => ({
+  idempotencyKey: cmd.idempotencyKey,
+  kind: 'fund',
+  claimId: null,
+  currency: cmd.currency,
+  entries: [
+    { account: { scope: cmd.scope, kind: 'source' }, direction: 'debit', amount: cmd.amount },
+    { account: { scope: cmd.scope, kind: 'authorized' }, direction: 'credit', amount: cmd.amount },
+  ],
+});
 
 /** A posting that moves one claim's money: same fields for reserve, settle and release. */
 const claimPosting = (
@@ -517,6 +539,18 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     return ok(await post(tx, request, { allowNegativeUnused: true }));
   }
 
+  /** `authorized` counts funding only: releases and refunds move other accounts. */
+  async function raiseInTx(tx: LedgerTx, cmd: RaiseFundingInput): Promise<RaiseFundingResult> {
+    const { scope, currency, total } = cmd;
+    // Locked before the read, so two raises cannot both add to the same figure.
+    await tx.lockScopes([scope]);
+    const { authorized } = summarize(await tx.scopeTotals(scope));
+    if (total <= authorized) return { status: 'unchanged' };
+    const idempotencyKey = `raise:${scope}:${total}`;
+    await post(tx, fundPosting({ idempotencyKey, scope, currency, amount: total - authorized }));
+    return { status: 'raised' };
+  }
+
   // Validation and the balance rule run first, once, before a connection is taken: a bad request
   // never uses the pool, and the copy made here is what gets posted even if the caller changes
   // its own array while the posting waits for a connection or a lock.
@@ -531,21 +565,14 @@ export function createLedger({ repo, newId }: LedgerDeps): Ledger {
     ...createFxLedger(repo),
     postTransaction,
 
-    fundAllowance: (cmd) =>
-      postTransaction({
-        idempotencyKey: cmd.idempotencyKey,
-        kind: 'fund',
-        claimId: null,
-        currency: cmd.currency,
-        entries: [
-          { account: { scope: cmd.scope, kind: 'source' }, direction: 'debit', amount: cmd.amount },
-          {
-            account: { scope: cmd.scope, kind: 'authorized' },
-            direction: 'credit',
-            amount: cmd.amount,
-          },
-        ],
-      }),
+    fundAllowance: (cmd) => postTransaction(fundPosting(cmd)),
+
+    raiseFunding: async (input) => {
+      const cmd = parseRaiseFunding(input);
+      return rollbackOnRefusal(async () =>
+        ok(await repo.withTransaction((tx) => raiseInTx(tx, cmd))),
+      );
+    },
 
     reserveClaim: (cmd) => postTransaction(claimPosting(cmd, 'reserve', 'reserved', 'source')),
     settleClaim: (cmd) => postTransaction(claimPosting(cmd, 'settle', 'released', 'reserved')),

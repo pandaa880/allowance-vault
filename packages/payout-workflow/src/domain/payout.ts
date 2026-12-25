@@ -13,6 +13,20 @@ export interface PayoutClaim {
   readonly amount: string;
 }
 
+/** How a claim on chain can be over: the only things that return its reserve (ADR 0018). */
+export const CHAIN_ENDINGS = ['rejected', 'cancelled', 'expired', 'refunded'] as const;
+export type ChainEnding = (typeof CHAIN_ENDINGS)[number];
+
+export const isChainEnding = (value: unknown): value is ChainEnding =>
+  CHAIN_ENDINGS.some((ending) => ending === value);
+
+/** Ended with nothing captured, so no INR was or will be paid. A refund follows a capture. */
+export const endedUncaptured = (ending: ChainEnding | null): boolean =>
+  ending !== null && ending !== 'refunded';
+
+/** A base58 address. A claim id has hyphens, so no reference is both. */
+export const CLAIM_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
 /**
  * What the partner told us, reduced to what the workflow acts on.
  * - `pending`: the partner holds a payout for us but has not finished it. Its id is kept when the
@@ -170,6 +184,16 @@ export const pollDelayMs = (timing: PayoutTiming, polls: number): number =>
 export const reversalDelayMs = (timing: PayoutTiming, attempt: number): number =>
   pollDelayMs({ ...timing, maxPollIntervalMs: timing.reversalRetryCapMs }, attempt);
 
+/** About a day of asking at the default five minutes. */
+const OFTEN_ENOUGH_POLLS = 300;
+
+/**
+ * The wait for a chain ending. A claim ends within about a day; a refund that never comes would
+ * otherwise fill the workflow's history, so after that it is asked for as rarely as a reversal.
+ */
+export const endingDelayMs = (timing: PayoutTiming, polls: number): number =>
+  polls < OFTEN_ENOUGH_POLLS ? pollDelayMs(timing, polls) : reversalDelayMs(timing, polls);
+
 /** True once a claim has waited on an unknown outcome for at least the stuck limit. */
 export const isStuck = (unknownSinceMs: number, nowMs: number, stuckAfterMs: number): boolean =>
   nowMs - unknownSinceMs >= stuckAfterMs;
@@ -189,6 +213,8 @@ export type PayoutResult =
   | { readonly outcome: 'paid'; readonly payoutId: string; readonly payCalls: number }
   | { readonly outcome: 'failed'; readonly payoutId: string; readonly payCalls: number }
   | { readonly outcome: 'reserve_refused' }
+  /** The claim was rejected, cancelled or expired on chain: nothing captured, reserve returned. */
+  | { readonly outcome: 'ended_on_chain'; readonly payCalls: number }
   /** The family declined, or the hold ran out: the reserve went back, nothing was paid. */
   | { readonly outcome: 'fx_declined' | 'fx_hold_expired'; readonly payCalls: number };
 
@@ -201,6 +227,8 @@ export interface PayoutView {
     | 'paying'
     | 'payout_unknown'
     | 'settling'
+    /** Chain mode: no payout will follow; the reserve waits for the chain to show an ending. */
+    | 'awaiting_chain'
     | 'releasing'
     | 'done';
   readonly payCalls: number;

@@ -104,7 +104,7 @@ const CALLER_CLAIM_SHAPES: readonly (readonly [string, AccountKind, AccountKind]
 ];
 
 /** Idempotency keys the ledger builds itself; a caller pre-claiming one could block a reversal. */
-export const INTERNAL_KEY_PREFIXES = ['refund:', 'restore:', 'fx:'] as const;
+export const INTERNAL_KEY_PREFIXES = ['refund:', 'restore:', 'fx:', 'raise:'] as const;
 
 function isCallerClaimShape(request: PostingRequest): boolean {
   if (request.entries.length !== 2) return false;
@@ -124,7 +124,7 @@ export function assertCallerPosting(request: PostingRequest): void {
   }
   if (INTERNAL_KEY_PREFIXES.some((prefix) => request.idempotencyKey.startsWith(prefix))) {
     throw new InvalidRequest(
-      'idempotency keys starting with refund:, restore: or fx: are reserved',
+      'idempotency keys starting with refund:, restore:, fx: or raise: are reserved',
     );
   }
   if (request.claimId !== null) {

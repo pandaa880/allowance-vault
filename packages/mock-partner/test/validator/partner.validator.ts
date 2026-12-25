@@ -43,15 +43,17 @@ const DETAILS = 'upi:amma@okbank';
 const program = vault.ALLOWANCE_VAULT_PROGRAM_ADDRESS;
 
 /** Throwaway keys, made for this run only. */
-const [authority, relayer, sender, spender, attester, mint, stranger] = await Promise.all([
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-]);
+const [authority, relayer, sender, spender, attester, mint, stranger, partnerFees] =
+  await Promise.all([
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+  ]);
 
 let validator: LocalValidator;
 let rpc: Rpc<SolanaRpcApi>;
@@ -181,6 +183,8 @@ function startPartner(outcome: NewPayoutOutcome): MockPartnerHandle {
       rpc: cluster,
       accounts: createFinalizedAccounts(rpc),
       attester,
+      // Apart from the attester, which then needs no SOL.
+      feePayer: partnerFees,
       settlement: at.partnerAccount,
       mints: new Set([mint.address]),
     },
@@ -204,6 +208,9 @@ const payCall = async (
     `key-${claim}`,
   );
 
+const statusOf = async (partner: MockPartnerHandle, id: string) =>
+  (await partner.store.findPayoutById(id))?.status;
+
 async function tickUntil(
   partner: MockPartnerHandle,
   claim: Address,
@@ -226,7 +233,7 @@ beforeAll(async () => {
   const url = validator.url.replace('http', 'ws').replace(/\d+$/, (port) => `${Number(port) + 1}`);
   const airdrop = airdropFactory({ rpc, rpcSubscriptions: createSolanaRpcSubscriptions(url) });
   await Promise.all(
-    [authority, relayer, sender, attester].map((signer) =>
+    [authority, relayer, sender, partnerFees].map((signer) =>
       airdrop({
         commitment: 'finalized',
         lamports: lamports(10n * SOL),
@@ -264,15 +271,21 @@ describe('the partner on a local validator', () => {
 
     await tickUntil(partner, asked.claim, vault.ClaimState.PartnerConfirmed);
     expect(await balanceOf(at.partnerAccount)).toBe(AMOUNT);
-    expect(await partner.store.findPayoutById(payout.id)).toMatchObject({ status: 'paid' });
+    expect(await statusOf(partner, payout.id)).toBe('paid');
+    // The attester only signs: the fees came from the other key.
+    expect((await rpc.getBalance(attester.address).send()).value).toBe(0n);
+    expect((await rpc.getBalance(partnerFees.address).send()).value).toBeLessThan(10n * SOL);
   });
 
   it('returns the USDC when INR fails', async () => {
     const partner = startPartner('failed');
     const asked = await requestClaim(1n, at.route, at.partnerAccount);
-    expect((await payCall(partner, asked)).status).toBe(201);
+    const accepted = await payCall(partner, asked);
+    expect(accepted.status).toBe(201);
+    const { id } = await readAs(accepted, payoutSchema);
 
     await tickUntil(partner, asked.claim, vault.ClaimState.Refunded);
+    expect(await statusOf(partner, id)).toBe('failed');
 
     expect(await balanceOf(at.partnerAccount)).toBe(AMOUNT);
     expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - AMOUNT);
@@ -286,6 +299,7 @@ describe('the partner on a local validator', () => {
 
     await partner.reversePayout(payout.id, 'bank_return');
     await tickUntil(partner, asked.claim, vault.ClaimState.Refunded);
+    expect(await statusOf(partner, payout.id)).toBe('reversed');
 
     expect(await balanceOf(at.partnerAccount)).toBe(AMOUNT);
     expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - AMOUNT);

@@ -268,6 +268,49 @@ describe('claim worker', () => {
     expect(attemptsAt).toEqual([0, 1000, 3000, 7000, 15_000, 23_000, 31_000]);
   });
 
+  it('waits longer while there is nothing to do yet', async () => {
+    const test = await accepted();
+    // As a node that does not show the approval yet.
+    test.chain.setState(test.claim, ClaimState.Requested);
+    const readsAt: number[] = [];
+
+    for (let time = 0; time <= 31_000; time += 1000) {
+      const before = test.chain.minSlots.length;
+      await test.worker.tick();
+      if (test.chain.minSlots.length > before) readsAt.push(time);
+      test.clock.advance(1000);
+    }
+
+    expect(readsAt).toEqual([0, 1000, 3000, 7000, 15_000, 23_000, 31_000]);
+    expect(test.errors).toEqual([]);
+  });
+
+  it('raises no alarm when the claim is closed right after our refund landed', async () => {
+    const test = await accepted();
+    await test.settle();
+    await test.partner.reversePayout(test.payout.id, 'bank_return');
+    await test.worker.tick();
+    expect(test.chain.count('refund')).toBe(1);
+    test.chain.slot += 1n;
+    test.chain.claim(test.claim).closed = true;
+
+    await test.settle();
+
+    expect(test.errors).toEqual([]);
+  });
+
+  it('waits for the steps under way also when the clock fails', async () => {
+    const test = await accepted();
+    const sleep = test.clock.sleep.bind(test.clock);
+    // Only the wait between rounds fails; landing still has its clock.
+    test.clock.sleep = (milliseconds, signal) =>
+      milliseconds === 1000 ? Promise.reject(new Error('no clock')) : sleep(milliseconds, signal);
+
+    await expect(test.worker.run(new AbortController().signal)).rejects.toThrow('no clock');
+
+    expect(test.chain.claim(test.claim).state).toBe(ClaimState.Released);
+  });
+
   it('runs until it is stopped', async () => {
     const test = await accepted();
     const stop = new AbortController();

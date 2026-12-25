@@ -5,22 +5,35 @@
 import type { Ledger } from '@allowance-vault/ledger';
 import {
   verifyWebhook,
-  type ReversalReason,
   type WebhookEvent,
   type WebhookVerifyError,
 } from '@allowance-vault/mock-partner';
 import { ServiceError, WorkflowNotFoundError, type WorkflowClient } from '@temporalio/client';
-import { resolveTiming, type PayoutTiming } from '../domain/payout.js';
+import { CLAIM_ADDRESS_PATTERN, resolveTiming, type PayoutTiming } from '../domain/payout.js';
 import {
   PAYOUT_TASK_QUEUE,
   payoutWorkflowId,
   startReversalWorkflow,
 } from '../infrastructure/temporal.js';
-import { partnerEventSignal, type PartnerEvent } from './workflows.js';
+import { ledgerClaimId } from './chain-claim.js';
+import { partnerEventSignal, type PartnerEvent, type ReversalWorkflowInput } from './workflows.js';
 
 /** A claim id is a hyphenated UUID, the same shape the ledger enforces. */
 const CLAIM_ID_PATTERN =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** The claim a partner reference names: our UUID, or the address of a claim on chain. */
+interface ReferencedClaim {
+  readonly claimId: string;
+  readonly chain?: { readonly claimAddress: string };
+}
+
+/** The one place where a claim address becomes the ledger's id. */
+function referencedClaim(reference: string): ReferencedClaim | null {
+  if (CLAIM_ID_PATTERN.test(reference)) return { claimId: reference };
+  if (!CLAIM_ADDRESS_PATTERN.test(reference)) return null;
+  return { claimId: ledgerClaimId(reference), chain: { claimAddress: reference } };
+}
 
 export type WebhookAlertKind =
   | 'not_claim_id'
@@ -88,17 +101,16 @@ async function handleEvent(
   alert: Alert,
   taskQueue: string,
 ): Promise<WebhookResult> {
-  const reference = event.data.reference;
   const payoutId = event.data.payoutId;
-
-  if (!CLAIM_ID_PATTERN.test(reference)) {
+  const referenced = referencedClaim(event.data.reference);
+  if (referenced === null) {
     alert('not_claim_id', { payoutId });
     return { status: 200 };
   }
 
-  const record = await deps.ledger.claimRecord(reference);
+  const record = await deps.ledger.claimRecord(referenced.claimId);
   if (!record.ok) {
-    alert('unknown_claim', { claimId: reference, payoutId });
+    alert('unknown_claim', { claimId: referenced.claimId, payoutId });
     return { status: 200 };
   }
   const claim = record.value;
@@ -115,21 +127,26 @@ async function handleEvent(
   }
 
   if (event.type === 'payout.reversed') {
-    return startReversal(deps, taskQueue, claimId, payoutId, event.data.reason);
+    const { chain } = referenced;
+    const { reason } = event.data;
+    return startReversal(deps, taskQueue, { claimId, payoutId, reason, ...(chain && { chain }) });
   }
-  return paidOrFailed(deps, alert, claimId, payoutId, event.type);
+  const onChain = referenced.chain !== undefined;
+  return paidOrFailed(deps, alert, { claimId, payoutId, onChain }, event.type);
 }
 
 async function paidOrFailed(
   deps: WebhookReceiverDeps,
   alert: Alert,
-  claimId: string,
-  payoutId: string,
+  { claimId, payoutId, onChain }: { claimId: string; payoutId: string; onChain: boolean },
   eventType: 'payout.paid' | 'payout.failed',
 ): Promise<WebhookResult> {
   const kind = eventType === 'payout.paid' ? 'paid' : 'failed';
   const answered = await againstStatus(deps, alert, claimId, payoutId, kind);
-  if (answered !== 'open') return answered;
+  if (answered !== 'open') {
+    if (!onChain || kind !== 'paid') return answered;
+    return tellIfStillRunning(deps, claimId, { kind, payoutId }, answered);
+  }
 
   // No final answer yet. Hand the verified event to the payout workflow and ask the partner to
   // retry later.
@@ -211,18 +228,34 @@ async function signalWorkflow(
   }
 }
 
+/**
+ * A claim on chain can be `failed` here for a day while its workflow waits to return the reserve.
+ * A `paid` in that time must still reach it, or the reserve goes back for money that was paid.
+ */
+async function tellIfStillRunning(
+  deps: WebhookReceiverDeps,
+  claimId: string,
+  event: PartnerEvent,
+  answered: WebhookResult,
+): Promise<WebhookResult> {
+  try {
+    await deps.workflows.getHandle(payoutWorkflowId(claimId)).signal(partnerEventSignal, event);
+    return answered;
+  } catch (error) {
+    if (error instanceof WorkflowNotFoundError) return answered;
+    if (error instanceof ServiceError) return { status: 502 };
+    throw error;
+  }
+}
+
 async function startReversal(
   deps: WebhookReceiverDeps,
   taskQueue: string,
-  claimId: string,
-  payoutId: string,
-  reason: ReversalReason,
+  reversal: ReversalWorkflowInput,
 ): Promise<WebhookResult> {
   try {
     await startReversalWorkflow(deps.workflows, {
-      claimId,
-      payoutId,
-      reason,
+      ...reversal,
       taskQueue,
       ...(deps.timing !== undefined ? { timing: deps.timing } : {}),
     });
