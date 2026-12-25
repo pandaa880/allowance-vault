@@ -581,12 +581,34 @@ fn another_allowances_claim_is_refused_on_confirm_and_fail() {
     let theirs = world.requested(&other, PARTNER, AMOUNT);
     world.capture(&other, theirs).unwrap();
     let foreign = claim_address(other.f.allowance, theirs);
+    // With its own allowance beside it the route still gives the claim away.
+    for (allowance, error) in [
+        (p.f.allowance, VaultError::WrongAllowance),
+        (other.f.allowance, VaultError::WrongRoute),
+    ] {
+        let mut accounts = confirm_accounts(&world, &p, n);
+        (accounts.claim, accounts.allowance) = (foreign, allowance);
+        let ix = confirm_ix(accounts, RECEIPT);
+        assert_vault_error(world.send_as(&p, ix, &p.attester), error);
+        let mut accounts = fail_accounts(&world, &p, n);
+        (accounts.claim, accounts.allowance) = (foreign, allowance);
+        let ix = fail_ix(accounts, 1);
+        assert_vault_error(world.send_as(&p, ix, &p.attester), error);
+    }
+}
+
+#[test]
+fn a_receipt_has_to_name_the_claims_own_allowance() {
+    let (mut world, p, n) = released();
+    let other = world.party();
     let mut accounts = confirm_accounts(&world, &p, n);
-    accounts.claim = foreign;
+    accounts.allowance = other.f.allowance;
     let ix = confirm_ix(accounts, RECEIPT);
-    assert_vault_error(world.send_as(&p, ix, &p.attester), VaultError::WrongRoute);
+    let sent = world.send_as(&p, ix, &p.attester);
+    assert_vault_error(sent, VaultError::WrongAllowance);
     let mut accounts = fail_accounts(&world, &p, n);
-    accounts.claim = foreign;
+    accounts.allowance = other.f.allowance;
     let ix = fail_ix(accounts, 1);
-    assert_vault_error(world.send_as(&p, ix, &p.attester), VaultError::WrongRoute);
+    let sent = world.send_as(&p, ix, &p.attester);
+    assert_vault_error(sent, VaultError::WrongAllowance);
 }

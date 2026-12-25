@@ -312,6 +312,7 @@ describe('the client on a local validator', () => {
       await capture(at.claim, CLAIMED),
       vault.getConfirmPayoutInstruction({
         attester,
+        allowance: at.allowance,
         route: at.route,
         claim: at.claim,
         eventAuthority: at.eventAuthority,

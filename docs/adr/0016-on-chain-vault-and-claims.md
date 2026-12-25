@@ -146,6 +146,7 @@ Our indexer applies the first check too, so a fake allowance never starts a work
 - Every parameter is bounded when written. A `demo` build feature lowers the minimum period and every waiting time above to minutes; nothing else
   differs, and a deployed program states which build it is.
 - Every transition, funding, withdrawal and rule change emits an event through a self-call, not only a log line, because logs can be cut off.
+- Every instruction about an allowance names that allowance, even one that only touches a claim. A reader that follows the allowance's address would otherwise miss it (ADR 0018).
 
 ## Consequences
 - **If our server is taken over,** it can delay payouts, and it can ask the partner to pay at a rate the family has not agreed to. It cannot change
