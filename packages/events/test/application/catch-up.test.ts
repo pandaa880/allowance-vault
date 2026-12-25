@@ -317,6 +317,6 @@ function bound(session: Parameters<Parameters<World['store']['withAllowance']>[1
     cursor: () => session.cursor(),
     events: () => session.events(),
     commit: (...args: Parameters<typeof session.commit>) => session.commit(...args),
-    setTrusted: (trusted: boolean) => session.setTrusted(trusted),
+    setTrusted: (value: boolean) => session.setTrusted(value),
   };
 }
