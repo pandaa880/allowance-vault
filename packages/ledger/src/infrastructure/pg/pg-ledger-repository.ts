@@ -14,7 +14,12 @@ import type {
 } from '../../domain/claims.js';
 import type { BoundQuote, ConfirmedRateRow, FxTerms } from '../../domain/fx.js';
 import { CurrencyMismatch, LockTimeout } from '../../domain/errors.js';
-import { touchedScopes, type AccountKind, type Totals } from '../../domain/journal.js';
+import {
+  touchedScopes,
+  type AccountKind,
+  type Currency,
+  type Totals,
+} from '../../domain/journal.js';
 import { asError, isRetryable, LOCK_NOT_AVAILABLE, pgErrorCode } from './pg-errors.js';
 import { accountParams, entryParams, scopeParams } from './params.js';
 import { ledgerQueries, unitOfWork } from './queries.js';
@@ -93,6 +98,14 @@ class PgLedgerTx implements LedgerTx {
     const [row] = parseIdempotencyRows(rows);
     if (!row) return undefined;
     return { requestHash: row.request_hash, txnId: row.txn_id };
+  }
+
+  async holdsOtherCurrency(scope: string, currency: Currency): Promise<boolean> {
+    const { rowCount } = await this.client.query(ledgerQueries.findMixedCurrency, [
+      [scope],
+      currency,
+    ]);
+    return Boolean(rowCount);
   }
 
   async insertTransaction(txn: NewTransaction): Promise<void> {

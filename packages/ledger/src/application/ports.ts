@@ -50,6 +50,8 @@ export interface LedgerTx {
    * currencies. Throws `CurrencyMismatch` when a touched scope already holds another currency.
    */
   insertTransaction(txn: NewTransaction): Promise<void>;
+  /** True when the scope already holds a currency other than this one. */
+  holdsOtherCurrency(scope: string, currency: Currency): Promise<boolean>;
   scopeTotals(scope: string): Promise<Partial<Record<AccountKind, Totals>>>;
 
   /** Serialises writers of one claim's status, until the unit of work ends. */
@@ -153,6 +155,12 @@ export interface ClaimTimes {
   readonly nowMs: number;
   /** Ids the ledger never opened are left out. */
   readonly claims: readonly ClaimTime[];
+}
+
+/** Read-only: what of a claim is still set aside, whatever its status says. */
+export interface ClaimReserveReader {
+  /** Zero for a claim the ledger does not know. */
+  claimReserve(claimId: string): Promise<bigint>;
 }
 
 /** Read-only: how long each claim has been where it is. */

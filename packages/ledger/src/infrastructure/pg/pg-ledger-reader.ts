@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type {
   ClaimFactsQuery,
+  ClaimReserveReader,
   ClaimTimes,
   ClaimTimesReader,
   LedgerReader,
@@ -26,6 +27,7 @@ import {
   parseClaimTransitionRows,
   parsePayoutPostingRows,
   parseReserveAndRefundRows,
+  parseTotalsPairRows,
   parseTotalsRows,
   totalsByKind,
 } from './rows.js';
@@ -112,7 +114,15 @@ export type PgLedgerReaderOptions = Pick<
   'lockTimeout' | 'statementTimeout' | 'idleInTransactionTimeout'
 >;
 
-export class PgLedgerReader implements LedgerReader, PeriodFactsReader, ClaimTimesReader {
+async function readClaimReserve(client: PoolClient, claimId: string): Promise<bigint> {
+  const { rows } = await client.query(ledgerQueries.claimReservedTotals, [claimId]);
+  const [row] = parseTotalsPairRows(rows);
+  return BigInt(row?.debits ?? '0') - BigInt(row?.credits ?? '0');
+}
+
+export class PgLedgerReader
+  implements LedgerReader, PeriodFactsReader, ClaimTimesReader, ClaimReserveReader
+{
   private readonly options: Required<PgLedgerReaderOptions>;
 
   constructor(
@@ -128,6 +138,10 @@ export class PgLedgerReader implements LedgerReader, PeriodFactsReader, ClaimTim
 
   periodFacts(query: PeriodFactsQuery): Promise<PeriodFacts> {
     return this.inSnapshot((client) => readPeriodFacts(client, query));
+  }
+
+  claimReserve(claimId: string): Promise<bigint> {
+    return this.inSnapshot((client) => readClaimReserve(client, claimId));
   }
 
   claimTimes({ claimIds }: { readonly claimIds: readonly string[] }): Promise<ClaimTimes> {

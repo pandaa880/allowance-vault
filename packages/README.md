@@ -9,8 +9,9 @@ Created slice by slice (v2+ plan §3). Slice 1 packages are built and released i
 | `mock-partner/`    | 1 → 2 | Mock licensed partner with HMAC-signed webhooks. Strong mode (keys honoured, the assumed real behaviour, ADR 0011 addendum) and weak mode (dedupe by reference, lagging lookup; built in slice 1, frozen). Faults: debit then time out (slice 1); duplicate, out-of-order and badly signed webhooks, reversal (slice 2); FX quotes with expiry and a payout statement (slice 2).                                                                                                                                                                             |
 | `reconciliation/`  | 2     | Report: compares the ledger with the partner's statement and lists mismatches (JSON and markdown). Read-only unless run with `--apply`, which marks verified matches as settled (no ledger posting) and starts missed reversals.                                                                                                                                                                                                                                                                                                                             |
 | `agent/`           | 2b    | Plain-words payout requests (ADR 0015): policy gate, proposal store and service, claim list, worker and operator CLI, and two model adapters (DeepSeek live, replay).                                                                                                                                                                                                                                                                                                                                                                                        |
-| `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1. From slice 3 also the reader of finalized events on chain (ADR 0018, part A), at `@allowance-vault/events/chain`. Nothing starts a payout from it yet.                                                                                                                                                                                                                                                                                                                                               |
-| `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault` (committed, with its IDL), account addresses, named program errors and transaction landing (ADR 0017): `prepare`, `land`, `resume`. Nothing uses it yet.                                                                                                                                                                                                                                                                                                                                         |
+| `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1. From slice 3 also the reader of finalized events on chain (ADR 0018, part A), at `@allowance-vault/events/chain`. `vault-service` starts payouts from it.                                                                                                                                                                                                                                                                                                                                            |
+| `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault` (committed, with its IDL), account addresses, named program errors and transaction landing (ADR 0017): `prepare`, `land`, `resume`.                                                                                                                                                                                                                                                                                                                                                              |
+| `vault-service/`   | 3     | Starts payouts from the chain (ADR 0018, part B): the chain reader, a consumer that starts the payout workflow for approved partner-route claims, `expire_claim` for claims that ran out of time, the payout worker and the webhook receiver. Stores payee details and confirmed rates in Postgres schema `vault`.                                                                                                                                                                                                                                           |
 | `ui/`              | 4     | Shared React components (amounts in base units, money formatting, light/dark tokens), if the app needs them.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## Running it
@@ -127,7 +128,7 @@ After changing the program: run `anchor build` (the normal build, not `demo`), c
 ## The chain reader
 
 `@allowance-vault/events/chain` reads the events of tracked allowances into its own Postgres schema,
-`chain`. The design is ADR 0018, part A. Nothing uses it yet.
+`chain`. The design is ADR 0018, part A.
 
 1. `migrateChain(pool)` creates the schema. The pool needs direct connections, not a
    transaction-mode pooler.
@@ -164,3 +165,55 @@ noticed, also after it is closed. Code that needs a queued change or a route rea
 ```sh
 pnpm --filter @allowance-vault/events <command>
 ```
+
+## The vault service
+
+`@allowance-vault/vault-service` runs the path from an approved claim on chain to INR at the mock
+partner. It starts a payout only when the stored events, the route account and the stored payee
+details all agree; otherwise it waits or says that a person is needed, on stderr, once per claim and
+reason. Read the doubt before acting: a `needs_person` claim is never started again by itself.
+
+**Not done yet:**
+
+- Claims on a wallet route are not in the ledger. The service ignores them.
+- Payee details are stored as they are and are not deleted yet.
+- Nothing takes the details from the family: they are written with `PgDetailsStore.put`, by code.
+
+| Variable                      | Needed by               | What                                                  |
+| ----------------------------- | ----------------------- | ----------------------------------------------------- |
+| `DATABASE_URL`                | service, migrate, track | Postgres, direct connections.                         |
+| `RPC_URL`                     | service, track, partner | One node that keeps transaction history.              |
+| `GENESIS_HASH`                | service, track          | Of that cluster.                                      |
+| `USDC_MINT`                   | service, track, partner | The accepted mint.                                    |
+| `OLD_TRANSACTION`             | service, optional       | A finalized transaction at least 1000 slots old.      |
+| `TEMPORAL_ADDRESS`            | service                 | `host:port`.                                          |
+| `TEMPORAL_NAMESPACE`          | service                 |                                                       |
+| `PARTNER_URL`                 | service                 | The mock partner.                                     |
+| `PARTNER_ATTESTER`            | service                 | The partner's key on the route.                       |
+| `PARTNER_SETTLEMENT`          | service, partner        | The partner's token account.                          |
+| `FEE_PAYER_KEY_FILE`          | service                 | Key file that pays `expire_claim` fees, nothing else. |
+| `MOCK_PARTNER_WEBHOOK_SECRET` | service, partner        | `whsec_` and base64.                                  |
+| `WEBHOOK_PORT`                | service                 | The receiver listens on 127.0.0.1.                    |
+| `ATTESTER_KEY_FILE`           | partner                 |                                                       |
+| `PARTNER_FEE_PAYER_KEY_FILE`  | partner, optional       | Pays the partner's fees instead of the attester.      |
+| `PARTNER_PORT`                | partner                 | The partner listens on 127.0.0.1.                     |
+| `WEBHOOK_URL`                 | partner                 | `http://127.0.0.1:<WEBHOOK_PORT>/webhooks/partner`.   |
+
+A key file holds 64 numbers, as the Solana CLI writes it. Settings come from environment variables
+and never from a `.env` file. A missing or malformed one stops the start and is named, without its
+value. Postgres, a Temporal server and a Solana node must be running.
+
+```sh
+pnpm --filter @allowance-vault/vault-service service migrate
+pnpm --filter @allowance-vault/vault-service service track <allowance address>
+pnpm --filter @allowance-vault/vault-service partner
+pnpm --filter @allowance-vault/vault-service service
+```
+
+Only tracked allowances are read, so only they can be paid. SIGINT or SIGTERM stops both processes
+after the work under way.
+
+| Command          | Needs                                 | What it does                                                 |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------ |
+| `test`           | the test Postgres, Temporal CLI       | Unit, Postgres and Temporal tests; no Solana tools.          |
+| `test:validator` | the above, `anchor build`, Solana CLI | The whole path on a throwaway local validator. Never devnet. |

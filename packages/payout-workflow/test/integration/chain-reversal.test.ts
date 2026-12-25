@@ -1,5 +1,6 @@
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
 import { generateWebhookSecret, type Payout } from '@allowance-vault/mock-partner';
+import { WorkflowFailedError } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
   bundleWorkflowCode,
@@ -14,7 +15,11 @@ import {
   reversalWorkflowId,
   workflowsPath,
 } from '../../src/infrastructure/temporal.js';
-import { payoutStatusQuery, payoutWorkflow } from '../../src/application/workflows.js';
+import {
+  payoutStatusQuery,
+  payoutWorkflow,
+  reversalWorkflow,
+} from '../../src/application/workflows.js';
 import { chainCase, fakeChain, PERIOD_CAP, type ChainCase } from '../support/chain.js';
 import {
   CONFIRMED_RATE,
@@ -212,6 +217,36 @@ describe('chain mode: webhooks', { timeout: 60_000 }, () => {
       released: 0n,
       unused: BigInt(PERIOD_CAP),
     });
+  });
+
+  it('refuses a claim id that is not its address`s, booking nothing', async () => {
+    const t = setup();
+    const c = chainCase();
+    const other = chainCase();
+    const worker = await t.newWorker();
+
+    await worker.runUntil(async () => {
+      await start(t.taskQueue, c);
+      await payoutOf(c).result();
+      t.chain.end(other.address, 'refunded');
+      const handle = await env.client.workflow.start(reversalWorkflow, {
+        workflowId: reversalWorkflowId('po_wrong_address'),
+        taskQueue: t.taskQueue,
+        args: [
+          {
+            claimId: c.claim.claimId,
+            payoutId: 'po_wrong_address',
+            reason: 'bank_return',
+            timing: TIMING,
+            chain: { claimAddress: other.address },
+          },
+        ],
+      });
+      await expect(handle.result()).rejects.toBeInstanceOf(WorkflowFailedError);
+    });
+
+    expect(await stateOf(c)).toBe('paid');
+    expect(await refundsOf(c)).toBe(0);
   });
 
   it('refuses a webhook that names a claim on chain by the ledger`s id', async () => {

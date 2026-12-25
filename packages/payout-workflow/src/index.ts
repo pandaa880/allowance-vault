@@ -25,7 +25,7 @@ export {
 } from './application/activities.js';
 export { chainScope, ledgerClaimId } from './application/chain-claim.js';
 export type { ChainClaims, ClaimDetails } from './application/ports.js';
-export { InvalidPayoutClaim, parsePayoutClaim } from './application/payout-claim.js';
+export { InvalidPayoutClaim, parsePayoutClaim, parseRate } from './application/payout-claim.js';
 export {
   createWebhookHandler,
   type WebhookAlertKind,

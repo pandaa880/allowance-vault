@@ -25,6 +25,9 @@ export const chainQueries = {
   /** $1 allowance. */
   selectEvents: `SELECT signature, outer_index, inner_index, allowance, slot, name, data
     FROM chain.events WHERE allowance = $1 ORDER BY slot, position`,
+  /** $1 claim address. */
+  selectClaimEvents: `SELECT signature, outer_index, inner_index, allowance, slot, name, data
+    FROM chain.events WHERE payload ->> 'claim' = $1 ORDER BY slot, position`,
   /** $1 signature, $2 outer index, $3 inner index. */
   selectEvent: `SELECT signature, outer_index, inner_index, allowance, slot, name, data
     FROM chain.events WHERE signature = $1 AND outer_index = $2 AND inner_index = $3`,

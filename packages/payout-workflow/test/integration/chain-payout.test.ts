@@ -609,6 +609,33 @@ describe('chain mode: what stops for a human', { timeout: 60_000 }, () => {
     expect(t.references).toEqual([]);
     expect((await ledger.periodSummary(c.claim.scope)).reserved).toBe(0n);
   });
+
+  it.each<[string, (c: ChainCase) => Partial<PayoutWorkflowInput>]>([
+    [
+      'the claim id is not the address`s',
+      () => ({ chain: { claimAddress: chainCase().address, periodCap: PERIOD_CAP } }),
+    ],
+    ['the cap is not an amount', (c) => ({ chain: { claimAddress: c.address, periodCap: '1.5' } })],
+    ['the cap is zero', (c) => ({ chain: { claimAddress: c.address, periodCap: '0' } })],
+  ])('leaves no ledger row where %s', async (_why, inputOf) => {
+    const t = setup();
+    const c = chainCase();
+
+    const failure = await run(t, async () => {
+      await start(t, c, { input: inputOf(c) });
+      return resultOf(c).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    });
+
+    // The activity's failure, wrapped by the workflow's.
+    expect(failure).toMatchObject({ cause: { cause: { type: NEEDS_ATTENTION.input } } });
+    expect(await ledger.claimStatus(c.claim.claimId)).toMatchObject({
+      ok: false,
+      error: { kind: 'UnknownClaim' },
+    });
+  });
 });
 
 /** Every string and payload in the run's exported history, as one text. */

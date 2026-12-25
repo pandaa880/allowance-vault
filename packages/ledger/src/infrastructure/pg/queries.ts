@@ -269,10 +269,12 @@ export const migrationQueries = {
    * the ledger takes per scope. Session-level, so it needs a direct (non-pooled) connection. */
   lock: 'SELECT pg_advisory_lock($1::int, $2::int)',
   unlock: 'SELECT pg_advisory_unlock($1::int, $2::int)',
-  createTable: `CREATE TABLE IF NOT EXISTS schema_migrations (
+  /** Schema-qualified: a package's schema can be named like the database user, as `vault` is, and
+   * `"$user"` comes first in the default search path. A second table there would rerun everything. */
+  createTable: `CREATE TABLE IF NOT EXISTS public.schema_migrations (
     name text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now())`,
-  listApplied: 'SELECT name FROM schema_migrations',
+  listApplied: 'SELECT name FROM public.schema_migrations',
   /** $1 file name. */
-  record: 'INSERT INTO schema_migrations (name) VALUES ($1)',
+  record: 'INSERT INTO public.schema_migrations (name) VALUES ($1)',
 } as const;
