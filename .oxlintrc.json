@@ -15,5 +15,9 @@
     "import/no-cycle": "error",
     "no-console": ["error", { "allow": ["error"] }]
   },
-  "ignorePatterns": ["**/node_modules/**", "target/**"]
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "target/**",
+    "packages/client/src/generated/**"
+  ]
 }

@@ -10,7 +10,7 @@ Created slice by slice (v2+ plan §3). Slice 1 packages are built and released i
 | `reconciliation/`  | 2     | Report: compares the ledger with the partner's statement and lists mismatches (JSON and markdown). Read-only unless run with `--apply`, which marks verified matches as settled (no ledger posting) and starts missed reversals.                                                                                                                                                                                                                                                                                                                             |
 | `agent/`           | 2b    | Plain-words payout requests (ADR 0015): policy gate, proposal store and service, claim list, worker and operator CLI, and two model adapters (DeepSeek live, replay).                                                                                                                                                                                                                                                                                                                                                                                        |
 | `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1, replaced by the finalized-event indexer in slice 3.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault`, generated from the IDL and committed.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault` (committed, with its IDL), account addresses, named program errors and transaction landing (ADR 0017): `prepare`, `land`, `resume`. Nothing uses it yet.                                                                                                                                                                                                                                                                                                                                         |
 | `ui/`              | 4     | Shared React components (amounts in base units, money formatting, light/dark tokens), if the app needs them.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## Running it
@@ -84,3 +84,42 @@ worker. `pnpm --filter @allowance-vault/agent record` writes it again; it needs 
 A claim is listed as stuck after 30 minutes in `requested`, `reserved` or `payout_unknown`, 30
 minutes past the end of an FX hold, or 15 minutes after being permitted if the ledger has never seen
 it.
+
+## The client
+
+`@allowance-vault/client` turns a list of instructions into a finalized answer (ADR 0017).
+
+1. `prepare` sets the compute limit, a capped priority fee and the blockhash, and returns the
+   `blockhashSlot` it was read at. Pass no compute budget instructions of your own.
+2. You sign.
+3. `land({ transaction, blockhashSlot }, store, rpc, clock)` records the transaction and sends the
+   same bytes until it is `landed`, `failed`, `rejected`, `expired` or `unknown`.
+4. `resume(record, store, rpc, clock)` follows a stored record after a crash or an `unknown`. It
+   throws `RecordClosedError`, sending nothing, if the transaction was rejected.
+
+The store is yours to supply. Besides `save`, it closes a record as rejected or marks it resumed,
+and those two must be atomic and durable. `@allowance-vault/client/testing` has an in-memory one for
+tests.
+
+- On `unknown`, do not sign a new transaction: resume with the stored record.
+- An old record, or `unknown` with reason `history_too_short`, may need another node, one that still
+  holds the history back to the record's `blockhashSlot`.
+- Give `createClusterRpc` the URL of one node, not of a load balancer.
+- That node must keep transaction history (`--enable-rpc-transaction-history`), or `expired` can be wrong.
+- If `land` throws `RecordUncertainError`, land the same signed transaction again. Do not sign a new one.
+- Before signing `fund` or `withdraw` again, compare the balances: the program cannot tell a repeat
+  from a new request.
+
+| Command          | Needs                            | What it does                                                                 |
+| ---------------- | -------------------------------- | ---------------------------------------------------------------------------- |
+| `test`           | nothing                          | Unit and property tests, and that `src/generated` matches the IDL.           |
+| `generate`       | nothing                          | Regenerates `src/generated` from `idl/allowance_vault.json`.                 |
+| `check:idl`      | `anchor build`                   | Fails if the committed IDL differs from the built one.                       |
+| `test:validator` | `anchor build`, Solana CLI 4.3.2 | Runs the client on a throwaway local validator. Never devnet. Not in `test`. |
+
+```sh
+pnpm --filter @allowance-vault/client <command>
+```
+
+After changing the program: run `anchor build` (the normal build, not `demo`), copy
+`target/idl/allowance_vault.json` to `packages/client/idl/`, run `generate` and commit both.
