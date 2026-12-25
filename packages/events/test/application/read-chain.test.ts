@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OLD_TRANSACTION_MIN_AGE_SLOTS } from '../../src/application/cluster.js';
-import { readChain, type ReadChainDeps, type Report } from '../../src/application/read-chain.js';
-import { createTestDatabase, type TestDatabase } from '../support/database.js';
+import {
+  DEFAULT_SETTINGS,
+  readChain,
+  type ReadChainDeps,
+  type Report,
+} from '../../src/application/read-chain.js';
+import { sweep } from '../../src/application/sweep.js';
+import { createTestDatabase, makeOlder, type TestDatabase } from '../support/database.js';
 import { wrapEvent } from '../support/event-bytes.js';
 import { PROGRAM } from '../support/fake-chain.js';
 import { FakeVault } from '../support/fake-vault.js';
@@ -13,7 +19,12 @@ afterEach(async () => {
   await Promise.all(databases.splice(0).map((d) => d.drop()));
 });
 
-const SETTINGS = { pollMs: 1_000, sweepEveryMs: 10_000, maxBackoffMs: 8_000 };
+const SETTINGS = {
+  pollMs: 1_000,
+  sweepEveryMs: 10_000,
+  maxBackoffMs: 8_000,
+  staleAfterMs: 15 * 60_000,
+};
 
 async function setup() {
   const database = await createTestDatabase();
@@ -23,7 +34,7 @@ async function setup() {
   w.chain.advance(OLD_TRANSACTION_MIN_AGE_SLOTS);
   w.world.create();
   w.world.fund(5n);
-  return { w, old };
+  return { w, old, pool: database.pool };
 }
 
 /** Runs rounds on a clock that only moves when the reader sleeps. */
@@ -196,5 +207,149 @@ describe('reading the chain', () => {
     );
 
     expect(reports).toEqual([]);
+  });
+});
+
+const stale = (reports: Report[]) => reports.filter((r) => r.kind === 'stale');
+const LONG_AGO = 3_600;
+
+/** Ways in which an allowance never gets to match. */
+const NEVER_MATCHING: [string, (w: World) => void][] = [
+  [
+    'the account moves in every sweep',
+    (w) => {
+      w.node.before = (call) => {
+        if (call.method === 'getSignaturesForAddress') w.world.fund(1n);
+      };
+    },
+  ],
+  [
+    'the node fails from the first round on',
+    (w) => {
+      let asked = 0;
+      w.node.before = (call) => {
+        if (call.method === 'getGenesisHash' && (asked += 1) > 1) throw new Error('down');
+      };
+    },
+  ],
+  [
+    'every sweep of it fails',
+    (w) => {
+      w.node.before = (call) => {
+        if (call.method === 'getMultipleAccounts') throw new Error('down');
+      };
+    },
+  ],
+];
+
+describe('an allowance that has not matched for long', () => {
+  it.each(NEVER_MATCHING)('is reported once when %s', async (_name, breakIt) => {
+    const { w, old, pool } = await setup();
+    breakIt(w);
+
+    const { reports } = await rounds(w, old.signature, 30, async (round) => {
+      if (round === 3) await makeOlder(pool, w.world.address, LONG_AGO);
+    });
+
+    expect(stale(reports)).toEqual([
+      { kind: 'stale', allowance: w.world.address, ageMs: expect.any(Number) },
+    ]);
+    expect(stale(reports)[0]?.ageMs).toBeGreaterThanOrEqual(LONG_AGO * 1_000);
+  });
+
+  it('is reported when another reader holds it in every round', async () => {
+    const { w, old, pool } = await setup();
+    await makeOlder(pool, w.world.address, LONG_AGO);
+
+    const held = await w.store.withAllowance(w.world.address, () => rounds(w, old.signature, 5));
+
+    if (held.busy) throw new Error('busy');
+    expect(stale(held.value.reports)).toHaveLength(1);
+  });
+
+  it('is reported again after a match and a new silence', async () => {
+    const { w, old, pool } = await setup();
+    const seen: number[] = [];
+
+    const { reports } = await rounds(w, old.signature, 8, async (round) => {
+      if (round === 1 || round === 5) await makeOlder(pool, w.world.address, LONG_AGO);
+      if (round === 3) await sweep(w.deps, w.world.address);
+      seen.push(round);
+    });
+
+    expect(seen).toHaveLength(8);
+    expect(stale(reports)).toHaveLength(2);
+  });
+
+  it('is not reported while it matches, or before the time is up', async () => {
+    const { w, old, pool } = await setup();
+
+    const { reports } = await rounds(w, old.signature, 30, async (round) => {
+      // Longer than between sweeps, and still under the limit.
+      if (round === 15) await makeOlder(pool, w.world.address, 14 * 60);
+    });
+
+    expect(stale(reports)).toEqual([]);
+  });
+
+  it('takes 15 minutes unless told otherwise', () => {
+    expect(DEFAULT_SETTINGS.staleAfterMs).toBe(15 * 60_000);
+  });
+});
+
+describe('a backlog on one allowance', () => {
+  it('is read in parts, with the others in between and no wait', async () => {
+    const { w, old } = await setup();
+    const other = await FakeVault.open(w.chain);
+    await w.store.add(other.address);
+    other.create();
+    const [spammed, quiet] = w.world.address < other.address ? [w.world, other] : [other, w.world];
+    const spam: string[] = [];
+    let readAtFirstWait: number | undefined;
+    const fetched = () =>
+      w.node.calls.filter(
+        (c) => c.method === 'getTransaction' && spam.includes(String(c.params[0])),
+      ).length;
+    let quietAtFirstWait: string[] = [];
+
+    const { slept } = await rounds(w, old.signature, 7, async (round) => {
+      if (round === 1) {
+        for (let i = 0; i < 1_000; i += 1) {
+          spam.push(w.chain.send([spammed.address], [[]]).signature);
+        }
+        quiet.fund(1n);
+      }
+      if (round === 2) {
+        readAtFirstWait = fetched();
+        quietAtFirstWait = (await w.store.events(quiet.address)).map((e) => e.body.name);
+      }
+    });
+
+    expect(readAtFirstWait).toBe(200);
+    expect(quietAtFirstWait.at(-1)).toBe('Funded');
+    expect(slept).toEqual([1_000, 0, 0, 0, 0, 1_000, 1_000]);
+    expect(fetched()).toBe(1_000);
+  }, 120_000);
+});
+
+describe('a sweep that ends in changed', () => {
+  it('still reports what it found', async () => {
+    const { w, old } = await setup();
+    const newest = w.chain.transactions.at(-1);
+    let fetches = 0;
+
+    const { reports } = await rounds(w, old.signature, 6, (round) => {
+      if (round !== 1 || newest === undefined) return;
+      w.node.hidden.add(newest.signature);
+      w.node.before = (call) => {
+        if (call.method === 'getTransaction' && (fetches += 1) === 1) w.world.fund(1n);
+      };
+    });
+
+    expect(reports).toContainEqual({
+      kind: 'untrusted',
+      allowance: w.world.address,
+      differences: [{ name: 'cursor_lost' }],
+    });
   });
 });

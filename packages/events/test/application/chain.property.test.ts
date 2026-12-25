@@ -183,3 +183,36 @@ describe('any history, read in any way', () => {
     );
   }, 240_000);
 });
+
+describe('any work limit', () => {
+  it('stores the same events as reading without one', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1, max: 4 }),
+        fc.integer({ min: 1, max: 5 }),
+        fc.array(fc.array(action, { maxLength: 6 }), { minLength: 1, maxLength: 4 }),
+        async (pageSize, maxTransactions, batches) => {
+          const w = await newWorld(db.pool, pageSize);
+          const deps = { ...w.deps, config: { ...w.deps.config, maxTransactions } };
+          w.world.create();
+          for (const actions of batches) {
+            for (const { kind, pick, sharesSlot } of actions) {
+              w.chain.sharesSlot = sharesSlot;
+              await act(w.world, kind, pick);
+            }
+            // One visit per batch, so that the backlog may grow.
+            await catchUp(deps, w.world.address);
+          }
+          let visits = 0;
+          while ((await catchUp(deps, w.world.address)) !== 'done') {
+            expect((visits += 1), 'never done').toBeLessThan(100);
+          }
+
+          expect(await w.store.events(w.world.address)).toEqual(everything(w));
+          vi.unstubAllGlobals();
+        },
+      ),
+      { numRuns: 30 },
+    );
+  }, 240_000);
+});

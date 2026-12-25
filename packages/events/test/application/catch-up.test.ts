@@ -8,6 +8,7 @@ import {
 } from '../../src/domain/errors.js';
 import { sweep } from '../../src/application/sweep.js';
 import { PgEventStore } from '../../src/infrastructure/pg/pg-event-store.js';
+import { chainQueries } from '../../src/infrastructure/pg/queries.js';
 import { crashPoint } from '../support/crash.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
 import { eventData, wrapEvent } from '../support/event-bytes.js';
@@ -384,3 +385,117 @@ function bound(session: Parameters<Parameters<World['store']['withAllowance']>[1
     setTrusted: (value: boolean) => session.setTrusted(value),
   };
 }
+
+const limited = (w: World, maxTransactions: number) => ({
+  ...w.deps,
+  config: { ...w.deps.config, maxTransactions },
+});
+
+/** Visits until nothing is left, and says how many it took. */
+async function visits(w: World, maxTransactions: number): Promise<number> {
+  for (let count = 1; count <= 50; count += 1) {
+    if ((await catchUp(limited(w, maxTransactions), w.world.address)) === 'done') return count;
+  }
+  throw new Error('never done');
+}
+
+const fetched = (w: World) =>
+  w.node.calls.filter((c) => c.method === 'getTransaction').map((c) => c.params[0]);
+
+describe('the work limit', () => {
+  it('handles the oldest first, goes on from the cursor, and reads nothing twice', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+    const sent = w.chain.transactions.map((tx) => tx.signature);
+
+    expect(await catchUp(limited(w, 3), w.world.address)).toBe('more');
+    expect(fetched(w)).toEqual(sent.slice(0, 3));
+    expect((await cursorOf(w))?.signature).toBe(sent[2]);
+
+    expect(await catchUp(limited(w, 3), w.world.address)).toBe('done');
+    expect(fetched(w)).toEqual(sent);
+    expect(await storedNames(w)).toEqual(HISTORY);
+  });
+
+  it('says done when exactly the limit was left', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+
+    expect(await catchUp(limited(w, 4), w.world.address)).toBe('done');
+  });
+
+  it('gets past a slot that holds more than the limit', async () => {
+    const w = await newWorld(db.pool);
+    w.world.create();
+    w.chain.sharesSlot = true;
+    for (let i = 1; i <= 4; i += 1) w.world.fund(1n);
+    w.chain.sharesSlot = false;
+    w.world.fund(1n);
+    w.world.fund(1n);
+
+    await visits(w, 1);
+
+    expect(await storedNames(w)).toHaveLength(7);
+    expect((await cursorOf(w))?.slot).toBe(w.chain.slot);
+  });
+
+  it('goes on from the cursor after a crash in the middle', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+    const sent = w.chain.transactions.map((tx) => tx.signature);
+    await catchUp(limited(w, 2), w.world.address);
+    w.node.before = (call) => {
+      if (call.method === 'getTransaction' && call.params[0] === sent[3]) {
+        throw new Error('crashed');
+      }
+    };
+    await expect(catchUp(limited(w, 2), w.world.address)).rejects.toThrow('crashed');
+    expect((await cursorOf(w))?.signature).toBe(sent[2]);
+    w.node.before = () => undefined;
+    w.node.calls.length = 0;
+
+    await visits(w, 2);
+
+    expect(fetched(w)).toEqual([sent[3]]);
+    expect(await storedNames(w)).toEqual(HISTORY);
+  });
+
+  it('does not hold back a sweep', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+
+    expect(await sweep(limited(w, 1), w.world.address)).toEqual({ outcome: 'trusted' });
+  });
+});
+
+describe('a distrust that cannot be written', () => {
+  it('gives both errors', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+    await run(w);
+    w.node.hidden.add((await cursorOf(w))?.signature ?? '');
+    const failing = new PgEventStore({
+      async connect() {
+        const client = await db.pool.connect();
+        return {
+          async query(text: string, values?: unknown[]) {
+            if (text === chainQueries.setTrusted) throw new Error('the database is gone');
+            return client.query(text, values);
+          },
+          on: (event: 'error', listener: (error: Error) => void) => client.on(event, listener),
+          off: (event: 'error', listener: (error: Error) => void) => client.off(event, listener),
+          release: (destroy?: Error | boolean) => client.release(destroy),
+        };
+      },
+    });
+
+    const failure = await catchUp({ ...w.deps, store: failing }, w.world.address).catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure).toMatchObject({
+      errors: [{ name: 'CursorLostError' }, { message: 'the database is gone' }],
+    });
+  });
+});

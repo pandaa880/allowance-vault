@@ -141,6 +141,11 @@ After changing the program: run `anchor build` (the normal build, not `demo`), c
 
 - Give the URL of one node that keeps transaction history, not of a load balancer.
 - An allowance is `trusted` only after a sweep found the stored events and the accounts to agree.
+  `matchedAt` says when that last happened and `ageMs` how long ago, by the database's clock.
+- `readChain` reports `stale` once when there was no match for `staleAfterMs` (15 minutes).
+- `catchUp` handles `maxTransactions` (200) transactions after the cursor's slot per visit, and that
+  slot again. `readChain` goes on without waiting. A sweep reads everything. The list of signatures
+  since the cursor is held in memory whole, so both grow with a backlog.
 - A new or changed program event stops the reader until the client is regenerated, the reader is
   updated and a migration adds its name.
 - A slot is `numeric(20,0)`. Amounts are in `data` (the chain's bytes) and as strings in `payload`.

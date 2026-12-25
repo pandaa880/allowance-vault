@@ -10,6 +10,9 @@ export const testQueries = {
   deleteEvent: 'DELETE FROM chain.events',
   truncateEvents: 'TRUNCATE chain.events',
   updateCluster: 'UPDATE chain.cluster SET genesis_hash = genesis_hash',
+  /** $1 address, $2 seconds: as if tracked, and last matched, that much longer ago. */
+  makeOlder: `UPDATE chain.allowances SET tracked_at = tracked_at - make_interval(secs => $2),
+    matched_at = matched_at - make_interval(secs => $2) WHERE address = $1`,
   moveCursorBack: 'UPDATE chain.allowances SET cursor_slot = cursor_slot - 1 WHERE address = $1',
   clearCursor:
     'UPDATE chain.allowances SET cursor_signature = NULL, cursor_slot = NULL WHERE address = $1',

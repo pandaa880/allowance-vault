@@ -1,7 +1,7 @@
 // A cursor alone can skip silently, so the stored events are compared with the accounts
 // themselves (ADR 0018, point 7).
 import { findClaimAddress, type ClaimState } from '@allowance-vault/client';
-import { address, type Address } from '@solana/kit';
+import { address, type Address, type Signature } from '@solana/kit';
 import {
   compareWithChain,
   openClaimNumbers,
@@ -11,7 +11,7 @@ import {
 import { CursorLostError, NodeAnswerError } from '../domain/errors.js';
 import { decodeAllowance, decodeClaim } from './accounts.js';
 import { readFrom } from './catch-up.js';
-import type { AccountsAnswer, AllowanceSession, RawAccount, ReaderDeps } from './ports.js';
+import type { AccountsAnswer, AllowanceSession, Cursor, RawAccount, ReaderDeps } from './ports.js';
 
 const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
 /** The most `getMultipleAccounts` takes. */
@@ -111,22 +111,27 @@ function chainAccounts(allowance: Address, { answer, numbers }: Reading): ChainA
   return { nextClaim, rulesVersion, trackedFunds, claims };
 }
 
-/** Reads the events up to now, then the accounts again: `null` if they moved in between. */
+/**
+ * Reads the events up to now, then the accounts again: no reading if they moved in between.
+ *
+ * No work limit here: the accounts hold everything up to their slot, so events read only in part
+ * would differ from them, and a complete history would be distrusted.
+ */
 async function readBetween(
   deps: ReaderDeps,
   session: AllowanceSession,
   allowance: Address,
   before: Reading,
-  from: 'cursor' | 'start',
+  { from, keep }: { readonly from: Cursor | null; readonly keep?: Cursor | null },
   signal?: AbortSignal,
-): Promise<Reading | null> {
-  const cursor = from === 'cursor' ? await session.cursor() : null;
-  await readFrom(deps, session, allowance, cursor, signal);
+): Promise<{ readonly reading: Reading | null; readonly listed: ReadonlySet<Signature> }> {
+  const { listed } = await readFrom(deps, session, allowance, from, { keep }, signal);
   // Not from before the newest event just read, or the two could not agree.
   const read = (await session.cursor())?.slot ?? 0n;
   const atLeast = read > before.answer.slot ? read : before.answer.slot;
   const answer = await readAccounts(deps, before.addresses, atLeast, signal);
-  return unchanged(before.answer, answer) ? { ...before, answer } : null;
+  const reading = unchanged(before.answer, answer) ? { ...before, answer } : null;
+  return { reading, listed };
 }
 
 async function judge(
@@ -148,11 +153,12 @@ async function sinceCursor(
   session: AllowanceSession,
   allowance: Address,
   first: Reading,
+  from: Cursor | null,
   signal?: AbortSignal,
 ): Promise<SweepResult | null> {
   try {
-    const second = await readBetween(deps, session, allowance, first, 'cursor', signal);
-    return second === null ? CHANGED : await judge(session, allowance, second);
+    const { reading } = await readBetween(deps, session, allowance, first, { from }, signal);
+    return reading === null ? CHANGED : await judge(session, allowance, reading);
   } catch (error) {
     if (error instanceof CursorLostError) return null;
     throw error;
@@ -168,18 +174,22 @@ async function sweepLocked(
   const first = await firstReading(deps, session, allowance, signal);
   if (first === null) return CHANGED;
   const start = await session.cursor();
-  const result = await sinceCursor(deps, session, allowance, first, signal);
+  const result = await sinceCursor(deps, session, allowance, first, start, signal);
   if (result !== null && result.outcome !== 'untrusted') return result;
   // Distrusted from here on, so that a reading that fails now leaves it that way.
-  const third = await readBetween(deps, session, allowance, first, 'start', signal);
-  if (third === null) {
+  const whole = { from: null, keep: start };
+  const third = await readBetween(deps, session, allowance, first, whole, signal);
+  if (third.reading === null) {
     const differences = result?.differences ?? [CURSOR_LOST];
     return { outcome: 'changed', differences };
   }
-  // The history may agree, but until a newer transaction takes its place we cannot read on from
-  // a cursor that the node does not list.
-  const stuck = result === null && (await session.cursor())?.signature === start?.signature;
-  return judge(session, allowance, third, stuck ? [CURSOR_LOST] : []);
+  // The history may agree, but until a later slot takes its place we cannot read on from a cursor
+  // that the node does not list.
+  const stuck =
+    start !== null &&
+    !third.listed.has(start.signature) &&
+    (await session.cursor())?.slot === start.slot;
+  return judge(session, allowance, third.reading, stuck ? [CURSOR_LOST] : []);
 }
 
 /** Catches up, and says whether the stored events agree with the chain. */

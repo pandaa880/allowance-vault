@@ -27,6 +27,12 @@ const record = z.record(z.string(), z.unknown());
 const spoil = (node: FakeNode, method: string, change: (result: unknown) => unknown) => {
   node.answer = (call: Call, result) => (call.method === method ? change(result) : result);
 };
+/** The same, on top of an earlier change. */
+const spoil2 = (node: FakeNode, method: string, change: (result: unknown) => unknown) => {
+  const earlier = node.answer;
+  node.answer = (call: Call, result) =>
+    call.method === method ? change(result) : earlier(call, result);
+};
 const inMeta = (change: Record<string, unknown>) => (result: unknown) => {
   const tx = record.parse(result);
   return { ...tx, meta: { ...record.parse(tx['meta']), ...change } };
@@ -190,5 +196,28 @@ describe('the kit adapter', () => {
     spoil(node, 'getSignatureStatuses', () => ({ context: { slot: 1 }, value: [] }));
 
     await expect(rpc.getSignatureStatus(sent.signature)).rejects.toThrow(NodeAnswerError);
+  });
+});
+
+describe('the kit adapter and odd answers', () => {
+  it.each(['A', 'AA', 'AAA', 'AA==AAAA', 'A==='])('refuses account data %j', async (data) => {
+    const { rpc, node } = setup();
+    spoil(node, 'getMultipleAccounts', () => ({
+      context: { slot: 1 },
+      value: [{ owner: PROGRAM, data: [data, 'base64'] }],
+    }));
+
+    await expect(rpc.getAccounts([allowance], {})).rejects.toThrow(NodeAnswerError);
+  });
+
+  it.each(['', ' ', {}, 0, true, []])('refuses the error %j in both calls', async (err) => {
+    const { rpc, node, sent } = setup();
+    spoil(node, 'getSignaturesForAddress', () => [
+      { signature: sent.signature, slot: 1, err, confirmationStatus: 'finalized' },
+    ]);
+    spoil2(node, 'getTransaction', inMeta({ err }));
+
+    await expect(rpc.getSignatures(allowance, { limit: 5 })).rejects.toThrow(NodeAnswerError);
+    await expect(rpc.getTransaction(sent.signature)).rejects.toThrow(NodeAnswerError);
   });
 });
