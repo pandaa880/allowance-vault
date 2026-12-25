@@ -44,15 +44,24 @@ describe('the program', () => {
     const { instructions } = z
       .object({
         instructions: z.array(
-          z.object({ name: z.string(), accounts: z.array(z.object({ name: z.string() })) }),
+          z.object({
+            name: z.string(),
+            accounts: z.array(z.object({ name: z.string(), optional: z.boolean().default(false) })),
+          }),
         ),
       })
       .parse(JSON.parse(await readFile(IDL_PATH, 'utf8')));
     const without = instructions
-      .filter(({ accounts }) => accounts.every(({ name }) => name !== 'allowance'))
+      .filter(
+        ({ accounts }) => !accounts.some(({ name, optional }) => name === 'allowance' && !optional),
+      )
       .map(({ name }) => name);
 
     // These are about the program, not about an allowance.
-    expect(without).toEqual(['create_config', 'lift_program_pause', 'set_program_pause']);
+    expect(without.toSorted()).toEqual([
+      'create_config',
+      'lift_program_pause',
+      'set_program_pause',
+    ]);
   });
 });

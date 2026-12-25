@@ -5,7 +5,7 @@ use allowance_vault::{
         ClaimApproved, ClaimCancelled, ClaimClosed, ClaimExpired, ClaimRefunded, ClaimRejected,
         ClaimReleased, ClaimRequested, PayoutConfirmed, PayoutFailed,
     },
-    CLAIM_LIFETIME_SECONDS as LIFE,
+    ClaimState, CLAIM_LIFETIME_SECONDS as LIFE, CLOSE_DELAY_SECONDS,
 };
 use anchor_lang::{AnchorDeserialize, Discriminator};
 use solana_signer::Signer;
@@ -96,6 +96,7 @@ fn every_way_a_claim_ends_emits_its_event() {
     assert_eq!((e.number, e.amount), (n, THRESHOLD + 1));
     let e: ClaimClosed = event(&world.close(&p, n).unwrap());
     assert_eq!((e.number, e.lamports), (n, claim_rent(&world)));
+    assert_eq!(e.state, ClaimState::Rejected);
 
     let n = world.requested(&p, PARTNER, AMOUNT);
     let e: ClaimCancelled = event(&world.cancel(&p, n).unwrap());
@@ -122,4 +123,23 @@ fn the_partners_answers_emit_their_events() {
     world.capture(&p, n).unwrap();
     let e: PayoutFailed = event(&world.fail(&p, n).unwrap());
     assert_eq!((e.number, e.reason), (n, 3));
+}
+
+#[test]
+fn the_closing_event_says_how_the_claim_ended() {
+    let (mut world, p) = scene();
+    for state in [
+        ClaimState::Cancelled,
+        ClaimState::Expired,
+        ClaimState::PartnerConfirmed,
+        ClaimState::Refunded,
+    ] {
+        let n = world.claim_in(&p, PARTNER, state);
+        world.advance(CLOSE_DELAY_SECONDS);
+        let e: ClaimClosed = event(&world.close(&p, n).unwrap());
+        assert_eq!((e.number, e.state), (n, state));
+    }
+    let n = world.claim_in(&p, WALLET, ClaimState::Released);
+    let e: ClaimClosed = event(&world.close(&p, n).unwrap());
+    assert_eq!((e.number, e.state), (n, ClaimState::Released));
 }

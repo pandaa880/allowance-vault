@@ -9,7 +9,7 @@ Created slice by slice (v2+ plan §3). Slice 1 packages are built and released i
 | `mock-partner/`    | 1 → 2 | Mock licensed partner with HMAC-signed webhooks. Strong mode (keys honoured, the assumed real behaviour, ADR 0011 addendum) and weak mode (dedupe by reference, lagging lookup; built in slice 1, frozen). Faults: debit then time out (slice 1); duplicate, out-of-order and badly signed webhooks, reversal (slice 2); FX quotes with expiry and a payout statement (slice 2).                                                                                                                                                                             |
 | `reconciliation/`  | 2     | Report: compares the ledger with the partner's statement and lists mismatches (JSON and markdown). Read-only unless run with `--apply`, which marks verified matches as settled (no ledger posting) and starts missed reversals.                                                                                                                                                                                                                                                                                                                             |
 | `agent/`           | 2b    | Plain-words payout requests (ADR 0015): policy gate, proposal store and service, claim list, worker and operator CLI, and two model adapters (DeepSeek live, replay).                                                                                                                                                                                                                                                                                                                                                                                        |
-| `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1, replaced by the finalized-event indexer in slice 3.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `events/`          | 1 → 3 | `ClaimReleased` event source: a fake source in slice 1. From slice 3 also the reader of finalized events on chain (ADR 0018, part A), at `@allowance-vault/events/chain`. Nothing starts a payout from it yet.                                                                                                                                                                                                                                                                                                                                               |
 | `client/`          | 3     | Codama-generated `@solana/kit` client for `allowance_vault` (committed, with its IDL), account addresses, named program errors and transaction landing (ADR 0017): `prepare`, `land`, `resume`. Nothing uses it yet.                                                                                                                                                                                                                                                                                                                                         |
 | `ui/`              | 4     | Shared React components (amounts in base units, money formatting, light/dark tokens), if the app needs them.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -123,3 +123,39 @@ pnpm --filter @allowance-vault/client <command>
 
 After changing the program: run `anchor build` (the normal build, not `demo`), copy
 `target/idl/allowance_vault.json` to `packages/client/idl/`, run `generate` and commit both.
+
+## The chain reader
+
+`@allowance-vault/events/chain` reads the events of tracked allowances into its own Postgres schema,
+`chain`. The design is ADR 0018, part A. Nothing uses it yet.
+
+1. `migrateChain(pool)` creates the schema. The pool needs direct connections, not a
+   transaction-mode pooler.
+2. Build `{ rpc: createChainRpc(createSolanaRpc(url)), store: new PgEventStore(pool), config }`. The
+   config holds the cluster's genesis hash, the accepted mints and `oldTransaction`, a finalized
+   transaction at least 1000 slots old. An empty database needs it.
+3. `track(deps, address)` starts reading one allowance.
+4. `readChain({ ...deps, settings: DEFAULT_SETTINGS, clock: readerClock, report }, signal)` checks
+   the node, then reads and sweeps until the signal aborts. `catchUp`, `sweep` and `checkNode` do
+   one step each; call `checkNode` before the others.
+
+- Give the URL of one node that keeps transaction history, not of a load balancer.
+- An allowance is `trusted` only after a sweep found the stored events and the accounts to agree.
+- A new or changed program event stops the reader until the client is regenerated, the reader is
+  updated and a migration adds its name.
+- A slot is `numeric(20,0)`. Amounts are in `data` (the chain's bytes) and as strings in `payload`.
+
+**What the sweep cannot notice when missing:** `AllowanceCreated`, `RouteAdded`, the four `*Queued`
+events, `ChangeCancelled`, `GuardianResigning`, `ResignationCancelled` and `RentWithdrawn`, ever.
+A change to the rules, the funds or a claim is noticed until something later covers it: a newer
+rules version, newer tracked funds or a later state of the claim. How a claim ended is always
+noticed, also after it is closed. Code that needs a queued change or a route reads the account.
+
+| Command          | Needs                          | What it does                                        |
+| ---------------- | ------------------------------ | --------------------------------------------------- |
+| `test`           | the test Postgres              | Unit, Postgres and property tests; no Solana tools. |
+| `test:validator` | the above, `anchor build`, CLI | Reads a full flow on a throwaway local validator.   |
+
+```sh
+pnpm --filter @allowance-vault/events <command>
+```

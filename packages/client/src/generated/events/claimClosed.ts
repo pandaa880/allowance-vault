@@ -30,6 +30,12 @@ import {
   type HasAddress,
   type ReadonlyUint8Array,
 } from "@solana/kit";
+import {
+  getClaimStateDecoder,
+  getClaimStateEncoder,
+  type ClaimState,
+  type ClaimStateArgs,
+} from "../types/index.js";
 
 export const CLAIM_CLOSED_EVENT_DISCRIMINATOR: ReadonlyUint8Array =
   new Uint8Array([73, 155, 63, 71, 195, 114, 28, 232]);
@@ -47,6 +53,8 @@ export type ClaimClosedEvent = {
   claim: Address;
   /** Its number. */
   number: bigint;
+  /** How it ended. The account is gone, so this is the last record of it. */
+  state: ClaimState;
   /** Rent returned to the reserve. */
   lamports: bigint;
   /** When it happened. */
@@ -60,6 +68,8 @@ export type ClaimClosedEventArgs = {
   claim: Address | HasAddress;
   /** Its number. */
   number: number | bigint;
+  /** How it ended. The account is gone, so this is the last record of it. */
+  state: ClaimStateArgs;
   /** Rent returned to the reserve. */
   lamports: number | bigint;
   /** When it happened. */
@@ -73,6 +83,7 @@ export function getClaimClosedEventEncoder(): FixedSizeEncoder<ClaimClosedEventA
       ["allowance", getAddressEncoder()],
       ["claim", getAddressEncoder()],
       ["number", getU64Encoder()],
+      ["state", getClaimStateEncoder()],
       ["lamports", getU64Encoder()],
       ["time", getI64Encoder()],
     ]),
@@ -87,6 +98,7 @@ export function getClaimClosedEventDecoder(): FixedSizeDecoder<ClaimClosedEvent>
       ["allowance", getAddressDecoder()],
       ["claim", getAddressDecoder()],
       ["number", getU64Decoder()],
+      ["state", getClaimStateDecoder()],
       ["lamports", getU64Decoder()],
       ["time", getI64Decoder()],
     ]),

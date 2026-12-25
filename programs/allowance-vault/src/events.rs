@@ -2,7 +2,7 @@
 
 use anchor_lang::prelude::*;
 
-use crate::state::{ChangeKind, RouteKind};
+use crate::state::{ChangeKind, ClaimState, RouteKind};
 
 /// An allowance, its vault and its rent reserve were created.
 #[event]
@@ -284,6 +284,8 @@ pub struct ClaimClosed {
     pub claim: Pubkey,
     /// Its number.
     pub number: u64,
+    /// How it ended. The account is gone, so this is the last record of it.
+    pub state: ClaimState,
     /// Rent returned to the reserve.
     pub lamports: u64,
     /// When it happened.
