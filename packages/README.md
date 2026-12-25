@@ -105,6 +105,8 @@ tests.
 - An old record, or `unknown` with reason `history_too_short`, may need another node, one that still
   holds the history back to the record's `blockhashSlot`.
 - Give `createClusterRpc` the URL of one node, not of a load balancer.
+- That node must keep transaction history (`--enable-rpc-transaction-history`), or `expired` can be wrong.
+- If `land` throws `RecordUncertainError`, land the same signed transaction again. Do not sign a new one.
 - Before signing `fund` or `withdraw` again, compare the balances: the program cannot tell a repeat
   from a new request.
 

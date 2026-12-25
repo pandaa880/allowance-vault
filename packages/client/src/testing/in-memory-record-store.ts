@@ -1,6 +1,6 @@
 // For tests only: it forgets everything on a crash, which a real store must not.
 import type { Signature } from '@solana/kit';
-import type { LandingRecord, RecordStore } from '../landing/ports.js';
+import type { LandingRecord, RecordStore, SaveResult } from '../landing/ports.js';
 
 interface Entry {
   readonly record: LandingRecord;
@@ -11,10 +11,11 @@ interface Entry {
 export class InMemoryRecordStore implements RecordStore {
   private readonly entries = new Map<Signature, Entry>();
 
-  async save(record: LandingRecord): Promise<'saved' | 'already_recorded'> {
-    if (this.entries.has(record.signature)) return 'already_recorded';
+  async save(record: LandingRecord): Promise<SaveResult> {
+    const earlier = this.entries.get(record.signature);
+    if (earlier !== undefined) return { kind: 'already_recorded', record: earlier.record };
     this.entries.set(record.signature, { record, state: 'open' });
-    return 'saved';
+    return { kind: 'saved' };
   }
 
   async closeAsRejected(signature: Signature): Promise<'closed' | 'resumed'> {

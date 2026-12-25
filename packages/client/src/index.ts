@@ -26,6 +26,7 @@ export {
 export {
   RecordClosedError,
   RecordMismatchError,
+  RecordUncertainError,
   type SignedForLanding,
   type SignedTransaction,
 } from './landing/record.js';

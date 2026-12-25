@@ -10,7 +10,7 @@ A transaction we sent can land, fail on chain, or disappear. An RPC timeout tell
 
 ## Decision
 
-1. **Record before sending.** The signature, the signed bytes, the last valid block height and the slot the blockhash was read at are stored before the first broadcast. If the record cannot be stored, nothing is sent.
+1. **Record before sending.** The signature, the signed bytes, the last valid block height and the slot the blockhash was read at are stored before the first broadcast. If storing fails, nothing is sent, but the record may still be there because only the answer was lost. The caller then lands the **same** transaction again and does not sign a new one. If a record already exists, its stored height and slot are used.
 2. **Rebroadcast the same bytes.** While the blockhash is valid, the same signed transaction is sent again every two seconds. The landing code holds no signer, so it cannot sign again. We ask the RPC node for no retries of its own (`maxRetries: 0`).
 3. **Money counts at `finalized`.** A transaction seen at a lower commitment is still pending.
 4. **Five outcomes:**
@@ -40,4 +40,4 @@ A transaction we sent can land, fail on chain, or disappear. An RPC timeout tell
 
 - A caller can always tell "try again" from "wait", and a crash between signing and landing is recovered from the stored record.
 - During congestion a transaction may expire instead of paying more. The caller then signs a new one with a higher fee.
-- One RPC node is trusted, and it must be one node: behind a load balancer, the three answers could come from different ones. A node that lies, or whose history has a hole in the middle, could make us call a landed transaction expired. The program's own checks still hold for claims. For `fund` and `withdraw`, compare the balance before signing again.
+- One RPC node is trusted, and it must be one node: behind a load balancer, the three answers could come from different ones. It must also keep transaction history (`--enable-rpc-transaction-history` on Agave, off by default). Without it, a node forgets a landed transaction within minutes and still answers "not found". The RPC has no call that reveals this setting, so whoever connects a real node checks at startup that it can find an old finalized transaction. A node that lies, or whose history has a hole in the middle, could make us call a landed transaction expired. The program's own checks still hold for claims. For `fund` and `withdraw`, compare the balance before signing again.

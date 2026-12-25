@@ -12,6 +12,7 @@ import {
   type SendTransactionApi,
   type SimulateTransactionApi,
 } from '@solana/kit';
+import { z } from 'zod';
 import type { LandingRpc, PrepareRpc, SendResult } from './ports.js';
 
 export type ClusterApi = GetEpochInfoApi &
@@ -26,6 +27,22 @@ export interface ClusterRpcOptions {
   /** A call that takes longer counts as no answer. */
   readonly requestTimeoutMs: number;
 }
+
+const count = z.bigint().nonnegative();
+// kit does not check answers. A missing field must count as no answer, never as proof.
+const heightSchema = z.object({ absoluteSlot: count, blockHeight: count });
+const lookupSchema = z.object({
+  context: z.object({ slot: count }),
+  value: z.tuple([
+    z
+      .object({
+        slot: count,
+        confirmationStatus: z.enum(['processed', 'confirmed', 'finalized']).nullable(),
+        err: z.unknown().refine((err) => err !== undefined, 'a status without `err`'),
+      })
+      .nullable(),
+  ]),
+});
 
 const DEFAULT_OPTIONS: ClusterRpcOptions = { requestTimeoutMs: 10_000 };
 
@@ -44,7 +61,9 @@ function refusal(error: unknown): SendResult {
 
 /**
  * `rpc` must reach one node, not a load balancer: `expired` rests on three answers that are only
- * true together if the same node gave them (ADR 0017).
+ * true together if the same node gave them. The node must also keep transaction history
+ * (`--enable-rpc-transaction-history`): without it, it forgets a landed transaction within minutes
+ * and still answers `null` (ADR 0017).
  */
 export function createClusterRpc(
   rpc: Rpc<ClusterApi>,
@@ -72,12 +91,14 @@ export function createClusterRpc(
     },
 
     async getSignatureStatus(signature, { searchHistory }, signal) {
-      const { context, value } = await rpc
+      const answer = await rpc
         .getSignatureStatuses([signature], { searchTransactionHistory: searchHistory })
         .send(limited(signal));
-      const found = value[0];
       // Only an explicit `null` says the node has not seen it.
-      if (found === undefined) throw new Error('the node answered without a status');
+      const {
+        context,
+        value: [found],
+      } = lookupSchema.parse(answer);
       const status = found && {
         slot: found.slot,
         confirmationStatus: found.confirmationStatus,
@@ -88,14 +109,13 @@ export function createClusterRpc(
 
     async getFinalizedHeight(signal) {
       // One answer holds both, so the height is known to be that of the slot.
-      const { absoluteSlot, blockHeight } = await rpc
-        .getEpochInfo({ commitment: 'finalized' })
-        .send(limited(signal));
+      const answer = await rpc.getEpochInfo({ commitment: 'finalized' }).send(limited(signal));
+      const { absoluteSlot, blockHeight } = heightSchema.parse(answer);
       return { slot: absoluteSlot, blockHeight };
     },
 
     async getFirstAvailableBlock(signal) {
-      return rpc.getFirstAvailableBlock().send(limited(signal));
+      return count.parse(await rpc.getFirstAvailableBlock().send(limited(signal)));
     },
 
     async simulate(wire, signal) {

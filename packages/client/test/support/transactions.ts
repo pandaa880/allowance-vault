@@ -9,6 +9,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
   blockhash,
+  type Instruction,
 } from '@solana/kit';
 import { getComputeUnitLimitInstruction } from '../../src/landing/compute-budget.js';
 import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '../../src/generated/index.js';
@@ -18,7 +19,12 @@ export const LAST_VALID = 100n;
 export const BLOCKHASH_SLOT = 900n;
 
 /** A really signed transaction; its second instruction is addressed to the vault program. */
-export async function signedTransaction(units = 200_000) {
+export async function signedTransaction(
+  instructions: ReadonlyArray<Instruction> = [
+    getComputeUnitLimitInstruction(200_000),
+    { programAddress: ALLOWANCE_VAULT_PROGRAM_ADDRESS },
+  ],
+) {
   const feePayer = await generateKeyPairSigner();
   const message = pipe(
     createTransactionMessage({ version: 0 }),
@@ -31,14 +37,7 @@ export async function signedTransaction(units = 200_000) {
         },
         m,
       ),
-    (m) =>
-      appendTransactionMessageInstructions(
-        [
-          getComputeUnitLimitInstruction(units),
-          { programAddress: ALLOWANCE_VAULT_PROGRAM_ADDRESS },
-        ],
-        m,
-      ),
+    (m) => appendTransactionMessageInstructions(instructions, m),
   );
   const transaction = await signTransactionMessageWithSigners(message);
   return {

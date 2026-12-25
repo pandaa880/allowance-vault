@@ -1,5 +1,6 @@
 // The bytes are the truth: the signature and the programs are read from them, never taken on trust.
 import {
+  address,
   assertIsFullySignedTransaction,
   assertIsTransactionWithBlockhashLifetime,
   getBase64Encoder,
@@ -7,9 +8,11 @@ import {
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  getU32Decoder,
   isSignature,
   type Address,
   type Base64EncodedWireTransaction,
+  type ReadonlyUint8Array,
   type Signature,
   type Transaction,
   type TransactionWithLifetime,
@@ -31,6 +34,15 @@ export class RecordMismatchError extends Error {
   override readonly name = 'RecordMismatchError';
 }
 
+/**
+ * Storing the record failed, which can also mean that only the answer was lost. This run sent
+ * nothing, but a recovery run may find the record and send it. Do not sign a new transaction: call
+ * `land` again with the same one.
+ */
+export class RecordUncertainError extends Error {
+  override readonly name = 'RecordUncertainError';
+}
+
 /** The transaction was refused and its record closed, so it must never be sent. */
 export class RecordClosedError extends Error {
   override readonly name = 'RecordClosedError';
@@ -45,6 +57,15 @@ const recordSchema = z.object({
   blockhashSlot: z.bigint().nonnegative(),
 });
 
+const SYSTEM_PROGRAM_ADDRESS = address('11111111111111111111111111111111');
+const ADVANCE_NONCE = 4;
+
+/** The runtime treats a transaction as durable by its first instruction, whatever we call it. */
+function advancesNonce(program: Address | undefined, data: ReadonlyUint8Array | undefined) {
+  if (program !== SYSTEM_PROGRAM_ADDRESS || data === undefined || data.length < 4) return false;
+  return getU32Decoder().decode(data) === ADVANCE_NONCE;
+}
+
 /** Reads the bytes, refusing those that could not be landed. */
 function readWire(wire: Base64EncodedWireTransaction) {
   const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
@@ -56,6 +77,9 @@ function readWire(wire: Base64EncodedWireTransaction) {
     if (program === undefined) throw new Error('an instruction names a program that is not there');
     return program;
   });
+  if (advancesNonce(programs[0], message.instructions[0]?.data)) {
+    throw new Error('a durable nonce transaction never expires, so it cannot be landed');
+  }
   const signature = getSignatureFromTransaction(transaction);
   return { signature, programs, blockhash: message.lifetimeToken };
 }

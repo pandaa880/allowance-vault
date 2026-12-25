@@ -6,6 +6,8 @@ import {
   checkRecord,
   instructionPrograms,
   RecordClosedError,
+  RecordMismatchError,
+  RecordUncertainError,
   toRecord,
   type SignedForLanding,
 } from './record.js';
@@ -200,6 +202,26 @@ function checkLimits({ intervalMs, watchLimitMs }: LandingLimits): void {
   }
 }
 
+/**
+ * Stores the record. One stored earlier replaces ours, since its height and slot are those the
+ * first run checked; from then on this is a recovery.
+ */
+async function claim(store: RecordStore, ours: LandingRecord) {
+  const saved = await store.save(ours).catch((cause: unknown) => {
+    throw new RecordUncertainError(
+      `${ours.signature} may or may not be recorded: land the same transaction again`,
+      { cause },
+    );
+  });
+  if (saved.kind === 'saved') return { record: ours, mayReject: true };
+  const record = checkRecord(saved.record);
+  if (record.signature !== ours.signature) {
+    throw new RecordMismatchError(`the store returned another record for ${ours.signature}`);
+  }
+  await take(store, record);
+  return { record, mayReject: false };
+}
+
 /** Takes a stored record for sending. Rejects, with nothing sent, if it is closed. */
 async function take(store: RecordStore, { signature }: LandingRecord): Promise<void> {
   if ((await store.markResumed(signature)) === 'closed') {
@@ -208,8 +230,9 @@ async function take(store: RecordStore, { signature }: LandingRecord): Promise<v
 }
 
 /**
- * Records the transaction, then sends it until there is an answer. Rejects, with nothing sent, if
- * the transaction cannot be landed, the record cannot be stored, or the record is closed.
+ * Records the transaction, then sends it until there is an answer. Rejects, with nothing sent by
+ * this call, if the transaction cannot be landed or its record is closed, and with
+ * `RecordUncertainError` if storing it failed: then land the same transaction again.
  */
 export async function land(
   signed: SignedForLanding,
@@ -220,10 +243,7 @@ export async function land(
   limits: LandingLimits = DEFAULT_LANDING_LIMITS,
 ): Promise<LandingOutcome> {
   checkLimits(limits);
-  const record = toRecord(signed);
-  const mayReject = (await store.save(record)) === 'saved';
-  // Recorded by an earlier run: from here on this is a recovery.
-  if (!mayReject) await take(store, record);
+  const { record, mayReject } = await claim(store, toRecord(signed));
   return follow(startWatch({ record, store, rpc, clock, signal, limits, mayReject }));
 }
 

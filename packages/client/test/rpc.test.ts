@@ -124,9 +124,24 @@ describe('the kit adapter', () => {
     const { rpc } = node(answer([]));
 
     await expect(rpc.getSignatureStatus(SIGNATURE, { searchHistory: true })).rejects.toThrow(
-      /without a status/,
+      z.ZodError,
     );
   });
+
+  it('does not take a status without `err` for an answer', async () => {
+    const { rpc } = node(answer([{ slot: 7, confirmationStatus: 'finalized' }]));
+
+    await expect(rpc.getSignatureStatus(SIGNATURE, { searchHistory: true })).rejects.toThrow(
+      /without `err`/,
+    );
+  });
+
+  it.each([{ absoluteSlot: 1200 }, { blockHeight: 1100 }, {}])(
+    'does not take %o for a finalized height',
+    async (result) => {
+      await expect(node({ result }).rpc.getFinalizedHeight()).rejects.toThrow(z.ZodError);
+    },
+  );
 
   it('reads the finalized height together with its slot', async () => {
     const { calls, rpc } = node({ result: { absoluteSlot: 1200, blockHeight: 1100 } });

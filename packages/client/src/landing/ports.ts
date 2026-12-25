@@ -10,16 +10,21 @@ export interface LandingRecord {
   readonly blockhashSlot: bigint;
 }
 
+export type SaveResult =
+  | { readonly kind: 'saved' }
+  | { readonly kind: 'already_recorded'; readonly record: LandingRecord };
+
 /**
  * Every method must be durable when its promise resolves. `closeAsRejected` and `markResumed`
  * must also be atomic against each other, across processes: of the two, only the first can win.
  */
 export interface RecordStore {
   /**
-   * Stores the record durably. `already_recorded` means an earlier run stored this signature, so
-   * the bytes may have been sent before. Rejects if the record could not be stored.
+   * Stores the record durably. If an earlier run stored this signature, the bytes may have been
+   * sent before: the stored record is left as it is and returned. A rejection leaves open whether
+   * the record was stored.
    */
-  save(record: LandingRecord): Promise<'saved' | 'already_recorded'>;
+  save(record: LandingRecord): Promise<SaveResult>;
   /**
    * Closes the record of a refused transaction, unless it was resumed: `closed` means nobody will
    * ever send it. Rejects if there is no such record.

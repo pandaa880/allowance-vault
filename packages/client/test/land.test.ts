@@ -1,4 +1,5 @@
 import {
+  address,
   appendTransactionMessageInstructions,
   blockhash,
   createTransactionMessage,
@@ -20,7 +21,7 @@ import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '../src/generated/index.js';
 import { InMemoryRecordStore } from '../src/testing/in-memory-record-store.js';
 import { FakeClock } from './support/fake-clock.js';
 import { FakeRpc, finalized, rpcDown } from './support/fake-rpc.js';
-import { RecordClosedError } from '../src/landing/record.js';
+import { RecordClosedError, RecordUncertainError } from '../src/landing/record.js';
 import { BLOCKHASH_SLOT, LAST_VALID, signedTransaction } from './support/transactions.js';
 
 let signed: Awaited<ReturnType<typeof signedTransaction>>;
@@ -69,8 +70,51 @@ describe('recording first', () => {
   it('sends nothing when the record cannot be stored', async () => {
     const broken = storeWith({ save: () => Promise.reject(new Error('disk full')) });
 
-    await expect(land(signed.landing, broken, rpc, clock)).rejects.toThrow('disk full');
+    await expect(land(signed.landing, broken, rpc, clock)).rejects.toThrow(RecordUncertainError);
     expect(rpc.sends).toEqual([]);
+  });
+
+  it('lands the same transaction again after a save whose answer was lost', async () => {
+    const answerLost = storeWith({
+      save: async (stored) => {
+        await store.save(stored);
+        throw new Error('connection reset');
+      },
+    });
+    await expect(land(signed.landing, answerLost, rpc, clock)).rejects.toThrow(
+      RecordUncertainError,
+    );
+    expect(rpc.sends).toEqual([]);
+
+    // It may have been sent by a recovery run in between, so a refusal proves nothing.
+    rpc.onSend = () => refused;
+    landsAfter(2);
+    expect((await run()).outcome).toBe('landed');
+  });
+
+  it('keeps the stored height and slot when landed again with others', async () => {
+    await store.save(record());
+    rpc.onStatus = () => rpc.found(null);
+    const { transaction } = signed;
+    const { lifetimeConstraint } = transaction;
+    const tooLow = {
+      ...transaction,
+      lifetimeConstraint: { ...lifetimeConstraint, lastValidBlockHeight: 0n },
+    };
+
+    const outcome = await land({ transaction: tooLow, blockhashSlot: 0n }, store, rpc, clock);
+
+    // The chain has not passed the stored height, so it can still land.
+    expect(outcome.outcome).toBe('unknown');
+  });
+
+  it('refuses a nonce transaction that is labelled with a blockhash lifetime', async () => {
+    const data = new Uint8Array([4, 0, 0, 0]);
+    const programAddress = address('11111111111111111111111111111111');
+    const disguised = await signedTransaction([{ programAddress, data }]);
+
+    await expect(land(disguised.landing, store, rpc, clock)).rejects.toThrow(/durable nonce/);
+    expect(store.get(disguised.signature)).toBeUndefined();
   });
 
   it('records the signature, bytes and last valid height before the first send', async () => {
@@ -322,7 +366,7 @@ describe('the in-memory store', () => {
   });
 
   it('refuses to close or mark what was never saved', async () => {
-    const other = await signedTransaction(1000);
+    const other = await signedTransaction();
 
     await expect(store.closeAsRejected(other.signature)).rejects.toThrow(/no record/);
     await expect(store.markResumed(other.signature)).rejects.toThrow(/no record/);
@@ -641,7 +685,7 @@ describe('resume', () => {
   });
 
   it('refuses a record whose signature is not the one in its bytes', async () => {
-    const other = await signedTransaction(1000);
+    const other = await signedTransaction();
     const mixed = { ...record(), signature: other.signature };
 
     await expect(resume(mixed, store, rpc, clock)).rejects.toThrow(/does not belong/);
