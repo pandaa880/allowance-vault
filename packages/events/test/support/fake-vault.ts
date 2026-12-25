@@ -132,16 +132,6 @@ export class FakeVault {
   cancel = (n: bigint) => this.move(n, ClaimState.Cancelled, 'ClaimCancelled');
   expire = (n: bigint) => this.move(n, ClaimState.Expired, 'ClaimExpired');
   confirm = (n: bigint) => this.move(n, ClaimState.PartnerConfirmed, 'PayoutConfirmed');
-
-  /**
-   * A receipt as the program really takes it: `confirm_payout` names the claim, not the allowance,
-   * so a node does not list it under the allowance.
-   */
-  confirmAlone(number: bigint): FakeTransaction {
-    this.claim(number).state = ClaimState.PartnerConfirmed;
-    this.write();
-    return this.chain.send([this.claim(number).address], [[this.event('PayoutConfirmed', number)]]);
-  }
   fail = (n: bigint) => this.move(n, ClaimState.PayoutFailed, 'PayoutFailed');
 
   capture(number: bigint): FakeTransaction {

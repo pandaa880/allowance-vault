@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sweep } from '../../src/application/sweep.js';
 import { ALLOWANCE_EVENT_NAMES, type EventName } from '../../src/domain/chain-events.js';
-import { NodeAnswerError } from '../../src/domain/errors.js';
+import { EventDecodeError, NodeAnswerError } from '../../src/domain/errors.js';
 import { createTestDatabase, deleteEvents, type TestDatabase } from '../support/database.js';
 import type { FakeVault } from '../support/fake-vault.js';
 import { newWorld, storedNames, trusted, type World } from '../support/world.js';
@@ -137,7 +137,6 @@ describe('the sweep', () => {
     ['ClaimApproved', released],
     ['ClaimReleased', then((v) => v.fund(1n), confirmed)],
     ['Funded', then((v) => v.fund(1n))],
-    ['ClaimRejected', then((v) => v.close(0n), rejected)],
   ] as const)('cannot notice a lost %s once something later covers it', async (name, scenario) => {
     const w = await newWorld(db.pool);
     await scenario(w.world);
@@ -156,15 +155,49 @@ describe('the sweep', () => {
     expect(await storedNames(w)).toContain('ClaimRequested');
   });
 
-  // KNOWN GAP in ADR 0018, part A. The other cases here send the receipt along with an instruction
-  // that names the allowance.
-  it('stays distrusting after a receipt sent on its own, which no listing shows', async () => {
-    const w = await read(released);
-    w.world.confirmAlone(0n);
+  it.each([
+    ['ClaimRejected', rejected],
+    ['ClaimCancelled', then((v) => v.cancel(0n), requested)],
+    ['ClaimExpired', then((v) => v.expire(0n), requested)],
+    ['ClaimRefunded', then((v) => v.refund(0n), released)],
+    ['PayoutConfirmed', confirmed],
+  ] as const)('notices a lost %s after the claim is closed', async (name, scenario) => {
+    const w = await read(
+      then(
+        (v) => v.fund(1n),
+        then((v) => v.close(0n), scenario),
+      ),
+    );
+    await lose(w, name);
 
-    expect((await run(w)).outcome).toBe('untrusted');
-    expect((await run(w)).outcome).toBe('untrusted');
-    expect(await storedNames(w)).not.toContain('PayoutConfirmed');
+    const result = await run(w);
+
+    expect(result).toMatchObject({
+      outcome: 'untrusted',
+      differences: [{ name: 'closed_claim', number: 0n }],
+    });
+    w.node.hidden.clear();
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+  });
+
+  it('accepts a wallet claim closed as soon as it is paid', async () => {
+    const w = await newWorld(db.pool);
+    await then(
+      (v) => v.close(0n),
+      then((v) => v.requestWallet(3n)),
+    )(w.world);
+
+    expect(await run(w)).toEqual({ outcome: 'trusted' });
+  });
+
+  it('distrusts an allowance with an event it cannot read', async () => {
+    const w = await read(requested);
+    const event = w.world.event('Funded');
+    w.world.emit([{ ...event, data: new Uint8Array([...event.data, 0]) }]);
+
+    await expect(run(w)).rejects.toThrow(EventDecodeError);
+
+    expect(await trusted(w)).toBe(false);
   });
 
   it('says what differs', async () => {

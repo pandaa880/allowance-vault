@@ -5,6 +5,11 @@ export class NodeAnswerError extends Error {
   override readonly name = 'NodeAnswerError';
 }
 
+/** The node does not list the transaction we read last, so what follows it may have a gap. */
+export class CursorLostError extends Error {
+  override readonly name = 'CursorLostError';
+}
+
 export type EventDecodeReason = 'unknown_event' | 'trailing_bytes' | 'undecodable';
 
 /** An event of our program that this reader cannot read, such as one added by an upgrade. */

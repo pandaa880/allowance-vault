@@ -1,6 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { catchUp } from '../../src/application/catch-up.js';
-import { EventConflictError, EventDecodeError, NodeAnswerError } from '../../src/domain/errors.js';
+import {
+  CursorLostError,
+  EventConflictError,
+  EventDecodeError,
+  NodeAnswerError,
+} from '../../src/domain/errors.js';
+import { sweep } from '../../src/application/sweep.js';
 import { PgEventStore } from '../../src/infrastructure/pg/pg-event-store.js';
 import { crashPoint } from '../support/crash.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
@@ -9,7 +15,7 @@ import { PROGRAM } from '../support/fake-chain.js';
 import { FakeVault } from '../support/fake-vault.js';
 import { newAddress } from '../support/ids.js';
 import { testQueries } from '../support/sql.js';
-import { cursorOf, newWorld, storedNames, type World } from '../support/world.js';
+import { cursorOf, newWorld, storedNames, trusted, type World } from '../support/world.js';
 
 let db: TestDatabase;
 beforeAll(async () => {
@@ -252,6 +258,22 @@ describe('catching up', () => {
     expect((await cursorOf(w))?.slot).toBe(w.chain.slot);
   });
 
+  it('stops and distrusts when the node no longer lists the cursor', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+    expect(await sweep(w.deps, w.world.address)).toEqual({ outcome: 'trusted' });
+    const at = await cursorOf(w);
+    const stored = await storedNames(w);
+    w.node.hidden.add(at?.signature ?? '');
+    w.world.fund(7n);
+
+    await expect(run(w)).rejects.toThrow(CursorLostError);
+
+    expect(await cursorOf(w)).toEqual(at);
+    expect(await storedNames(w)).toEqual(stored);
+    expect(await trusted(w)).toBe(false);
+  });
+
   it('keeps the cursor when an older history is all the node has', async () => {
     const w = await newWorld(db.pool);
     await history(w);
@@ -259,7 +281,7 @@ describe('catching up', () => {
     const at = await cursorOf(w);
     for (const tx of w.chain.transactions.slice(2)) w.node.hidden.add(tx.signature);
 
-    await run(w);
+    await catchUp({ ...w.deps, store: forgetful(w.store) }, w.world.address);
 
     expect(await cursorOf(w)).toEqual(at);
     await expect(db.pool.query(testQueries.moveCursorBack, [w.world.address])).rejects.toThrow(

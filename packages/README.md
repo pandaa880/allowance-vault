@@ -145,14 +145,11 @@ After changing the program: run `anchor build` (the normal build, not `demo`), c
   updated and a migration adds its name.
 - A slot is `numeric(20,0)`. Amounts are in `data` (the chain's bytes) and as strings in `payload`.
 
-**Known gap:** `confirm_payout` and `fail_payout` take no `allowance` account, so a node does not
-list them under the allowance. Sent on their own, they are never read, and the sweep marks the
-allowance as not trusted.
-
 **What the sweep cannot notice when missing:** `AllowanceCreated`, `RouteAdded`, the four `*Queued`
 events, `ChangeCancelled`, `GuardianResigning`, `ResignationCancelled` and `RentWithdrawn`, ever.
-Any other event once something later covers it: a newer rules version, newer tracked funds, a later
-state of the claim, or the claim being closed.
+A change to the rules, the funds or a claim is noticed until something later covers it: a newer
+rules version, newer tracked funds or a later state of the claim. How a claim ended is always
+noticed, also after it is closed. Code that needs a queued change or a route reads the account.
 
 | Command          | Needs                          | What it does                                        |
 | ---------------- | ------------------------------ | --------------------------------------------------- |

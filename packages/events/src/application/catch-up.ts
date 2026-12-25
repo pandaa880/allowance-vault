@@ -2,7 +2,12 @@
 import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '@allowance-vault/client';
 import type { Address, Signature } from '@solana/kit';
 import { decodeEvents } from '../domain/chain-events.js';
-import { NodeAnswerError } from '../domain/errors.js';
+import {
+  CursorLostError,
+  EventConflictError,
+  EventDecodeError,
+  NodeAnswerError,
+} from '../domain/errors.js';
 import type { AllowanceSession, Cursor, ReaderDeps } from './ports.js';
 
 const PAGE_SIZE = 1_000;
@@ -24,7 +29,7 @@ async function listGap(
   for (;;) {
     const before = oldest?.signature;
     const page = await deps.rpc.getSignatures(allowance, { before, limit }, signal);
-    if (page.length === 0) return gap.toReversed();
+    if (page.length === 0) break;
     for (const entry of page) {
       // Either would make paging skip or never end.
       if (seen.has(entry.signature)) throw new NodeAnswerError('a signature was listed twice');
@@ -33,10 +38,19 @@ async function listGap(
       }
       seen.add(entry.signature);
       oldest = entry;
-      if (from !== null && entry.slot < from.slot) return gap.toReversed();
+      if (from !== null && entry.slot < from.slot) return complete(gap, from, seen);
       if (entry.signature !== from?.signature) gap.push(entry);
     }
   }
+  return complete(gap, from, seen);
+}
+
+/** A finalized transaction does not vanish, so a list without the cursor is not a full one. */
+function complete(gap: Cursor[], from: Cursor | null, seen: ReadonlySet<Signature>): Cursor[] {
+  if (from !== null && !seen.has(from.signature)) {
+    throw new CursorLostError(`the node no longer lists ${from.signature}`);
+  }
+  return gap.toReversed();
 }
 
 async function store(
@@ -68,11 +82,22 @@ export async function readFrom(
   from: Cursor | null,
   signal?: AbortSignal,
 ): Promise<void> {
-  for (const listed of await listGap(deps, allowance, from, signal)) {
-    signal?.throwIfAborted();
-    await store(deps, session, allowance, listed, signal);
+  try {
+    for (const listed of await listGap(deps, allowance, from, signal)) {
+      signal?.throwIfAborted();
+      await store(deps, session, allowance, listed, signal);
+    }
+  } catch (error) {
+    if (isBadHistory(error)) await session.setTrusted(false);
+    throw error;
   }
 }
+
+/** What we hold may be wrong or incomplete, unlike when the node is only unreachable. */
+const isBadHistory = (error: unknown): boolean =>
+  error instanceof CursorLostError ||
+  error instanceof EventConflictError ||
+  error instanceof EventDecodeError;
 
 /** One run. `busy` means another reader holds the allowance, and nothing was done. */
 export async function catchUp(

@@ -248,7 +248,7 @@ async function claims(): Promise<void> {
     attester: attester,
     route: at.route,
     claim: await claimAt(number),
-    ...common(),
+    ...onAllowance(),
   });
   await send([await fund(600n * USDC)], ['Funded']);
 
@@ -257,7 +257,8 @@ async function claims(): Promise<void> {
     ...(await attesterOn(0n)),
     receiptHash: new Uint8Array(32).fill(4),
   });
-  await send([await capture(0n, 120n * USDC), confirmed], ['ClaimReleased', 'PayoutConfirmed']);
+  await send([await capture(0n, 120n * USDC)], ['ClaimReleased']);
+  await send([confirmed], ['PayoutConfirmed']);
 
   await request(1n, 250n * USDC, ['ClaimRequested']);
   await send(
@@ -275,19 +276,21 @@ async function claims(): Promise<void> {
     ['ClaimApproved'],
   );
   await send([await capture(1n, 250n * USDC)], ['ClaimReleased']);
-  // Sent with the refund: a failure report names no allowance, so on its own it is not listed.
-  // The last test below shows that.
   await send(
     [
       vault.getFailPayoutInstruction({ ...(await attesterOn(1n)), reason: 3 }),
+    ],
+    ['PayoutFailed'],
+  );
+  await send(
+    [
       await vault.getRefundClaimInstructionAsync({
         ...(await attesterOn(1n)),
-        allowance: at.allowance,
         mint: mint.address,
         source: at.partnerAccount,
       }),
     ],
-    ['PayoutFailed', 'ClaimRefunded'],
+    ['ClaimRefunded'],
   );
   await send([await close(1n)], ['ClaimClosed']);
 
@@ -546,8 +549,7 @@ describe('the reader on a local validator', () => {
     );
   });
 
-  // KNOWN GAP in ADR 0018, part A: `confirm_payout` and `fail_payout` take no allowance account.
-  it('never sees a failure report sent on its own, and distrusts the allowance', async () => {
+  it('reads a failure report sent on its own', async () => {
     await send([await capture(5n, 30n * USDC)]);
     const alone = await send([
       vault.getFailPayoutInstruction({
@@ -555,25 +557,14 @@ describe('the reader on a local validator', () => {
         route: at.route,
         claim: await claimAt(5n),
         reason: 4,
-        ...common(),
+        ...onAllowance(),
       }),
     ]);
     await finalized(alone);
 
-    const result = await sweep(deps, at.allowance);
-
-    const listed = await deps.rpc.getSignatures(at.allowance, { limit: 1000 });
-    expect(listed.map((entry) => entry.signature)).not.toContain(alone);
-    expect(result).toEqual({
-      outcome: 'untrusted',
-      differences: [
-        {
-          name: 'claim_state',
-          number: 5n,
-          chain: vault.ClaimState.PayoutFailed,
-          events: vault.ClaimState.Released,
-        },
-      ],
-    });
+    expect(await sweep(deps, at.allowance)).toEqual({ outcome: 'trusted' });
+    const stored = await deps.store.events(at.allowance);
+    const read = stored.filter((event) => event.key.signature === alone);
+    expect(names(read)).toEqual(['PayoutFailed']);
   });
 });

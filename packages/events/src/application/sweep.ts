@@ -8,7 +8,7 @@ import {
   type ChainAccounts,
   type Difference,
 } from '../domain/compare.js';
-import { NodeAnswerError } from '../domain/errors.js';
+import { CursorLostError, NodeAnswerError } from '../domain/errors.js';
 import { decodeAllowance, decodeClaim } from './accounts.js';
 import { readFrom } from './catch-up.js';
 import type { AccountsAnswer, AllowanceSession, RawAccount, ReaderDeps } from './ports.js';
@@ -131,6 +131,23 @@ async function judge(
   return trusted ? { outcome: 'trusted' } : { outcome: 'untrusted', differences };
 }
 
+/** `null` if the node no longer lists the cursor; the allowance is then distrusted already. */
+async function sinceCursor(
+  deps: ReaderDeps,
+  session: AllowanceSession,
+  allowance: Address,
+  first: Reading,
+  signal?: AbortSignal,
+): Promise<SweepResult | null> {
+  try {
+    const second = await readBetween(deps, session, allowance, first, 'cursor', signal);
+    return second === null ? { outcome: 'changed' } : await judge(session, allowance, second);
+  } catch (error) {
+    if (error instanceof CursorLostError) return null;
+    throw error;
+  }
+}
+
 async function sweepLocked(
   deps: ReaderDeps,
   session: AllowanceSession,
@@ -139,12 +156,10 @@ async function sweepLocked(
 ): Promise<SweepResult> {
   const first = await firstReading(deps, session, allowance, signal);
   if (first === null) return { outcome: 'changed' };
-  const second = await readBetween(deps, session, allowance, first, 'cursor', signal);
-  if (second === null) return { outcome: 'changed' };
-  const result = await judge(session, allowance, second);
-  if (result.outcome !== 'untrusted') return result;
+  const result = await sinceCursor(deps, session, allowance, first, signal);
+  if (result !== null && result.outcome !== 'untrusted') return result;
   // Distrusted from here on, so that a reading that fails now leaves it that way.
-  const third = await readBetween(deps, session, allowance, second, 'start', signal);
+  const third = await readBetween(deps, session, allowance, first, 'start', signal);
   return third === null ? { outcome: 'changed' } : judge(session, allowance, third);
 }
 

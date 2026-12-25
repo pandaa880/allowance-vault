@@ -17,13 +17,14 @@ Until now a fake source started payouts. From slice 3 an approved claim on chain
 1. **Only allowances we track are read.** Each has its own cursor. Tracking one checks that the account belongs to our program, sits at the address derived from its sender and id, and uses a mint we accept. A stranger's allowance is never read, so it cannot start anything.
 2. **Finalized only**, in every call.
 3. **From old to new.** The node lists signatures newest first. We page back to the cursor, collect the whole gap, then store from the oldest on. The events of one transaction and the new cursor are stored in one database transaction, and one process at a time works on an allowance.
-4. **An answer we cannot use stops the run and moves no cursor:** a listed transaction the node cannot return, a malformed answer, an event we cannot decode.
+4. **An answer we cannot use stops the run and moves no cursor:** a listed transaction the node cannot return, a malformed answer, an event we cannot decode, or a list that no longer holds the transaction we read last.
 5. **What counts as an event.** An inner instruction to our program that starts with Anchor's event tag, in a transaction that succeeded. The program accepts such a call only with a signature from its own event address, so nobody else can fake one. Log lines are never read. Events of another allowance in the same transaction are left to that allowance's cursor.
 6. **Safe to repeat.** The key is the signature, the outer instruction's index and the inner instruction's index. The same key with other content is an error: finalized history does not change. Events are never updated or deleted.
 7. **How we notice a missed event.** A cursor alone can skip silently. So a sweep compares the stored events with the accounts themselves:
    - Read the allowance account and its open claims, catch up with the events, then read them again. If they changed in between, try again later.
-   - The number of claims, the rules version, the tracked funds and the state of each open claim must match what the events say.
-   - On a mismatch, read the allowance's whole history once more. If it still does not match, mark the allowance as **not trusted** until a later sweep matches. No payout starts for it, and the operator sees it.
+   - The number of claims, the rules version, the tracked funds and the state of each open claim must match what the events say. A closed claim must have ended in a way the program lets a claim be closed.
+   - On a mismatch, or when the last transaction we read is gone from the list, read the allowance's whole history once more. If it still does not match, mark the allowance as **not trusted** until a later sweep matches. No payout starts for it, and the operator sees it. An event we cannot read, or two contents under one key, also ends the trust at once.
+   - It cannot notice a missing event that changes none of these, such as a queued change, an added route or a withdrawal of rent. Code that needs those reads the accounts, not the events.
 8. **The node must keep history.** At startup the reader checks the genesis hash against the configured one, and that the node can still return a finalized transaction much older than its short-term memory. If not, it refuses to run. The database remembers the genesis hash, so a cursor from one cluster is never used on another.
 9. **Order.** Within one slot we do not rely on the order the node reports. A claim's state is worked out from the set of its events, not from their sequence.
 
