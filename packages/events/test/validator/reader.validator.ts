@@ -277,9 +277,7 @@ async function claims(): Promise<void> {
   );
   await send([await capture(1n, 250n * USDC)], ['ClaimReleased']);
   await send(
-    [
-      vault.getFailPayoutInstruction({ ...(await attesterOn(1n)), reason: 3 }),
-    ],
+    [vault.getFailPayoutInstruction({ ...(await attesterOn(1n)), reason: 3 })],
     ['PayoutFailed'],
   );
   await send(
