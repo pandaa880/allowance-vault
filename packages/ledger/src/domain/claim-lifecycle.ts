@@ -41,13 +41,15 @@ export type ClaimStatus =
 /**
  * Why a claim failed. `reserve_refused` means nothing was ever sent; `partner_failed` means a
  * reserved payout the partner failed; `fx_declined` and `fx_hold_expired` are the two ways an
- * `fx_hold` ends without a payout. Each path absorbs only its own events.
+ * `fx_hold` ends without a payout; `ended_on_chain` means the claim was rejected, cancelled or
+ * expired on chain with nothing captured (ADR 0019). Each path absorbs only its own events.
  */
 export const FAILURE_REASONS = [
   'reserve_refused',
   'partner_failed',
   'fx_declined',
   'fx_hold_expired',
+  'ended_on_chain',
 ] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
 
@@ -64,6 +66,7 @@ export const CLAIM_EVENT_TYPES = [
   'fx_declined',
   'fx_hold_expired',
   'partner_reversed',
+  'ended_on_chain',
 ] as const;
 
 export type ClaimEvent =
@@ -88,7 +91,9 @@ export type ClaimEvent =
   /** The FX hold expired without a rate; the reserve is released and the claim ends failed. */
   | { readonly type: 'fx_hold_expired' }
   /** Money already released for the claim came back (bank return or partner recall). */
-  | { readonly type: 'partner_reversed' };
+  | { readonly type: 'partner_reversed' }
+  /** The claim is over on chain with nothing captured: no payout will follow. */
+  | { readonly type: 'ended_on_chain' };
 export type ClaimEventType = ClaimEvent['type'];
 
 // Compile-time check that the value list and the union name the same event types.
@@ -121,9 +126,15 @@ const MOVES: Readonly<Record<ClaimState, Partial<Record<ClaimEventType, ClaimSta
     partner_paid: 'paid',
     partner_failed: 'failed',
     fx_hold: 'fx_hold',
+    ended_on_chain: 'failed',
   },
-  fx_hold: { reconfirmed: 'reserved', fx_declined: 'failed', fx_hold_expired: 'failed' },
-  payout_unknown: { partner_paid: 'paid', partner_failed: 'failed' },
+  fx_hold: {
+    reconfirmed: 'reserved',
+    fx_declined: 'failed',
+    fx_hold_expired: 'failed',
+    ended_on_chain: 'failed',
+  },
+  payout_unknown: { partner_paid: 'paid', partner_failed: 'failed', ended_on_chain: 'failed' },
   paid: { reconciled: 'settled', partner_reversed: 'reversed' },
   settled: {},
   failed: {},
@@ -167,6 +178,7 @@ const FAILED_ALREADY_APPLIED: Readonly<Record<FailureReason, readonly ClaimEvent
   partner_failed: ['reserved', 'submit_unknown', 'partner_failed', 'fx_hold', 'reconfirmed'],
   fx_declined: ['reserved', 'fx_hold', 'reconfirmed', 'fx_declined'],
   fx_hold_expired: ['reserved', 'fx_hold', 'reconfirmed', 'fx_hold_expired'],
+  ended_on_chain: ['reserved', 'submit_unknown', 'fx_hold', 'reconfirmed', 'ended_on_chain'],
 };
 
 const alreadyApplied = (status: ClaimStatus): readonly ClaimEventType[] =>
@@ -220,7 +232,8 @@ function failureReason(event: ClaimEvent): FailureReason {
     event.type === 'reserve_refused' ||
     event.type === 'partner_failed' ||
     event.type === 'fx_declined' ||
-    event.type === 'fx_hold_expired'
+    event.type === 'fx_hold_expired' ||
+    event.type === 'ended_on_chain'
   ) {
     return event.type;
   }

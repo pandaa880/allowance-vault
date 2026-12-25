@@ -7,6 +7,7 @@ import type {
   ClaimTimesReader,
   LedgerReader,
   PeriodFactsReader,
+  ScopedClaimsReader,
 } from './application/ports.js';
 import {
   PgLedgerReader,
@@ -43,6 +44,8 @@ export type {
   PeriodFacts,
   PeriodFactsQuery,
   PeriodFactsReader,
+  ScopedClaimFacts,
+  ScopedClaimsReader,
 } from './application/ports.js';
 /** Callers validating at their own edge (e.g. a payout starter) use the ledger's scope rule. */
 export {
@@ -85,5 +88,5 @@ export const createPgLedger = (pool: Pick<Pool, 'connect'>, options?: PgLedgerOp
 export const createPgLedgerReader = (
   pool: Pick<Pool, 'connect'>,
   options?: PgLedgerReaderOptions,
-): LedgerReader & PeriodFactsReader & ClaimTimesReader & ClaimReserveReader =>
+): LedgerReader & PeriodFactsReader & ClaimTimesReader & ClaimReserveReader & ScopedClaimsReader =>
   new PgLedgerReader(pool, options);

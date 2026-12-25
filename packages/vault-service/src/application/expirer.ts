@@ -1,7 +1,7 @@
 // Says on chain that a claim ran out of time (ADR 0018, part B, point 5). Anyone may send it, and
 // the program accepts it once and only from the expiry on, so the worst a mistake costs is a fee.
+import { claimsOf, type ClaimHistory } from '@allowance-vault/events/chain';
 import type { Address } from '@solana/kit';
-import { claimsOf, type ClaimHistory } from '../domain/claim-history.js';
 import { createFailureLog } from './failure-log.js';
 import type { AllowanceEvents, Report } from './ports.js';
 

@@ -56,12 +56,13 @@ async function adjustmentRow() {
 }
 
 describe('migrate() on an empty database', () => {
-  it('M1 applies the four migrations in order, and a second run applies none', async () => {
+  it('M1 applies the five migrations in order, and a second run applies none', async () => {
     expect(await migrate(fresh)).toEqual([
       '0001_init.sql',
       '0002_claims.sql',
       '0003_reversals.sql',
       '0004_fx_terms.sql',
+      '0005_ended_on_chain.sql',
     ]);
     expect(await migrate(fresh)).toEqual([]);
   });
@@ -90,6 +91,7 @@ describe('migrate() on an empty database', () => {
       '0002_claims.sql',
       '0003_reversals.sql',
       '0004_fx_terms.sql',
+      '0005_ended_on_chain.sql',
     ]);
   });
 

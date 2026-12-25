@@ -417,7 +417,7 @@ describe('chain mode: the claim ends on chain first', { timeout: 60_000 }, () =>
 
       expect(result).toEqual({ outcome: 'ended_on_chain', payCalls: 1 });
       expect(await t.partner.store.listPayouts()).toHaveLength(0);
-      expect(await statusOf(c)).toEqual({ state: 'failed', reason: 'partner_failed' });
+      expect(await statusOf(c)).toEqual({ state: 'failed', reason: 'ended_on_chain' });
       await expectReturned(c);
     },
   );
@@ -528,6 +528,7 @@ describe('chain mode: the claim ends on chain first', { timeout: 60_000 }, () =>
 
     expect(result).toEqual({ outcome: 'ended_on_chain', payCalls: 0 });
     expect(t.payees).toEqual([]);
+    expect(await statusOf(c)).toEqual({ state: 'failed', reason: 'ended_on_chain' });
     await expectReturned(c);
   });
 

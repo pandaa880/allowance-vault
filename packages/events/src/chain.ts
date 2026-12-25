@@ -15,6 +15,15 @@ export {
   type EventKey,
   type EventName,
 } from './domain/chain-events.js';
+export {
+  claimsOf,
+  endingOf,
+  PARTNER_KINDS,
+  rulesVersionOf,
+  type Approval,
+  type ClaimEnding,
+  type ClaimHistory,
+} from './domain/claim-history.js';
 export { claimState } from './domain/claim-state.js';
 export { compareWithChain, type ChainAccounts, type Difference } from './domain/compare.js';
 export * from './domain/errors.js';

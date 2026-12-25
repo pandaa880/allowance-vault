@@ -199,9 +199,11 @@ async function againstStatus(
     return { status: 200 };
   }
   if (status.state === 'failed') {
-    // Only the partner's own failure agrees with a `failed` webhook: any other reason (a refused
-    // reserve, FX) means no payout should exist for this claim.
-    if (kind === 'paid' || status.reason !== 'partner_failed') {
+    // Only the partner's own failure, or a claim that ended on chain (the partner saves a failed
+    // payout for one), agrees with a `failed` webhook: any other reason (a refused reserve, FX)
+    // means no payout should exist for this claim.
+    const noPayment = status.reason === 'partner_failed' || status.reason === 'ended_on_chain';
+    if (kind === 'paid' || !noPayment) {
       alert('contradicts_status', { claimId, payoutId });
     }
     return { status: 200 };

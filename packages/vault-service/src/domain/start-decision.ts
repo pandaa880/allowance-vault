@@ -1,5 +1,6 @@
 // Whether to start a payout for a claim (ADR 0018, part B, point 3). When in doubt it does not
 // start: nothing here can be undone by a later pass, since a claim is started once. Pure.
+import type { ClaimHistory } from '@allowance-vault/events/chain';
 import { isFinal, MAX_AMOUNT, type ClaimState, type FailureReason } from '@allowance-vault/ledger';
 import {
   chainScope,
@@ -7,7 +8,6 @@ import {
   type PayoutWorkflowInput,
 } from '@allowance-vault/payout-workflow';
 import type { Address } from '@solana/kit';
-import type { ClaimHistory } from './claim-history.js';
 
 /** How old the last match of events and accounts may be. */
 export const MAX_AGE_MS = 15 * 60_000;

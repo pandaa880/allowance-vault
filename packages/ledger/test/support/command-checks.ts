@@ -220,6 +220,9 @@ const LIFECYCLE: ReadonlySet<string> = new Set([
   'fx_hold fx_hold_expired failed',
   'payout_unknown partner_paid paid',
   'payout_unknown partner_failed failed',
+  'reserved ended_on_chain failed',
+  'fx_hold ended_on_chain failed',
+  'payout_unknown ended_on_chain failed',
   // The unverified receipt upgraded by a signed webhook.
   'paid partner_paid paid',
   'paid reconciled settled',

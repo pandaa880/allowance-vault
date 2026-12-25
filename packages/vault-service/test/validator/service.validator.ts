@@ -1,16 +1,30 @@
 // The service against the built program: chain-mode partner, Temporal and Postgres. Local only.
 import * as vault from '@allowance-vault/client';
-import { PgEventStore } from '@allowance-vault/events/chain';
+import { createChainRpc, PgEventStore, sweep } from '@allowance-vault/events/chain';
 import { createPgLedger, createPgLedgerReader, createPgPool } from '@allowance-vault/ledger';
-import { generateWebhookSecret, MockPartnerClient } from '@allowance-vault/mock-partner';
 import {
+  createMockPartner,
+  generateWebhookSecret,
+  MockPartnerClient,
+} from '@allowance-vault/mock-partner';
+import {
+  CHAIN_SCOPE_PATTERN,
   chainScope,
   createPayoutWorker,
   declineSignal,
   ledgerClaimId,
   payoutWorkflowId,
 } from '@allowance-vault/payout-workflow';
-import type { Address } from '@solana/kit';
+import {
+  createChainFacts,
+  createTemporalReversalStarter,
+  DEFAULT_CHAIN_SAFETY_MARGIN_MS,
+  parseStatement,
+  reconcileAndAct,
+  type StatementSource,
+} from '@allowance-vault/reconciliation';
+import { createSolanaRpc, type Address } from '@solana/kit';
+import { randomUUID } from 'node:crypto';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase } from '../../../events/test/support/database.js';
@@ -45,6 +59,13 @@ let partner: Awaited<ReturnType<typeof startPartner>>;
 const webhookSecret = generateWebhookSecret();
 const ports = { partner: 0, webhook: 0 };
 
+/** A restarted partner has a new memory, so the statement is that of every one there was. */
+const statements: StatementSource['statement'][] = [];
+const everyStatement: StatementSource = {
+  statement: async (from, to) =>
+    (await Promise.all(statements.map((statement) => statement(from, to)))).flat(),
+};
+
 async function startPartner(outcome: 'paid' | 'failed') {
   const stop = new AbortController();
   const made = createVaultPartner({
@@ -60,6 +81,10 @@ async function startPartner(outcome: 'paid' | 'failed') {
     intervalMs: 300,
   });
   const running = made.run(stop.signal);
+  statements.push(async (from, to) => {
+    const response = await made.partner.app.request(`/statements?from=${from}&to=${to}`);
+    return parseStatement(await response.text());
+  });
   return {
     payouts: () => made.partner.store.listPayouts(),
     async stop() {
@@ -259,6 +284,104 @@ describe('payouts start from the chain', () => {
     }
     expect(await partner.payouts()).toEqual([]);
     expect(await store.claimEvents(theirs)).toEqual([]);
+  });
+
+  it('reconciles clean against the chain, settles the paid claims, then names a difference', async () => {
+    const store = new PgEventStore(pool);
+    const to = Date.now();
+    const window = { from: to - 3_600_000, to };
+    const reader = {
+      rpc: createChainRpc(createSolanaRpc(world.url)),
+      store,
+      config: {
+        genesisHash: serviceEnv['GENESIS_HASH'] ?? '',
+        mints: new Set([world.mint]),
+      },
+    };
+    await until('a match after the window`s end', async () => {
+      await sweep(reader, main.address);
+      const found = (await store.allowances()).find((a) => a.address === main.address);
+      return found?.trusted === true && found.ageMs !== null && Date.now() - found.ageMs > to;
+    });
+    const source = createChainFacts(store, { attester: world.attester.address, now: Date.now });
+    // Every claim happened before the end, or a clean report would say nothing.
+    const { claims } = await source.facts();
+    expect(claims).toHaveLength(4);
+    for (const claim of claims) {
+      const times = [claim.requestedAt, claim.releasedAt, claim.refundedAt, claim.uncapturedAt];
+      expect(Math.max(...times.map((time) => time ?? 0))).toBeLessThan(to);
+    }
+    const ledgerReader = createPgLedgerReader(pool);
+    const reconciled = (statement: StatementSource) =>
+      reconcileAndAct(
+        {
+          source: statement,
+          reader: ledgerReader,
+          now: () => to + DEFAULT_CHAIN_SAFETY_MARGIN_MS,
+          chain: { source, ledger: ledgerReader },
+          ledgerWriter: ledger(),
+          startReversal: createTemporalReversalStarter(env.client.workflow),
+        },
+        window,
+        { apply: true },
+      );
+
+    const clean = await reconciled(everyStatement);
+
+    expect(clean.report.findings.filter((f) => f.kind !== 'ready_to_settle')).toEqual([]);
+    expect(clean.report.clean).toBe(true);
+    expect(clean.actions).toMatchObject([
+      { type: 'settle', outcome: 'done' },
+      { type: 'settle', outcome: 'done' },
+    ]);
+    const settled = await ledgerReader.claimsByScope({ scopePattern: CHAIN_SCOPE_PATTERN });
+    expect(settled.map((claim) => claim.status.state).toSorted()).toEqual([
+      'failed',
+      'failed',
+      'settled',
+      'settled',
+    ]);
+
+    // A payout the partner alone knows of.
+    const stray = createMockPartner({ mode: 'strong', newPayoutId: () => 'po_stray' });
+    const reference = randomUUID();
+    await stray.app.request('/payouts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': reference },
+      body: JSON.stringify({
+        amount: '5',
+        currency: 'USDC',
+        reference,
+        metadata: { claimId: reference },
+      }),
+    });
+    statements.push(async (from, end) => {
+      const response = await stray.app.request(`/statements?from=${from}&to=${end + 60_000}`);
+      return parseStatement(await response.text()).map((line) => ({ ...line, at: end - 1 }));
+    });
+    const again = await reconciled(everyStatement);
+    expect(again.report.clean).toBe(false);
+    expect(again.report.findings).toMatchObject([
+      { kind: 'missing_in_ledger', claimId: reference, payoutId: 'po_stray' },
+    ]);
+    expect(again.actions).toEqual([]);
+  });
+
+  it('runs the reconciliation command with the chain as the third side', async () => {
+    // Ended before anything here happened: what is checked is that the command reads all three.
+    const to = Date.now() - DEFAULT_CHAIN_SAFETY_MARGIN_MS - 60_000;
+    const child = startScript(
+      '../../../reconciliation/src/main.ts',
+      ['--from', String(to - 1_000), '--to', String(to), '--chain', '--format', 'json'],
+      {
+        DATABASE_URL: serviceEnv['DATABASE_URL'] ?? '',
+        PARTNER_URL: serviceEnv['PARTNER_URL'] ?? '',
+        PARTNER_ATTESTER: world.attester.address,
+      },
+    );
+    await until('the command to end', async () => child.process.exitCode !== null);
+    expect(child.output()).toBe('');
+    expect(child.process.exitCode).toBe(0);
   });
 
   it('stops cleanly when told to', async () => {

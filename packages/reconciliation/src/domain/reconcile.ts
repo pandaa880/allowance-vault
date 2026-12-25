@@ -1,4 +1,6 @@
 import type { ClaimFacts } from '@allowance-vault/ledger';
+import { isAddress } from '@solana/kit';
+import { claimKey } from './claim-key.js';
 import type {
   Finding,
   FindingKind,
@@ -213,12 +215,21 @@ const sortKey = (f: Finding): string =>
     f.statementAmount?.toString() ?? '',
     f.statementCurrency ?? '',
     f.reason ?? '',
+    f.allowance ?? '',
   ]);
 
 /** Drops repeats (a payout line and its reversal can say the same) and fixes the order. */
-function ordered(findings: readonly Finding[]): Finding[] {
+export function ordered(findings: readonly Finding[]): Finding[] {
   const unique = new Map(findings.map((f) => [sortKey(f), f]));
   return [...unique].toSorted(([a], [b]) => compareText(a, b)).map(([, f]) => f);
+}
+
+/** With the claim's address on each finding, if a line names the claim by one. */
+function addressed(findings: readonly Finding[], lines: readonly StatementEntry[]): Finding[] {
+  const claimAddress = lines.find((line) => isAddress(line.reference))?.reference;
+  return claimAddress === undefined
+    ? [...findings]
+    : findings.map((found) => ({ ...found, claimAddress }));
 }
 
 /** Lines of claims the ledger never opened, the lookback's included. */
@@ -227,10 +238,12 @@ function unknownClaimFindings(
   repeated: ReadonlySet<string>,
 ): Finding[] {
   return lines.flatMap((line) => {
+    const claimId = isAddress(line.reference) ? claimKey(line.reference) : line.reference;
     const report = (kind: FindingKind): Finding =>
-      finding(kind, line.reference, line.payoutId, undefined, line);
+      finding(kind, claimId, line.payoutId, undefined, line);
     const missing = report('missing_in_ledger');
-    return repeated.has(repeatKey(line)) ? [missing, report('duplicate_line')] : [missing];
+    const found = repeated.has(repeatKey(line)) ? [missing, report('duplicate_line')] : [missing];
+    return addressed(found, [line]);
   });
 }
 
@@ -261,14 +274,13 @@ export function reconcile(
     .filter((line) => line.at < window.to)
     .toSorted((a, b) => compareText(lineKey(a), lineKey(b)));
   const repeated = repeatedKeys(sorted);
-  // Claim ids are uuids, which the ledger returns in lower case.
-  const unmatched = Map.groupBy(sorted, (line) => line.reference.toLowerCase());
+  const unmatched = Map.groupBy(sorted, (line) => claimKey(line.reference));
   const findings: Finding[] = [];
   const matched: ClaimFacts[] = [];
   for (const claim of claims) {
     const own = unmatched.get(claim.record.claimId) ?? [];
     unmatched.delete(claim.record.claimId);
-    const found = claimFindings(claim, own, repeated, window);
+    const found = addressed(claimFindings(claim, own, repeated, window), own);
     if (!isReported(claim, own, window)) {
       // With all the claim's other problems: a reversal reported alone would look safe to start.
       if (found.some((f) => ALWAYS_REPORTED.has(f.kind))) findings.push(...found);

@@ -380,7 +380,7 @@ function assertNotReportedPaid(run: Run): void {
  */
 async function returnReserve(
   run: Run,
-  type: 'partner_failed' | 'fx_declined' | 'fx_hold_expired',
+  type: 'partner_failed' | 'fx_declined' | 'fx_hold_expired' | 'ended_on_chain',
   ended = false,
 ): Promise<void> {
   run.update({ phase: 'releasing' });
@@ -400,13 +400,10 @@ async function abandon(run: Run, reason: 'fx_declined' | 'fx_hold_expired'): Pro
 
 /**
  * The claim was rejected, cancelled or expired on chain: nothing was captured, so no INR was or
- * will be paid, whatever the partner last said. A held claim can only leave `fx_hold` as expired.
+ * will be paid, whatever the partner last said.
  */
-async function endOnChain(
-  run: Run,
-  type: 'partner_failed' | 'fx_hold_expired' = 'partner_failed',
-): Promise<PayoutResult> {
-  await returnReserve(run, type, true);
+async function endOnChain(run: Run): Promise<PayoutResult> {
+  await returnReserve(run, 'ended_on_chain', true);
   // A `reconfirm` that was under way still gets its answer.
   await condition(allHandlersFinished);
   return { outcome: 'ended_on_chain', payCalls: run.view().payCalls };
@@ -427,7 +424,7 @@ async function holdForConsent(run: Run, rate: string): Promise<PayoutResult | nu
       `payout ${run.signals.paidId()} signed paid while held, partner says ${answer.kind}`,
     );
   }
-  if (decision.kind === 'ended_on_chain') return endOnChain(run, 'fx_hold_expired');
+  if (decision.kind === 'ended_on_chain') return endOnChain(run);
   if (decision.kind === 'declined') return abandon(run, 'fx_declined');
   if (decision.kind === 'expired') return abandon(run, 'fx_hold_expired');
   await run.reanchor(decision.ratePaisePerUsdc);

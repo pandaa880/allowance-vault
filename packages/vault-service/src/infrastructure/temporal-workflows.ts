@@ -1,5 +1,6 @@
 // The payout workflows, as the consumer sees them.
 import {
+  CHAIN_TASK_QUEUE,
   payoutWorkflow,
   payoutWorkflowId,
   type PayoutTiming,
@@ -12,11 +13,8 @@ import {
 } from '@temporalio/client';
 import type { PayoutWorkflows } from '../application/ports.js';
 
-/**
- * The service's own queue. A worker on the workflow package's default queue may have no chain
- * ports, and would fail a claim on chain for good.
- */
-export const CHAIN_TASK_QUEUE = 'chain-payouts';
+/** The service's own queue, which reconciliation starts reversals on too. */
+export { CHAIN_TASK_QUEUE };
 
 export interface WorkflowsOptions {
   readonly client: WorkflowClient;

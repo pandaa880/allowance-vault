@@ -1,9 +1,13 @@
 // Stored events as the reader keeps them, for the tests that need no chain.
 import * as vault from '@allowance-vault/client';
-import type { ChainEvent, ChainEventBody, EventName } from '@allowance-vault/events/chain';
+import type {
+  ChainEvent,
+  ChainEventBody,
+  ClaimHistory,
+  EventName,
+} from '@allowance-vault/events/chain';
 import { getAddressDecoder, getBase58Decoder, signature, type Address } from '@solana/kit';
 import { randomBytes } from 'node:crypto';
-import type { ClaimHistory } from '../../src/domain/claim-history.js';
 
 export const newAddress = (): Address => getAddressDecoder().decode(randomBytes(32));
 
@@ -51,6 +55,7 @@ export const created = (allowance: Address, cap: bigint, time = START, anchor = 
 export interface ClaimEvents {
   readonly allowance: Address;
   readonly claim: Address;
+  readonly route?: Address;
   readonly number?: bigint;
   readonly amount?: bigint;
   readonly billerHash?: Uint8Array;
@@ -69,7 +74,7 @@ export function requested(at: ClaimEvents): ChainEvent {
     {
       claim,
       number,
-      route: newAddress(),
+      route: at.route ?? newAddress(),
       amount,
       billerHash,
       periodIndex: at.periodIndex ?? 0n,

@@ -151,6 +151,23 @@ const claimTimeRow = z
     holdEndsAtMs: r.hold_ends_at_ms === null ? null : Number(r.hold_ends_at_ms),
   }));
 
+const scopedClaimRow = z
+  .object({
+    claim_id: z.string(),
+    opened_at: integerText,
+    reserve: integerText,
+    reserved_at: integerText.nullable(),
+    returned_at: integerText.nullable(),
+  })
+  .transform((r) => ({
+    claimId: r.claim_id,
+    openedAt: Number(r.opened_at),
+    reserve: BigInt(r.reserve),
+    reservedAt: r.reserved_at === null ? null : Number(r.reserved_at),
+    returnedAt: r.returned_at === null ? null : Number(r.returned_at),
+  }));
+
+export const parseScopedClaimRows = (rows: unknown) => z.array(scopedClaimRow).parse(rows);
 export const parseClockRows = (rows: unknown) => z.tuple([clockRow]).parse(rows)[0];
 export const parseClaimTimeRows = (rows: unknown) => z.array(claimTimeRow).parse(rows);
 

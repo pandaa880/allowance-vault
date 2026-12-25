@@ -346,6 +346,45 @@ describe('the consumer', { timeout: 60_000 }, () => {
     expect(held(w.reports)).toEqual(['released_without_us']);
   });
 
+  it.each([
+    ['ClaimReleased', ['released_without_us']],
+    ['ClaimCancelled', []],
+  ] as const)('starts nothing when a %s is stored between the two reads', async (name, reasons) => {
+    const w = world();
+    const c = await w.claim();
+    let reads = 0;
+    const store = {
+      ...w.deps.store,
+      events: async (allowance: Address) => {
+        const found = await w.deps.store.events(allowance);
+        reads += 1;
+        if (reads === 1) w.events.push(event(w.allowance, name, { claim: c.address }, 200n));
+        return found;
+      },
+    };
+
+    await createConsumer({ ...w.deps, store }).pass();
+
+    expect(held(w.reports)).toEqual(reasons);
+    expect(await w.workflows.state(c.claimId)).toBe('none');
+  });
+
+  it('still reports a release stored after the rules had changed', async () => {
+    const w = world();
+    const c = await w.claim();
+    w.events.push(
+      event(w.allowance, 'RulesTightened', { cap: CAP, time: START, rulesVersion: 2n }),
+    );
+    const consumer = createConsumer(w.deps);
+
+    await consumer.pass();
+    expect(held(w.reports)).toEqual([]);
+    w.events.push(event(w.allowance, 'ClaimReleased', { claim: c.address }, 200n));
+    await consumer.pass();
+
+    expect(held(w.reports)).toEqual(['released_without_us']);
+  });
+
   it('reports a failure once until that claim succeeds again, and none caused by the stop', async () => {
     const w = world();
     await w.claim();

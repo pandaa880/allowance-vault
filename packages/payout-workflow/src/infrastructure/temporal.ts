@@ -23,6 +23,12 @@ import { resolveTiming, type PayoutClaim, type PayoutTiming } from '../domain/pa
 
 export const PAYOUT_TASK_QUEUE = 'payouts';
 
+/**
+ * The queue of claims on chain, served by the vault service. A worker on the default queue may have
+ * no chain ports, and would fail a claim on chain for good.
+ */
+export const CHAIN_TASK_QUEUE = 'chain-payouts';
+
 /** One workflow per claim: Temporal refuses a second start under the same id. */
 export const payoutWorkflowId = (claimId: string): string => `payout-${claimId}`;
 
