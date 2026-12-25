@@ -306,6 +306,35 @@ describe('actions', () => {
     ]);
   });
 
+  it('settles only what was released in the window, with one amount everywhere', async () => {
+    const sides = sidesOf('paid');
+    expect(await actionsOf([sides])).toMatchObject([{ type: 'settle' }]);
+
+    // A chain clock ahead of ours: too late for a finding, and still no agreement.
+    const late = { requestedAt: WINDOW.to + 1_000, releasedAt: WINDOW.to + 2_000 };
+    expect(await actionsOf([onChain(sides, late)])).toEqual([]);
+    expect(await actionsOf([onChain(sides, { ...late, amount: 6n })])).toEqual([]);
+  });
+
+  it('does not settle a claim both others hold in another currency', async () => {
+    const sides = sidesOf('paid');
+    const record = sides.ledger && { ...sides.ledger.record, currency: 'INR' as const };
+    const inInr = {
+      ...inLedger(sides, record ? { record } : {}),
+      lines: sides.lines.map((line) => ({ ...line, currency: 'INR' })),
+    };
+    expect(await actionsOf([inInr])).toEqual([]);
+  });
+
+  it('sees any refund of a claim the chain does not show', () => {
+    const refunds = [
+      { payoutId: 'po_2', bookedAt: WINDOW.to + 10 },
+      { payoutId: 'po_1', bookedAt: 1_500 },
+    ];
+    const unknown = { ...inLedger(sidesOf('reversed'), { refunds }), chain: null };
+    expect(kinds(unknown)).toContain('refund_not_on_chain');
+  });
+
   it('starts a missed reversal whose refund already shows, and only that', async () => {
     const sides = sidesOf('reversed');
     const missed = inLedger(sides, {

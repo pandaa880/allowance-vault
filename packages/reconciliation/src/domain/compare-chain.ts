@@ -28,7 +28,7 @@ export interface ChainComparison {
   readonly findings: readonly Finding[];
   /** Claims of an allowance whose events are not proven: nothing is done about them. */
   readonly unproven: ReadonlySet<string>;
-  /** Claims the chain shows released, and neither failed nor refunded: these may settle. */
+  /** Claims released before the window's end, with one amount on all three sides. */
   readonly settleable: ReadonlySet<string>;
 }
 
@@ -110,6 +110,18 @@ function amountMismatch({ chain, ledger, lines }: Sides, window: ReportWindow): 
   return inLedger || lines.some((line) => line.amount !== chain.amount);
 }
 
+/** Settling is final, so it asks for agreement itself: no finding is not enough. */
+function allAgree({ chain, ledger, lines }: Sides, window: ReportWindow): boolean {
+  if (chain === undefined || ledger === undefined || lines.length === 0) return false;
+  if (!['released', 'confirmed'].includes(chainStateOf(chain))) return false;
+  return (
+    before(releasedAt(chain), window) &&
+    [ledger.record, ...lines].every(
+      ({ amount, currency }) => amount === chain.amount && currency === 'USDC',
+    )
+  );
+}
+
 type Check = (sides: Sides, window: ReportWindow) => boolean;
 
 /** The findings for a claim the chain shows as ours. */
@@ -162,7 +174,10 @@ const UNKNOWN_CHECKS: ReadonlyArray<readonly [ChainFindingKind, Check]> = [
       before(paidAt(ledger), window) ||
       ((ledger?.reserve ?? 0n) > 0n && before(ledger?.reservedAt, window)),
   ],
-  ['refund_not_on_chain', ({ ledger }, window) => before(ledger?.refunds[0]?.bookedAt, window)],
+  [
+    'refund_not_on_chain',
+    ({ ledger }, window) => ledger?.refunds.some((r) => before(r.bookedAt, window)) ?? false,
+  ],
 ];
 
 function claimFinding(kind: ChainFindingKind, sides: Sides): Finding {
@@ -232,9 +247,7 @@ export function compareChain({
     findings.push(...run(sides.chain ? CHECKS : UNKNOWN_CHECKS, sides, window));
   }
   const settleable = new Set(
-    chain.claims
-      .filter((claim) => ['released', 'confirmed'].includes(chainStateOf(claim)))
-      .map((claim) => claim.claimId),
+    [...chainById.keys()].filter((claimId) => allAgree(sidesOf(claimId), window)),
   );
   return { findings, unproven, settleable };
 }
