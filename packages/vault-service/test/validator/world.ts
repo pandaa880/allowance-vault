@@ -80,12 +80,13 @@ export function startScript(
   script: string,
   args: ReadonlyArray<string>,
   env: Record<string, string>,
+  stdout: 'ignore' | 'pipe' = 'ignore',
 ): Child {
   const path = fileURLToPath(new URL(script, import.meta.url));
   const flags = ['--experimental-transform-types', '--disable-warning=ExperimentalWarning'];
   const child = spawn(process.execPath, [...flags, '--import', loader, path, ...args], {
     env: { PATH: process.env['PATH'] ?? '', ...env },
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', stdout, 'pipe'],
   });
   let written = '';
   child.stderr?.on('data', (chunk: Buffer) => (written += chunk.toString()));
