@@ -87,11 +87,26 @@ it.
 
 ## The client
 
-`@allowance-vault/client` turns a list of instructions into a finalized answer. `prepare` sets the
-compute limit, a capped priority fee and the blockhash; you sign; `land` records the transaction
-and sends the same bytes until it is `landed`, `failed`, `rejected`, `expired` or `unknown`. On
-`unknown` do not sign a new transaction: call `resume` with the stored record. The record store is
-yours to supply; `@allowance-vault/client/testing` has an in-memory one for tests.
+`@allowance-vault/client` turns a list of instructions into a finalized answer (ADR 0017).
+
+1. `prepare` sets the compute limit, a capped priority fee and the blockhash, and returns the
+   `blockhashSlot` it was read at. Pass no compute budget instructions of your own.
+2. You sign.
+3. `land({ transaction, blockhashSlot }, store, rpc, clock)` records the transaction and sends the
+   same bytes until it is `landed`, `failed`, `rejected`, `expired` or `unknown`.
+4. `resume(record, store, rpc, clock)` follows a stored record after a crash or an `unknown`. It
+   throws `RecordClosedError`, sending nothing, if the transaction was rejected.
+
+The store is yours to supply. Besides `save`, it closes a record as rejected or marks it resumed,
+and those two must be atomic and durable. `@allowance-vault/client/testing` has an in-memory one for
+tests.
+
+- On `unknown`, do not sign a new transaction: resume with the stored record.
+- An old record, or `unknown` with reason `history_too_short`, may need another node, one that still
+  holds the history back to the record's `blockhashSlot`.
+- Give `createClusterRpc` the URL of one node, not of a load balancer.
+- Before signing `fund` or `withdraw` again, compare the balances: the program cannot tell a repeat
+  from a new request.
 
 | Command          | Needs                            | What it does                                                                 |
 | ---------------- | -------------------------------- | ---------------------------------------------------------------------------- |

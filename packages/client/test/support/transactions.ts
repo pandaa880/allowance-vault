@@ -14,6 +14,8 @@ import { getComputeUnitLimitInstruction } from '../../src/landing/compute-budget
 import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '../../src/generated/index.js';
 
 export const LAST_VALID = 100n;
+/** The slot the blockhash was read at. */
+export const BLOCKHASH_SLOT = 900n;
 
 /** A really signed transaction; its second instruction is addressed to the vault program. */
 export async function signedTransaction(units = 200_000) {
@@ -41,6 +43,8 @@ export async function signedTransaction(units = 200_000) {
   const transaction = await signTransactionMessageWithSigners(message);
   return {
     transaction,
+    /** What `land` takes. */
+    landing: { transaction, blockhashSlot: BLOCKHASH_SLOT },
     signature: getSignatureFromTransaction(transaction),
     wire: getBase64EncodedWireTransaction(transaction),
   };

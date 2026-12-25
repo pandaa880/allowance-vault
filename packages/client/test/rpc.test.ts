@@ -29,6 +29,15 @@ function node(body: Record<string, unknown>) {
   return { calls, rpc: createClusterRpc(createSolanaRpc('http://node.invalid')) };
 }
 
+const status = {
+  slot: 7,
+  confirmations: null,
+  confirmationStatus: 'finalized',
+  err: null,
+  status: { Ok: null },
+};
+const answer = (value: unknown[]) => ({ result: { context: { slot: 9 }, value } });
+
 describe('the kit adapter', () => {
   it('sends the bytes with no retries of the node and checks them at `confirmed`', async () => {
     const { calls, rpc } = node({ result: SIGNATURE });
@@ -79,30 +88,96 @@ describe('the kit adapter', () => {
     await expect(rpc.sendTransaction(wire)).rejects.toThrow(/behind/i);
   });
 
-  it('looks a signature up with or without history', async () => {
-    const status = {
-      slot: 7,
-      confirmations: null,
-      confirmationStatus: 'finalized',
-      err: null,
-      status: { Ok: null },
-    };
-    const { calls, rpc } = node({ result: { context: { slot: 9 }, value: [status] } });
+  it.each([true, false])('looks a signature up with history: %s', async (searchHistory) => {
+    const { calls, rpc } = node(answer([status]));
+
+    const lookup = await rpc.getSignatureStatus(SIGNATURE, { searchHistory });
+
+    expect(calls[0]?.params).toEqual([[SIGNATURE], { searchTransactionHistory: searchHistory }]);
+    expect(lookup).toEqual({
+      contextSlot: 9n,
+      status: { slot: 7n, confirmationStatus: 'finalized', error: null },
+    });
+  });
+
+  it('keeps the error of a failed transaction', async () => {
+    const err = { InstructionError: [0, { Custom: 6033 }] };
+    const { rpc } = node(answer([{ ...status, err, status: { Err: err } }]));
 
     const lookup = await rpc.getSignatureStatus(SIGNATURE, { searchHistory: true });
 
-    expect(calls[0]?.params).toEqual([[SIGNATURE], { searchTransactionHistory: true }]);
-    expect(lookup).toMatchObject({ status: { confirmationStatus: 'finalized', error: null } });
-    expect(lookup.contextSlot).toBe(9n);
+    expect(
+      decodeTransactionFailure(lookup.status?.error, [ALLOWANCE_VAULT_PROGRAM_ADDRESS]),
+    ).toMatchObject({ name: 'CapExceeded' });
+  });
+
+  it('says `null` for a signature the node has not seen', async () => {
+    const { rpc } = node(answer([null]));
+
+    expect(await rpc.getSignatureStatus(SIGNATURE, { searchHistory: true })).toEqual({
+      contextSlot: 9n,
+      status: null,
+    });
+  });
+
+  it('does not take an empty answer for `not seen`', async () => {
+    const { rpc } = node(answer([]));
+
+    await expect(rpc.getSignatureStatus(SIGNATURE, { searchHistory: true })).rejects.toThrow(
+      /without a status/,
+    );
   });
 
   it('reads the finalized height together with its slot', async () => {
     const { calls, rpc } = node({ result: { absoluteSlot: 1200, blockHeight: 1100 } });
 
-    await rpc.getFinalizedHeight();
-
+    expect(await rpc.getFinalizedHeight()).toEqual({ slot: 1200n, blockHeight: 1100n });
     // kit leaves `finalized` out of the request: it is the node's default.
     expect(calls[0]).toMatchObject({ method: 'getEpochInfo', params: [] });
+  });
+
+  it('reads the oldest block the node holds', async () => {
+    const { calls, rpc } = node({ result: 42 });
+
+    expect(await rpc.getFirstAvailableBlock()).toBe(42n);
+    expect(calls[0]?.method).toBe('getFirstAvailableBlock');
+  });
+
+  it('simulates without checking signatures, on a fresh blockhash', async () => {
+    const { calls, rpc } = node({
+      result: { context: { slot: 9 }, value: { err: null, logs: ['a'], unitsConsumed: 321 } },
+    });
+
+    expect(await rpc.simulate(wire)).toEqual({ unitsConsumed: 321n, error: null, logs: ['a'] });
+    expect(calls[0]).toMatchObject({
+      method: 'simulateTransaction',
+      params: [wire, { replaceRecentBlockhash: true, sigVerify: false, encoding: 'base64' }],
+    });
+  });
+
+  it('reads the recent priority fees of the accounts', async () => {
+    const { calls, rpc } = node({
+      result: [
+        { slot: 1, prioritizationFee: 5 },
+        { slot: 2, prioritizationFee: 8 },
+      ],
+    });
+
+    expect(await rpc.getRecentPriorityFees([ALLOWANCE_VAULT_PROGRAM_ADDRESS])).toEqual([5n, 8n]);
+    expect(calls[0]?.params).toEqual([[ALLOWANCE_VAULT_PROGRAM_ADDRESS]]);
+  });
+
+  it('reads the latest blockhash with the slot it was read at', async () => {
+    const blockhash = '4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM';
+    const { rpc } = node({
+      result: { context: { slot: 77 }, value: { blockhash, lastValidBlockHeight: 55 } },
+    });
+
+    expect(await rpc.getLatestBlockhash()).toEqual({
+      blockhash,
+      lastValidBlockHeight: 55n,
+      contextSlot: 77n,
+    });
   });
 
   it('gives up on a node that never answers', async () => {

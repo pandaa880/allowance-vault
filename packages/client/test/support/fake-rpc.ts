@@ -19,6 +19,7 @@ export class FakeRpc implements LandingRpc {
   onSend: (sendNumber: number) => SendResult = () => ({ kind: 'sent' });
   onStatus: (searchHistory: boolean) => SignatureLookup = () => this.found(null);
   onHeight: () => FinalizedHeight = () => ({ slot: this.slot(), blockHeight: this.height });
+  onFirstBlock: () => bigint = () => 0n;
 
   /** Slots run ahead of block heights, as skipped slots make them do. */
   slot(): bigint {
@@ -44,6 +45,10 @@ export class FakeRpc implements LandingRpc {
 
   async getFinalizedHeight(): Promise<FinalizedHeight> {
     return this.onHeight();
+  }
+
+  async getFirstAvailableBlock(): Promise<bigint> {
+    return this.onFirstBlock();
   }
 }
 

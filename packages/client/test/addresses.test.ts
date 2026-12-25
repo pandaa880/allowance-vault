@@ -51,6 +51,28 @@ describe('program addresses', () => {
     );
   });
 
+  it('derives the program data account under the upgradeable loader', async () => {
+    const [expected] = await getProgramDerivedAddress({
+      programAddress: address('BPFLoaderUpgradeab1e11111111111111111111111'),
+      seeds: [key(ALLOWANCE_VAULT_PROGRAM_ADDRESS)],
+    });
+
+    expect(await addresses.findProgramDataAddress()).toBe(expected);
+  });
+
+  it("derives a wallet's token account from the wallet, the token program and the mint", async () => {
+    const [expected] = await getProgramDerivedAddress({
+      programAddress: address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+      seeds: [
+        key(SENDER),
+        key(address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')),
+        key(ALLOWANCE),
+      ],
+    });
+
+    expect(await addresses.findTokenAccountAddress(SENDER, ALLOWANCE)).toBe(expected);
+  });
+
   it.each([-1, 256, 1.5])('refuses route number %s', async (number) => {
     await expect(addresses.findRouteAddress(ALLOWANCE, number)).rejects.toThrow(/range|whole/);
   });

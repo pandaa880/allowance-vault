@@ -60,3 +60,17 @@ describe('the price per compute unit', () => {
     );
   });
 });
+
+describe('values that would give a bad price', () => {
+  it.each([0n, -1n])('refuses %s simulated units', (units) => {
+    expect(() => computeUnitLimit(units, 20)).toThrow(RangeError);
+  });
+
+  it.each([0, -1, 1.5, 2 ** 32, Number.NaN])('refuses a unit limit of %s', (limit) => {
+    expect(() => unitPrice([1n], limit, 100n)).toThrow(RangeError);
+  });
+
+  it('refuses a negative recent fee', () => {
+    expect(() => unitPrice([5n, -1n], 1000, 100n)).toThrow(RangeError);
+  });
+});

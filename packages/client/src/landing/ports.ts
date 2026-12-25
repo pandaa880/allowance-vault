@@ -6,14 +6,30 @@ export interface LandingRecord {
   readonly signature: Signature;
   readonly wireTransaction: Base64EncodedWireTransaction;
   readonly lastValidBlockHeight: bigint;
+  /** The slot the blockhash was read at: the transaction cannot be in an earlier block. */
+  readonly blockhashSlot: bigint;
 }
 
+/**
+ * Every method must be durable when its promise resolves. `closeAsRejected` and `markResumed`
+ * must also be atomic against each other, across processes: of the two, only the first can win.
+ */
 export interface RecordStore {
   /**
    * Stores the record durably. `already_recorded` means an earlier run stored this signature, so
    * the bytes may have been sent before. Rejects if the record could not be stored.
    */
   save(record: LandingRecord): Promise<'saved' | 'already_recorded'>;
+  /**
+   * Closes the record of a refused transaction, unless it was resumed: `closed` means nobody will
+   * ever send it. Rejects if there is no such record.
+   */
+  closeAsRejected(signature: Signature): Promise<'closed' | 'resumed'>;
+  /**
+   * Takes the record before sending it, unless it was closed: `resumed` means it can no longer be
+   * closed. Resuming again is allowed. Rejects if there is no such record.
+   */
+  markResumed(signature: Signature): Promise<'resumed' | 'closed'>;
 }
 
 export type SendResult =
@@ -48,6 +64,8 @@ export interface LandingRpc {
     signal?: AbortSignal,
   ): Promise<SignatureLookup>;
   getFinalizedHeight(signal?: AbortSignal): Promise<FinalizedHeight>;
+  /** The oldest slot whose block the node still holds. */
+  getFirstAvailableBlock(signal?: AbortSignal): Promise<bigint>;
 }
 
 export interface Simulation {
@@ -61,6 +79,11 @@ export interface BlockhashLifetime {
   readonly lastValidBlockHeight: bigint;
 }
 
+export interface LatestBlockhash extends BlockhashLifetime {
+  /** The slot the node answered from. */
+  readonly contextSlot: bigint;
+}
+
 /** The only calls preparing a transaction makes. */
 export interface PrepareRpc {
   simulate(wire: Base64EncodedWireTransaction, signal?: AbortSignal): Promise<Simulation>;
@@ -68,7 +91,7 @@ export interface PrepareRpc {
     writableAccounts: ReadonlyArray<Address>,
     signal?: AbortSignal,
   ): Promise<ReadonlyArray<bigint>>;
-  getLatestBlockhash(signal?: AbortSignal): Promise<BlockhashLifetime>;
+  getLatestBlockhash(signal?: AbortSignal): Promise<LatestBlockhash>;
 }
 
 export interface Clock {

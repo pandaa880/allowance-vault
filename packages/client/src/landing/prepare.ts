@@ -14,10 +14,17 @@ import {
 } from '@solana/kit';
 import { decodeTransactionFailure, type TransactionFailure } from '../errors.js';
 import {
+  COMPUTE_BUDGET_PROGRAM_ADDRESS,
   getComputeUnitLimitInstruction,
   getComputeUnitPriceInstruction,
 } from './compute-budget.js';
-import { computeUnitLimit, priorityFeeLamports, unitPrice } from './fees.js';
+import {
+  assertFeeCap,
+  assertMargin,
+  computeUnitLimit,
+  priorityFeeLamports,
+  unitPrice,
+} from './fees.js';
 import type { BlockhashLifetime, PrepareRpc } from './ports.js';
 
 const DEFAULT_MARGIN_PERCENT = 20;
@@ -70,6 +77,8 @@ export type PrepareResult =
       readonly computeUnitLimit: number;
       readonly microLamportsPerUnit: bigint;
       readonly priorityFeeLamports: bigint;
+      /** The slot the blockhash was read at; `land` takes it with the signed transaction. */
+      readonly blockhashSlot: bigint;
     }
   | {
       readonly ok: false;
@@ -95,7 +104,19 @@ async function simulate(input: PrepareInput) {
   return { ...simulation, programs };
 }
 
+/** Refuses bad input before the node is asked anything. */
+function checkInput(input: PrepareInput, marginPercent: number): void {
+  assertMargin(marginPercent);
+  assertFeeCap(input.maxPriorityFeeLamports);
+  const budgeted = input.instructions.some(
+    (instruction) => instruction.programAddress === COMPUTE_BUDGET_PROGRAM_ADDRESS,
+  );
+  if (budgeted) throw new Error('`prepare` adds the compute budget instructions: pass none');
+}
+
 export async function prepare(input: PrepareInput): Promise<PrepareResult> {
+  const marginPercent = input.computeUnitMarginPercent ?? DEFAULT_MARGIN_PERCENT;
+  checkInput(input, marginPercent);
   const { error, logs, programs, unitsConsumed } = await simulate(input);
   if (error !== null) {
     return { ok: false, failure: decodeTransactionFailure(error, programs), logs };
@@ -103,18 +124,16 @@ export async function prepare(input: PrepareInput): Promise<PrepareResult> {
   if (unitsConsumed === undefined) {
     throw new Error('the node did not say how many compute units the simulation used');
   }
-  const units = computeUnitLimit(
-    unitsConsumed,
-    input.computeUnitMarginPercent ?? DEFAULT_MARGIN_PERCENT,
-  );
+  const units = computeUnitLimit(unitsConsumed, marginPercent);
   const fees = await input.rpc.getRecentPriorityFees(writableAccounts(input), input.signal);
   const price = unitPrice(fees, units, input.maxPriorityFeeLamports);
-  const lifetime = await input.rpc.getLatestBlockhash(input.signal);
+  const { contextSlot, ...lifetime } = await input.rpc.getLatestBlockhash(input.signal);
   return {
     ok: true,
     message: buildMessage(input, { units, price }, lifetime),
     computeUnitLimit: units,
     microLamportsPerUnit: price,
     priorityFeeLamports: priorityFeeLamports(price, units),
+    blockhashSlot: contextSlot,
   };
 }

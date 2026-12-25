@@ -4,6 +4,7 @@ import {
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED,
   type GetEpochInfoApi,
+  type GetFirstAvailableBlockApi,
   type GetLatestBlockhashApi,
   type GetRecentPrioritizationFeesApi,
   type GetSignatureStatusesApi,
@@ -14,6 +15,7 @@ import {
 import type { LandingRpc, PrepareRpc, SendResult } from './ports.js';
 
 export type ClusterApi = GetEpochInfoApi &
+  GetFirstAvailableBlockApi &
   GetLatestBlockhashApi &
   GetRecentPrioritizationFeesApi &
   GetSignatureStatusesApi &
@@ -40,6 +42,10 @@ function refusal(error: unknown): SendResult {
   return { kind: 'refused', error: error.cause, alreadyProcessed };
 }
 
+/**
+ * `rpc` must reach one node, not a load balancer: `expired` rests on three answers that are only
+ * true together if the same node gave them (ADR 0017).
+ */
 export function createClusterRpc(
   rpc: Rpc<ClusterApi>,
   options: ClusterRpcOptions = DEFAULT_OPTIONS,
@@ -88,6 +94,10 @@ export function createClusterRpc(
       return { slot: absoluteSlot, blockHeight };
     },
 
+    async getFirstAvailableBlock(signal) {
+      return rpc.getFirstAvailableBlock().send(limited(signal));
+    },
+
     async simulate(wire, signal) {
       const { value } = await rpc
         .simulateTransaction(wire, {
@@ -106,10 +116,10 @@ export function createClusterRpc(
     },
 
     async getLatestBlockhash(signal) {
-      const { value } = await rpc
+      const { context, value } = await rpc
         .getLatestBlockhash({ commitment: 'confirmed' })
         .send(limited(signal));
-      return value;
+      return { ...value, contextSlot: context.slot };
     },
   };
 }

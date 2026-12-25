@@ -68,6 +68,8 @@ async function waitUntilFinalizing(url: string, child: ChildProcess): Promise<vo
 
 /** Stops only the process started here. */
 async function stopChild(child: ChildProcess): Promise<void> {
+  // A process that never started has no id, and will never say that it exited.
+  if (child.pid === undefined) return;
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
   child.kill('SIGINT');

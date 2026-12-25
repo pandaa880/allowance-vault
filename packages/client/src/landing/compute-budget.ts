@@ -24,7 +24,15 @@ const instruction = (data: ReadonlyUint8Array): ComputeBudgetInstruction => ({
   data,
 });
 
+/** The codec refuses what is out of range, but not a fraction. */
+export function assertUnitLimit(units: number): void {
+  if (!Number.isInteger(units) || units < 0 || units > 0xffff_ffff) {
+    throw new RangeError('a compute unit limit is a whole number in the u32 range');
+  }
+}
+
 export function getComputeUnitLimitInstruction(units: number): ComputeBudgetInstruction {
+  assertUnitLimit(units);
   const encoder = getStructEncoder([
     ['tag', getU8Encoder()],
     ['units', getU32Encoder()],

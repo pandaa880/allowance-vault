@@ -26,25 +26,33 @@ import { createMint, createTokenAccount, mintTo, transferSol } from './token-ins
 const USDC = 1_000_000n;
 const CAP = 500n * USDC;
 const THRESHOLD = 200n * USDC;
-const FUNDED = 300n * USDC;
+const FUNDED = 600n * USDC;
 const CLAIMED = 120n * USDC;
+/** Above the threshold, so the guardian has to approve it. */
+const GUARDED = 250n * USDC;
+/** Paid straight to the family wallet. */
+const DIRECT = 50n * USDC;
 const WITHDRAWN = 100n * USDC;
-const LEFT = FUNDED - CLAIMED - WITHDRAWN;
+const PAID_OUT = CLAIMED + GUARDED + DIRECT;
+const LEFT = FUNDED - PAID_OUT - WITHDRAWN;
 const SOL = 1_000_000_000n;
 const MAX_PRIORITY_FEE = 10_000n;
 const ALLOWANCE_ID = 7n;
 const program = vault.ALLOWANCE_VAULT_PROGRAM_ADDRESS;
 
 /** Throwaway keys, made for this run only. `relayer` pays every fee. */
-const [authority, relayer, sender, spender, attester, mint, stranger] = await Promise.all([
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-  generateKeyPairSigner(),
-]);
+const [authority, relayer, sender, spender, attester, mint, stranger, guardian] = await Promise.all(
+  [
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+    generateKeyPairSigner(),
+  ],
+);
 
 let validator: LocalValidator;
 let rpc: Rpc<SolanaRpcApi>;
@@ -59,13 +67,14 @@ async function sign(instructions: ReadonlyArray<Instruction>, feePayer: Transact
     maxPriorityFeeLamports: MAX_PRIORITY_FEE,
   });
   if (!prepared.ok) throw new Error(JSON.stringify(prepared.failure));
-  return signTransactionMessageWithSigners(
+  const transaction = await signTransactionMessageWithSigners(
     addSignersToTransactionMessage([feePayer], prepared.message),
   );
+  return { transaction, blockhashSlot: prepared.blockhashSlot };
 }
 
-const land = async (transaction: vault.SignedTransaction) =>
-  vault.land(transaction, store, cluster, vault.systemClock);
+const land = async (signed: vault.SignedForLanding) =>
+  vault.land(signed, store, cluster, vault.systemClock);
 
 async function send(...instructions: Instruction[]): Promise<void> {
   const outcome = await land(await sign(instructions, relayer));
@@ -89,7 +98,10 @@ async function addresses() {
     allowance,
     vaultAccount: await vault.findVaultAddress(allowance),
     route: await vault.findRouteAddress(allowance, 0),
+    walletRoute: await vault.findRouteAddress(allowance, 1),
     claim: await vault.findClaimAddress(allowance, 0n),
+    guardedClaim: await vault.findClaimAddress(allowance, 1n),
+    familyAccount: await vault.findTokenAccountAddress(spender.address, mint.address),
     eventAuthority: await vault.findEventAuthorityAddress(),
     partnerAccount: await vault.findTokenAccountAddress(attester.address, mint.address),
     senderAccount: await vault.findTokenAccountAddress(sender.address, mint.address),
@@ -97,21 +109,40 @@ async function addresses() {
 }
 let at: Awaited<ReturnType<typeof addresses>>;
 
-async function requestClaim(number: bigint, amount: bigint) {
+const BILLER_HASH = new Uint8Array(32).fill(9);
+
+async function requestClaim(
+  number: bigint,
+  amount: bigint,
+  { route, destination } = { route: at.route, destination: at.partnerAccount },
+) {
   return vault.getRequestClaimInstructionAsync({
     requester: spender,
     allowance: at.allowance,
-    route: at.route,
+    route,
     claim: await vault.findClaimAddress(at.allowance, number),
     mint: mint.address,
-    destination: at.partnerAccount,
+    destination,
     eventAuthority: at.eventAuthority,
     program,
     number,
     amount,
-    billerHash: new Uint8Array(32).fill(9),
+    billerHash: BILLER_HASH,
   });
 }
+
+const capture = (claim: Address, amount: bigint) =>
+  vault.getCaptureClaimInstructionAsync({
+    attester,
+    allowance: at.allowance,
+    route: at.route,
+    claim,
+    mint: mint.address,
+    destination: at.partnerAccount,
+    eventAuthority: at.eventAuthority,
+    program,
+    amount,
+  });
 
 async function withdraw(amount: bigint) {
   return vault.getWithdrawInstructionAsync({
@@ -151,73 +182,86 @@ afterAll(async () => {
   await validator?.stop();
 });
 
-describe('the client on a local validator', () => {
-  it('sets up a mint and the token accounts', async () => {
-    neverSent = await sign([transferSol(relayer, stranger.address, SOL)], relayer);
-    const rent = await rpc.getMinimumBalanceForRentExemption(82n).send();
-    await send(...createMint(relayer, mint, rent));
-    await send(
-      await createTokenAccount(relayer, sender.address, mint.address),
-      await createTokenAccount(relayer, attester.address, mint.address),
-      mintTo(relayer, mint.address, at.senderAccount, FUNDED),
-    );
+async function createConfig(): Promise<void> {
+  const config = await vault.findConfigAddress();
+  const existing = await rpc.getAccountInfo(config, { encoding: 'base64' }).send();
+  if (existing.value !== null) return;
+  await send(
+    await vault.getCreateConfigInstructionAsync({
+      authority,
+      config,
+      programData: await vault.findProgramDataAddress(),
+      eventAuthority: at.eventAuthority,
+      program,
+      pauseAuthority: authority.address,
+    }),
+  );
+}
 
-    expect(await tokens(sender.address)).toBe(FUNDED);
+const createAllowance = () =>
+  vault.getCreateAllowanceInstructionAsync({
+    sender,
+    mint: mint.address,
+    allowance: at.allowance,
+    eventAuthority: at.eventAuthority,
+    program,
+    id: ALLOWANCE_ID,
+    spender: spender.address,
+    guardian: guardian.address,
+    withdrawalWallet: sender.address,
+    cap: CAP,
+    threshold: THRESHOLD,
+    periodAnchor: BigInt(Math.floor(Date.now() / 1000) - 3600),
+    periodLength: BigInt(30 * 24 * 60 * 60),
+    rentLamports: SOL / 10n,
   });
 
-  it('creates the config, which only the upgrade authority can', async () => {
-    const config = await vault.findConfigAddress();
-    const existing = await rpc.getAccountInfo(config, { encoding: 'base64' }).send();
-    if (existing.value === null) {
-      await send(
-        await vault.getCreateConfigInstructionAsync({
-          authority,
-          config,
-          programData: await vault.findProgramDataAddress(),
-          eventAuthority: at.eventAuthority,
-          program,
-          pauseAuthority: authority.address,
-        }),
-      );
-    }
+const addRoute = (
+  route: Address,
+  destination: Address,
+  kind: vault.RouteKind,
+  routeAttester: Address | null,
+) =>
+  vault.getAddInitialRouteInstructionAsync({
+    sender,
+    allowance: at.allowance,
+    destination,
+    route,
+    eventAuthority: at.eventAuthority,
+    program,
+    args: { kind, attester: routeAttester },
+  });
 
-    const created = await vault.fetchConfig(rpc, config);
+describe('the client on a local validator', () => {
+  it('sets up a mint, the token accounts and the config', async () => {
+    neverSent = await sign([transferSol(relayer, stranger.address, SOL)], relayer);
+    const mintAndTokens = async () => {
+      const rent = await rpc.getMinimumBalanceForRentExemption(82n).send();
+      await send(...createMint(relayer, mint, rent));
+      await send(
+        await createTokenAccount(relayer, sender.address, mint.address),
+        await createTokenAccount(relayer, attester.address, mint.address),
+        await createTokenAccount(relayer, spender.address, mint.address),
+        mintTo(relayer, mint.address, at.senderAccount, FUNDED),
+      );
+    };
+    // The config only the upgrade authority can create; it does not depend on the mint.
+    await Promise.all([mintAndTokens(), createConfig()]);
+
+    expect(await tokens(sender.address)).toBe(FUNDED);
+    const created = await vault.fetchConfig(rpc, await vault.findConfigAddress());
     expect(created.data.pauseAuthority).toBe(authority.address);
   });
 
-  it('creates an allowance with a partner route', async () => {
+  it('creates an allowance with a partner route and a wallet route', async () => {
     await send(
-      await vault.getCreateAllowanceInstructionAsync({
-        sender,
-        mint: mint.address,
-        allowance: at.allowance,
-        eventAuthority: at.eventAuthority,
-        program,
-        id: ALLOWANCE_ID,
-        spender: spender.address,
-        guardian: null,
-        withdrawalWallet: sender.address,
-        cap: CAP,
-        threshold: THRESHOLD,
-        periodAnchor: BigInt(Math.floor(Date.now() / 1000) - 3600),
-        periodLength: BigInt(30 * 24 * 60 * 60),
-        rentLamports: SOL / 10n,
-      }),
-    );
-    await send(
-      await vault.getAddInitialRouteInstructionAsync({
-        sender,
-        allowance: at.allowance,
-        destination: at.partnerAccount,
-        route: at.route,
-        eventAuthority: at.eventAuthority,
-        program,
-        args: { kind: vault.RouteKind.AdBankWire, attester: attester.address },
-      }),
+      await createAllowance(),
+      await addRoute(at.route, at.partnerAccount, vault.RouteKind.AdBankWire, attester.address),
+      await addRoute(at.walletRoute, at.familyAccount, vault.RouteKind.Wallet, null),
     );
 
     const { data } = await vault.fetchAllowance(rpc, at.allowance);
-    expect(data).toMatchObject({ sender: sender.address, cap: CAP, nextRoute: 1 });
+    expect(data).toMatchObject({ sender: sender.address, cap: CAP, nextRoute: 2 });
     const rentReserve = await vault.findRentReserveAddress(at.allowance);
     expect((await rpc.getBalance(rentReserve).send()).value).toBe(SOL / 10n);
   });
@@ -265,22 +309,7 @@ describe('the client on a local validator', () => {
 
   it('lets the partner capture and confirm it', async () => {
     await send(
-      await vault.getCaptureClaimInstructionAsync({
-        attester,
-        allowance: at.allowance,
-        route: at.route,
-        claim: at.claim,
-        mint: mint.address,
-        destination: at.partnerAccount,
-        eventAuthority: at.eventAuthority,
-        program,
-        amount: CLAIMED,
-      }),
-    );
-    expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - CLAIMED);
-    expect(await tokens(attester.address)).toBe(CLAIMED);
-
-    await send(
+      await capture(at.claim, CLAIMED),
       vault.getConfirmPayoutInstruction({
         attester,
         route: at.route,
@@ -290,14 +319,53 @@ describe('the client on a local validator', () => {
         receiptHash: new Uint8Array(32).fill(4),
       }),
     );
+
+    expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - CLAIMED);
+    expect(await tokens(attester.address)).toBe(CLAIMED);
     const { data } = await vault.fetchClaim(rpc, at.claim);
     expect(data.state).toBe(vault.ClaimState.PartnerConfirmed);
+  });
+
+  it('holds a claim above the threshold until the guardian approves it', async () => {
+    await send(await requestClaim(1n, GUARDED));
+    expect((await vault.fetchClaim(rpc, at.guardedClaim)).data.state).toBe(
+      vault.ClaimState.Requested,
+    );
+
+    await send(
+      await vault.getApproveClaimInstructionAsync({
+        guardian,
+        allowance: at.allowance,
+        route: at.route,
+        claim: at.guardedClaim,
+        mint: mint.address,
+        destination: at.partnerAccount,
+        eventAuthority: at.eventAuthority,
+        program,
+        amount: GUARDED,
+        routeArg: at.route,
+        billerHash: BILLER_HASH,
+      }),
+    );
+    await send(await capture(at.guardedClaim, GUARDED));
+
+    expect(await tokens(attester.address)).toBe(CLAIMED + GUARDED);
+    expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - CLAIMED - GUARDED);
+  });
+
+  it('pays the family wallet at once on the wallet route', async () => {
+    await send(
+      await requestClaim(2n, DIRECT, { route: at.walletRoute, destination: at.familyAccount }),
+    );
+
+    expect(await tokens(spender.address)).toBe(DIRECT);
+    expect(await balanceOf(at.vaultAccount)).toBe(FUNDED - PAID_OUT);
   });
 
   it('withdraws, and is `rejected` when a second withdrawal no longer fits', async () => {
     // Both are signed while the vault still covers them.
     const first = await sign([await withdraw(WITHDRAWN)], relayer);
-    const second = await sign([await withdraw(FUNDED - CLAIMED)], relayer);
+    const second = await sign([await withdraw(FUNDED - PAID_OUT)], relayer);
 
     expect(await land(first)).toMatchObject({ outcome: 'landed' });
     expect(await land(second)).toMatchObject({
@@ -309,19 +377,22 @@ describe('the client on a local validator', () => {
   });
 
   it('calls a transaction with an old blockhash `expired`', async () => {
-    assertIsTransactionWithBlockhashLifetime(neverSent);
-    const { lastValidBlockHeight } = neverSent.lifetimeConstraint;
+    const { transaction, blockhashSlot } = neverSent;
+    assertIsTransactionWithBlockhashLifetime(transaction);
+    const { lastValidBlockHeight } = transaction.lifetimeConstraint;
     const height = async () =>
       (await rpc.getEpochInfo({ commitment: 'finalized' }).send()).blockHeight;
     while ((await height()) <= lastValidBlockHeight) await sleep(1000);
 
     // As after a crash between recording and sending.
     const record = {
-      signature: getSignatureFromTransaction(neverSent),
-      wireTransaction: getBase64EncodedWireTransaction(neverSent),
+      signature: getSignatureFromTransaction(transaction),
+      wireTransaction: getBase64EncodedWireTransaction(transaction),
       lastValidBlockHeight,
+      blockhashSlot,
     };
-    const outcome = await vault.resume(record, cluster, vault.systemClock);
+    await store.save(record);
+    const outcome = await vault.resume(record, store, cluster, vault.systemClock);
 
     expect(outcome).toEqual({ outcome: 'expired', signature: record.signature });
     expect((await rpc.getBalance(stranger.address).send()).value).toBe(0n);

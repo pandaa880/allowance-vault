@@ -10,6 +10,7 @@ import {
 } from '@solana/kit';
 import { describe, expect, it } from 'vitest';
 import { ALLOWANCE_VAULT_PROGRAM_ADDRESS } from '../src/generated/index.js';
+import { getComputeUnitLimitInstruction } from '../src/landing/compute-budget.js';
 import type { PrepareRpc, Simulation } from '../src/landing/ports.js';
 import { prepare } from '../src/landing/prepare.js';
 
@@ -38,6 +39,7 @@ class FakePrepareRpc implements PrepareRpc {
     return {
       blockhash: blockhash('4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM'),
       lastValidBlockHeight: 321n,
+      contextSlot: 654n,
     };
   }
 }
@@ -66,6 +68,7 @@ describe('prepare', () => {
       computeUnitLimit: 12_000,
       microLamportsPerUnit: 5n,
       priorityFeeLamports: 1n,
+      blockhashSlot: 654n,
     });
     expect(result.message.lifetimeConstraint.lastValidBlockHeight).toBe(321n);
     expect(result.message.feePayer).toEqual({ address: feePayer.address });
@@ -109,6 +112,36 @@ describe('prepare', () => {
   it('fails loudly when the node does not say how many units were used', async () => {
     const rpc = new FakePrepareRpc();
     rpc.simulation = { unitsConsumed: undefined, error: null, logs: [] };
+
+    await expect(prepared(rpc, (await generateKeyPairSigner()).address)).rejects.toThrow(/units/);
+  });
+
+  it.each([
+    ['a negative margin', { computeUnitMarginPercent: -1 }],
+    ['a fractional margin', { computeUnitMarginPercent: 2.5 }],
+    ['a negative fee cap', { maxPriorityFeeLamports: -1n }],
+    [
+      'a compute budget instruction of its own',
+      { instructions: [getComputeUnitLimitInstruction(5000)] },
+    ],
+  ])('refuses %s before calling the node', async (_name, change) => {
+    const rpc = new FakePrepareRpc();
+    const feePayer = (await generateKeyPairSigner()).address;
+    const input = {
+      rpc,
+      feePayer,
+      instructions: [instruction],
+      maxPriorityFeeLamports: 1000n,
+      ...change,
+    };
+
+    await expect(prepare(input)).rejects.toThrow(/margin|cap|compute budget/);
+    expect(rpc.calls).toEqual([]);
+  });
+
+  it('refuses a simulation that used no units', async () => {
+    const rpc = new FakePrepareRpc();
+    rpc.simulation = { unitsConsumed: 0n, error: null, logs: [] };
 
     await expect(prepared(rpc, (await generateKeyPairSigner()).address)).rejects.toThrow(/units/);
   });

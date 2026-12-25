@@ -2,7 +2,13 @@
 import type { Signature } from '@solana/kit';
 import { decodeTransactionFailure, type TransactionFailure } from '../errors.js';
 import type { Clock, LandingRecord, LandingRpc, RecordStore, SignatureStatus } from './ports.js';
-import { checkRecord, instructionPrograms, toRecord, type SignedTransaction } from './record.js';
+import {
+  checkRecord,
+  instructionPrograms,
+  RecordClosedError,
+  toRecord,
+  type SignedForLanding,
+} from './record.js';
 
 export type LandingOutcome =
   | { readonly outcome: 'landed'; readonly signature: Signature; readonly slot: bigint }
@@ -20,11 +26,14 @@ export type LandingOutcome =
     }
   /** It can never land, so a new transaction may be signed. */
   | { readonly outcome: 'expired'; readonly signature: Signature }
-  /** It may still land: do not sign a new one, `resume` with the stored record. */
+  /**
+   * It may still land: do not sign a new one, `resume` with the stored record. With
+   * `history_too_short` the node cannot tell, so resume against one that holds more history.
+   */
   | {
       readonly outcome: 'unknown';
       readonly signature: Signature;
-      readonly reason: 'aborted' | 'timed_out';
+      readonly reason: 'aborted' | 'timed_out' | 'history_too_short';
       /** The last failed call to the node, if any. */
       readonly lastError?: unknown;
     };
@@ -42,14 +51,15 @@ export const DEFAULT_LANDING_LIMITS: LandingLimits = { intervalMs: 2000, watchLi
 
 interface Watch {
   readonly record: LandingRecord;
+  readonly store: RecordStore;
   readonly rpc: LandingRpc;
   readonly clock: Clock;
   readonly signal: AbortSignal | undefined;
   readonly limits: LandingLimits;
   /** True only until the first send of a transaction nobody can have sent before. */
   mayReject: boolean;
-  /** Set once the finalized height has passed the last valid one. */
-  blockhashRanOut: boolean;
+  /** Set once the finalized height has passed the last valid one, or a close may have happened. */
+  stopSending: boolean;
   lastError: unknown;
 }
 
@@ -84,15 +94,32 @@ function verdict(watch: Watch, status: SignatureStatus | null): LandingOutcome |
   return { outcome: 'failed', signature, slot, failure: failureOf(watch, error) };
 }
 
+/**
+ * `rejected` needs the record closed, so that no recovery run can send these bytes after the
+ * caller has signed a replacement.
+ */
+async function reject(watch: Watch, error: unknown): Promise<LandingOutcome | undefined> {
+  const { signature } = watch.record;
+  try {
+    if ((await watch.store.closeAsRejected(signature)) !== 'closed') return undefined;
+  } catch (closeError) {
+    // It may be closed all the same, so this run only watches from here on.
+    watch.stopSending = true;
+    watch.lastError = closeError;
+    return undefined;
+  }
+  return { outcome: 'rejected', signature, failure: failureOf(watch, error) };
+}
+
 /** Sends the recorded bytes. Only the very first send can end as `rejected`. */
 async function broadcast(watch: Watch): Promise<LandingOutcome | undefined> {
-  if (watch.blockhashRanOut || watch.signal?.aborted) return undefined;
-  const { wireTransaction, signature } = watch.record;
+  if (watch.stopSending || watch.signal?.aborted) return undefined;
+  const { wireTransaction } = watch.record;
   const mayReject = watch.mayReject;
   watch.mayReject = false;
   const sent = await ask(watch, () => watch.rpc.sendTransaction(wireTransaction, watch.signal));
   if (!mayReject || sent?.value.kind !== 'refused' || sent.value.alreadyProcessed) return undefined;
-  return { outcome: 'rejected', signature, failure: failureOf(watch, sent.value.error) };
+  return reject(watch, sent.value.error);
 }
 
 const lookUp = (watch: Watch, searchHistory: boolean) =>
@@ -101,20 +128,30 @@ const lookUp = (watch: Watch, searchHistory: boolean) =>
   );
 
 /**
- * `expired` needs the finalized height above the last valid one and then, asked afterwards, a
- * lookup with history, answered from a slot at least as new, that finds nothing.
+ * `expired` needs three answers, asked in this order: the finalized height above the last valid
+ * one; a lookup with history, from a slot at least as new, that finds nothing; and history that
+ * reaches back to the slot the blockhash was read at.
  */
 async function checkExpiry(watch: Watch): Promise<LandingOutcome | undefined> {
   const height = await ask(watch, () => watch.rpc.getFinalizedHeight(watch.signal));
   if (height === undefined || height.value.blockHeight <= watch.record.lastValidBlockHeight) {
     return undefined;
   }
-  watch.blockhashRanOut = true;
+  watch.stopSending = true;
   const last = await lookUp(watch, true);
   if (last === undefined) return undefined;
   const { status, contextSlot } = last.value;
   if (status !== null) return verdict(watch, status);
   if (contextSlot < height.value.slot) return undefined;
+  return checkHistory(watch);
+}
+
+/** An empty lookup proves nothing if the node has dropped the blocks it could have been in. */
+async function checkHistory(watch: Watch): Promise<LandingOutcome | undefined> {
+  const oldest = await ask(watch, () => watch.rpc.getFirstAvailableBlock(watch.signal));
+  if (oldest === undefined) return undefined;
+  // Waiting cannot bring history back, so this ends the watch.
+  if (oldest.value > watch.record.blockhashSlot) return giveUp(watch, 'history_too_short');
   return { outcome: 'expired', signature: watch.record.signature };
 }
 
@@ -126,7 +163,9 @@ async function step(watch: Watch): Promise<LandingOutcome | undefined> {
   return verdict(watch, found?.value.status ?? null) ?? (await checkExpiry(watch));
 }
 
-function giveUp(watch: Watch, reason: 'aborted' | 'timed_out'): LandingOutcome {
+type UnknownReason = Extract<LandingOutcome, { outcome: 'unknown' }>['reason'];
+
+function giveUp(watch: Watch, reason: UnknownReason): LandingOutcome {
   const { signature } = watch.record;
   if (watch.lastError === undefined) return { outcome: 'unknown', signature, reason };
   return { outcome: 'unknown', signature, reason, lastError: watch.lastError };
@@ -144,51 +183,69 @@ async function follow(watch: Watch): Promise<LandingOutcome> {
   }
 }
 
-const startWatch = (
-  record: LandingRecord,
-  rpc: LandingRpc,
-  clock: Clock,
-  signal: AbortSignal | undefined,
-  limits: LandingLimits,
-  mayReject: boolean,
-): Watch => ({
-  record,
-  rpc,
-  clock,
-  signal,
-  limits,
-  mayReject,
-  blockhashRanOut: false,
+type WatchSetup = Omit<Watch, 'stopSending' | 'lastError'>;
+
+const startWatch = (setup: WatchSetup): Watch => ({
+  ...setup,
+  stopSending: false,
   lastError: undefined,
 });
 
+function checkLimits({ intervalMs, watchLimitMs }: LandingLimits): void {
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+    throw new RangeError('the landing interval must be a time above zero');
+  }
+  if (!Number.isFinite(watchLimitMs) || watchLimitMs < 0) {
+    throw new RangeError('the watch limit must be a time of zero or more');
+  }
+}
+
+/** Takes a stored record for sending. Rejects, with nothing sent, if it is closed. */
+async function take(store: RecordStore, { signature }: LandingRecord): Promise<void> {
+  if ((await store.markResumed(signature)) === 'closed') {
+    throw new RecordClosedError(`${signature} was rejected: its record is closed`);
+  }
+}
+
 /**
  * Records the transaction, then sends it until there is an answer. Rejects, with nothing sent, if
- * the transaction is not fully signed or the record cannot be stored.
+ * the transaction cannot be landed, the record cannot be stored, or the record is closed.
  */
 export async function land(
-  transaction: SignedTransaction,
+  signed: SignedForLanding,
   store: RecordStore,
   rpc: LandingRpc,
   clock: Clock,
   signal?: AbortSignal,
   limits: LandingLimits = DEFAULT_LANDING_LIMITS,
 ): Promise<LandingOutcome> {
-  const record = toRecord(transaction);
-  const saved = await store.save(record);
-  return follow(startWatch(record, rpc, clock, signal, limits, saved === 'saved'));
+  checkLimits(limits);
+  const record = toRecord(signed);
+  const mayReject = (await store.save(record)) === 'saved';
+  // Recorded by an earlier run: from here on this is a recovery.
+  if (!mayReject) await take(store, record);
+  return follow(startWatch({ record, store, rpc, clock, signal, limits, mayReject }));
 }
 
-/** Follows a stored record. It may have been sent before, so it is never `rejected`. */
+/**
+ * Follows a stored record, after marking it so that it can no longer be closed. It may have been
+ * sent before, so it is never `rejected`.
+ */
 export async function resume(
   stored: LandingRecord,
+  store: RecordStore,
   rpc: LandingRpc,
   clock: Clock,
   signal?: AbortSignal,
   limits: LandingLimits = DEFAULT_LANDING_LIMITS,
 ): Promise<ResumeOutcome> {
+  checkLimits(limits);
   const record = checkRecord(stored);
-  const outcome = await follow(startWatch(record, rpc, clock, signal, limits, false));
+  await take(store, record);
+  const mayReject = false;
+  const outcome = await follow(
+    startWatch({ record, store, rpc, clock, signal, limits, mayReject }),
+  );
   if (outcome.outcome === 'rejected') throw new Error('unreachable: resume cannot reject');
   return outcome;
 }

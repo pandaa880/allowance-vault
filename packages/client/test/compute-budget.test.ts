@@ -25,5 +25,6 @@ describe('compute budget instructions', () => {
   it('refuses values that do not fit', () => {
     expect(() => getComputeUnitLimitInstruction(2 ** 32)).toThrow(/range/);
     expect(() => getComputeUnitPriceInstruction(2n ** 64n)).toThrow(/range/);
+    expect(() => getComputeUnitLimitInstruction(1.5)).toThrow(RangeError);
   });
 });

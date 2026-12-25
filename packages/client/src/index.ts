@@ -23,5 +23,10 @@ export {
   type PrepareInput,
   type PrepareResult,
 } from './landing/prepare.js';
-export { RecordMismatchError, type SignedTransaction } from './landing/record.js';
+export {
+  RecordClosedError,
+  RecordMismatchError,
+  type SignedForLanding,
+  type SignedTransaction,
+} from './landing/record.js';
 export { createClusterRpc, type ClusterApi, type ClusterRpcOptions } from './landing/rpc.js';
