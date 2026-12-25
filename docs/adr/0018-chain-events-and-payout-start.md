@@ -55,9 +55,10 @@ Until now a fake source started payouts. From slice 3 an approved claim on chain
 | `reversed` | `Released`, `PartnerConfirmed`                | `refund_claim`                   |
 
 - **A timeout or a crash needs no special path.** The partner looks at the claim again. Sending a step twice is safe, because the program accepts each step once. So the landing record may live in memory here; a lost one costs a fee, never money.
-- **Only the partner's key can capture,** so `Released` means that the partner itself has the USDC. If it is `Released` and the partner has no payout for it, the partner has lost its memory and may already have paid: it refuses, and a person decides.
+- **Only the partner's key can capture,** so `Released` means that the partner itself has the USDC. If it is `Released` and the partner has no payout for it, the partner has lost its memory and may already have paid: it refuses, and a person decides. This needs one partner process on one node; a real partner would keep its payouts in a database.
 - **A pay call for a claim that is over, or past its expiry,** gives a payout saved as `failed`: nothing was taken and nothing will be.
-- **A reversal after the claim account was closed** cannot use `refund_claim`. The partner reports it, and the USDC goes back as ordinary funding (ADR 0016).
+- **A reversal after the claim account was closed** cannot use `refund_claim`. The partner reports it. A person first checks on chain whether an earlier refund landed; if not, the USDC goes back as ordinary funding (ADR 0016).
+- **A claim account that is missing** gets "not yet": it can mean that the partner's node is behind. If the claim was closed before the first pay call, our workflow learns it from the chain's events and ends the payout itself.
 - **One payout per claim address, whatever key or mode is used.** A `failed` one is not tried again.
 - **Biller hash:** `sha256("allowance-vault:biller:v1" + 0x00 + salt + details)`, with a random 32-byte salt per claim and the details as UTF-8. The salt has a fixed length, so no two pairs give the same input.
 - **Payee details are personal data.** They go from our database to the partner in the pay call. They are never on chain, in a log, in an error, or in the workflow's history.

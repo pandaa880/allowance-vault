@@ -20,6 +20,10 @@ const DEFAULT_INTERVAL_MS = 1_000;
 const DEFAULT_MAX_WAIT_MS = 60_000;
 const DEFAULT_MAX_PRIORITY_FEE_LAMPORTS = 10_000n;
 
+/**
+ * One partner process on one node. Its payouts live in memory, so a second process, or a restart on
+ * a node that is behind, could accept a claim again that was already paid.
+ */
 export interface ChainModeConfig {
   /** `createClusterRpc` from the client package. */
   readonly rpc: LandingRpc & PrepareRpc;

@@ -17,7 +17,17 @@ import {
 } from '@solana/kit';
 import type { FinalizedAccounts } from '../../src/application/ports.js';
 import type { RawAccount } from '../../src/domain/vault-accounts.js';
-import { AMOUNT, claimAccounts, DETAILS, NOW_SECONDS, owned, SALT } from './claims.js';
+import {
+  AMOUNT,
+  attester,
+  claimAccounts,
+  DETAILS,
+  NOW_SECONDS,
+  owned,
+  SALT,
+  SETTLEMENT,
+  tokenAccount,
+} from './claims.js';
 
 export type Action = 'capture' | 'confirm' | 'fail' | 'refund';
 type Level = 'processed' | 'confirmed' | 'finalized';
@@ -76,6 +86,9 @@ export class FakeChain {
   /** The node takes the transaction, and its answer is lost. */
   loseSendAnswers = false;
   readonly failingReads = new Set<Address>();
+  settlement: RawAccount | null = tokenAccount(attester.address);
+  /** The oldest slot each read of accounts asked for. */
+  readonly minSlots: (bigint | undefined)[] = [];
 
   private held: Sent[] = [];
   private readonly landed = new Map<Signature, { slot: bigint; level: Level }>();
@@ -206,6 +219,7 @@ export class FakeChain {
 
   readonly accounts: FinalizedAccounts = {
     read: async (addresses, { minContextSlot }) => {
+      this.minSlots.push(minContextSlot);
       if (addresses.some((address) => this.failingReads.has(address))) {
         throw new Error('the node gave no answer');
       }
@@ -218,6 +232,7 @@ export class FakeChain {
   };
 
   private async account(address: Address): Promise<RawAccount | null> {
+    if (address === SETTLEMENT) return this.settlement;
     const held = this.claims.get(address);
     if (held !== undefined) {
       if (held.closed) return null;

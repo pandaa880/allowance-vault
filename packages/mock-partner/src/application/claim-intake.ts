@@ -98,13 +98,15 @@ async function accept(
   request: ClaimRequest,
   requestHash: string,
 ): Promise<ClaimAnswer> {
-  const redeemed = await deps.quotes.redeem(request);
-  if (!redeemed.ok) return redeemed;
+  // Before the quote: "quote expired" would tell the caller that nothing was taken, and only the
+  // claim can show that.
   const { verdict, slot } = await deps.gate.check(request);
   if (verdict.kind === 'refused') {
     return refusal(422, 'validation_error', `claim refused: ${verdict.reason}`);
   }
   if (verdict.kind === 'not_yet') return notYet();
+  const redeemed = await deps.quotes.redeem(request);
+  if (!redeemed.ok) return redeemed;
   const quote = redeemed.value;
   const status = verdict.kind === 'ended' ? 'failed' : 'pending';
   const payout = newPayout(deps, request, status, quote);

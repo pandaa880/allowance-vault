@@ -29,8 +29,13 @@ const payeeSchema = z.strictObject({
   details: z
     .string()
     .min(1)
+    .max(500)
     .refine((text) => text.isWellFormed(), 'details must be valid text'),
-  saltHex: z.string().regex(/^[0-9a-fA-F]{64}$/, 'saltHex must be 32 bytes in hex'),
+  // One spelling, so that a repeat in the other case is still the same request.
+  saltHex: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'saltHex must be 32 bytes in hex')
+    .toLowerCase(),
 });
 
 export const payoutMetadataSchema = z.looseObject({

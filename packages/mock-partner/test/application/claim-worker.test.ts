@@ -7,8 +7,8 @@ import { createRecordingFetch } from '../support/webhook.js';
 const { ClaimState } = vault;
 const SECRET = `whsec_${btoa('a-test-secret-of-32-bytes-length')}`;
 
-async function accepted(config: Parameters<typeof startChainPartner>[0] = {}) {
-  const test = await startChainPartner(config);
+async function accepted(...options: Parameters<typeof startChainPartner>) {
+  const test = await startChainPartner(...options);
   const claim = await test.chain.addClaim();
   const payout = await test.accept(claim);
   return { ...test, claim, payout };
@@ -59,6 +59,33 @@ describe('claim worker', () => {
 
     expect(test.chain.count('capture')).toBe(1);
     expect(test.chain.claim(test.claim).state).toBe(ClaimState.PartnerConfirmed);
+  });
+
+  it('waits, then looks again, when a send has no answer in time', async () => {
+    const test = await accepted();
+    test.chain.holdSends = true;
+    await test.worker.tick();
+    expect(test.errors).toEqual([test.payout.id]);
+    test.chain.holdSends = false;
+    test.chain.deliver();
+
+    await test.worker.tick();
+    expect(await test.status(test.claim)).toBe('pending');
+    test.clock.advance(1000);
+    await test.worker.tick();
+
+    expect(await test.status(test.claim)).toBe('paid');
+    expect(test.chain.sent).toHaveLength(1);
+  });
+
+  it('never reads the claim from before its own last step', async () => {
+    const test = await accepted();
+    await test.worker.tick();
+    const landedAt = test.chain.slot;
+
+    await test.worker.tick();
+
+    expect(test.chain.minSlots.at(-1)).toBe(landedAt);
   });
 
   it('runs one step at a time per payout', async () => {
@@ -170,7 +197,7 @@ describe('claim worker', () => {
     expect(test.chain.count('refund')).toBe(1);
   });
 
-  it('says so when a reversal finds its claim closed', async () => {
+  it('leaves it to a person when a reversal finds its claim closed', async () => {
     const test = await accepted();
     await test.settle();
     test.chain.slot += 1n;
@@ -181,6 +208,23 @@ describe('claim worker', () => {
 
     expect(test.errors).toEqual([test.payout.id]);
     expect(test.chain.count('refund')).toBe(0);
+  });
+
+  it('does not ask for a second refund when the first landed unseen and the claim is gone', async () => {
+    const messages: string[] = [];
+    const test = await accepted({}, (_id, error) => messages.push(String(error)));
+    await test.settle();
+    await test.partner.reversePayout(test.payout.id, 'bank_return');
+    test.chain.holdSends = true;
+    await test.worker.tick();
+    test.chain.holdSends = false;
+    test.chain.deliver();
+    test.chain.claim(test.claim).closed = true;
+
+    await test.settle();
+
+    expect(test.chain.count('refund')).toBe(1);
+    expect(messages.at(-1)).toContain('check on chain whether it was refunded');
   });
 
   it('dates the statement line by the payment, not by the pay call', async () => {

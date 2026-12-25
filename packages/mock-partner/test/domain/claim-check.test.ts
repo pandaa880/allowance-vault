@@ -68,7 +68,8 @@ describe('checkClaim', () => {
     ['no attester', { route: { attester: none() } }, 'foreign_attester'],
     ['a wallet route', { route: { kind: vault.RouteKind.Wallet } }, 'wallet_route'],
     ['a worthless mint', { allowance: { mint: OTHER_MINT } }, 'foreign_mint'],
-    ['an amount one unit off', { claim: { amount: AMOUNT + 1n } }, 'amount_mismatch'],
+    ['an amount one unit more', { claim: { amount: AMOUNT + 1n } }, 'amount_mismatch'],
+    ['an amount one unit less', { claim: { amount: AMOUNT - 1n } }, 'amount_mismatch'],
   ])('refuses %s', async (_attack, fields, reason) => {
     expect(await check(await claimAccounts(fields))).toEqual(refused(reason));
   });
@@ -153,17 +154,21 @@ describe('checkClaim', () => {
     vault.ClaimState.PayoutFailed,
     vault.ClaimState.Refunded,
   ])('refuses a claim in state %i that we have no payout for', async (state) => {
-    expect(await check(await claimAccounts({ claim: { state } }))).toEqual(
-      refused('already_released'),
-    );
+    // Also past its expiry: `ended` would refund a claim we may already have paid.
+    for (const expiresAt of [NOW_SECONDS + 86_400n, NOW_SECONDS, NOW_SECONDS - 1n]) {
+      expect(await check(await claimAccounts({ claim: { state, expiresAt } }))).toEqual(
+        refused('already_released'),
+      );
+    }
   });
 
   it.each([vault.ClaimState.Rejected, vault.ClaimState.Cancelled, vault.ClaimState.Expired])(
     'calls state %i ended',
     async (state) => {
-      const accounts = await claimAccounts({ claim: { state, expiresAt: NOW_SECONDS - 1n } });
-
-      expect(await check(accounts)).toMatchObject({ kind: 'ended' });
+      for (const expiresAt of [NOW_SECONDS + 86_400n, NOW_SECONDS - 1n]) {
+        const accounts = await claimAccounts({ claim: { state, expiresAt } });
+        expect(await check(accounts)).toMatchObject({ kind: 'ended' });
+      }
     },
   );
 

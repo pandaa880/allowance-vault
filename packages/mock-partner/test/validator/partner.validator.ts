@@ -32,7 +32,7 @@ import {
   type MockPartnerHandle,
   type NewPayoutOutcome,
 } from '../../src/index.js';
-import { postPayout, readAs } from '../support/requests.js';
+import { createQuoteId, postPayout, readAs } from '../support/requests.js';
 
 const USDC = 1_000_000n;
 const SOL = 1_000_000_000n;
@@ -187,7 +187,7 @@ function startPartner(outcome: NewPayoutOutcome): MockPartnerHandle {
   });
 }
 
-const payCall = (
+const payCall = async (
   partner: MockPartnerHandle,
   { claim, saltHex }: { claim: Address; saltHex: string },
 ) =>
@@ -198,6 +198,7 @@ const payCall = (
       currency: 'USDC',
       reference: claim,
       metadata: { claimId: claim },
+      quoteId: await createQuoteId(partner.app, { sourceAmount: String(AMOUNT) }),
       payee: { details: DETAILS, saltHex },
     },
     `key-${claim}`,

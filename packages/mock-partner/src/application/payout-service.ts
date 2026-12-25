@@ -149,10 +149,11 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
       onExecute: config.onExecute,
     });
 
-  /** The payee comes with chain mode, and only with it. */
-  function payeeError(request: CreatePayoutRequest): string | undefined {
+  /** Chain mode needs a payee and a quote; the payee comes only with it. */
+  function chainFieldError(request: CreatePayoutRequest): string | undefined {
     if (intake) {
-      return request.payee ? undefined : 'payee is required';
+      if (!request.payee) return 'payee is required';
+      return request.quoteId === undefined ? 'quoteId is required in chain mode' : undefined;
     }
     return request.payee ? 'payee is only accepted in chain mode' : undefined;
   }
@@ -426,12 +427,12 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         };
       }
 
-      const wrongPayee = payeeError(parsed.data);
-      if (wrongPayee !== undefined) {
+      const wrongField = chainFieldError(parsed.data);
+      if (wrongField !== undefined) {
         return {
           kind: 'json_error',
           status: 400,
-          body: makeErrorBody('validation_error', wrongPayee),
+          body: makeErrorBody('validation_error', wrongField),
         };
       }
 

@@ -93,9 +93,12 @@ async function step(
   const next = nextStep(payout.status, claim);
   if (next === 'nothing') {
     progress.settled = isSettled(payout.status, claim);
-    // `refund_claim` needs the account, so this USDC can only go back as ordinary funding.
+    // Either our refund landed unseen, or it can no longer be made. Only a person can tell.
     if (payout.status === 'reversed' && claim === 'closed') {
-      deps.onError(payout.id, new Error('reversed after its claim was closed: return it by hand'));
+      deps.onError(
+        payout.id,
+        new Error('reversed, and its claim is closed: check on chain whether it was refunded'),
+      );
     }
     return;
   }

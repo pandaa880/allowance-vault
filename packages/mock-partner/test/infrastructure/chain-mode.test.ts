@@ -2,10 +2,25 @@ import * as vault from '@allowance-vault/client';
 import { describe, expect, it } from 'vitest';
 import { createMockPartner, MockPartnerClient, serveMockPartner } from '../../src/index.js';
 import { claimBody, payee, startChainPartner } from '../support/chain-partner.js';
-import { AMOUNT, DETAILS, NOW_SECONDS, SALT_HEX, stranger } from '../support/claims.js';
+import {
+  AMOUNT,
+  attester,
+  DETAILS,
+  NOW_SECONDS,
+  OTHER_MINT,
+  owned,
+  SALT_HEX,
+  stranger,
+  tokenAccount,
+} from '../support/claims.js';
 import { createQuoteId, postPayout } from '../support/requests.js';
 
 const { ClaimState } = vault;
+
+const frozen = <T extends { readonly data: Uint8Array }>(account: T): T => ({
+  ...account,
+  data: account.data.with(108, 2),
+});
 
 describe('chain mode over HTTP', () => {
   it('accepts at once as `pending`, with nothing signed', async () => {
@@ -49,6 +64,46 @@ describe('chain mode over HTTP', () => {
     expect(refused.status).toBe(422);
     expect(await test.store.isQuoteConsumed(quoteId)).toBe(false);
     expect((await test.accept(claim, { quoteId })).quoteId).toBe(quoteId);
+  });
+
+  it('does not hide a released claim behind an expired quote', async () => {
+    const test = await startChainPartner();
+    const claim = await test.chain.addClaim();
+    const quoteId = await createQuoteId(test.partner.app, { sourceAmount: String(AMOUNT) });
+    test.chain.nowSeconds = NOW_SECONDS + 3600n;
+    test.chain.setState(claim, ClaimState.Released);
+
+    const response = await test.pay(claim, { quoteId });
+
+    expect(await response.json()).toMatchObject({ error: { code: 'validation_error' } });
+  });
+
+  it.each([
+    ['is missing', null],
+    ['belongs to somebody else', tokenAccount(stranger.address)],
+    ['is of another mint', tokenAccount(attester.address, OTHER_MINT)],
+    ['is frozen', frozen(tokenAccount(attester.address))],
+    ['is not a token account', owned(tokenAccount(attester.address).data)],
+  ])('accepts nothing while the settlement account %s', async (_why, settlement) => {
+    const test = await startChainPartner();
+    const claim = await test.chain.addClaim();
+    test.chain.settlement = settlement;
+
+    expect((await test.pay(claim)).status).toBe(500);
+    expect(test.errors).toEqual(['claim check']);
+    expect(await test.store.listPayouts()).toHaveLength(0);
+  });
+
+  it('takes the salt in either case as one request', async () => {
+    const test = await startChainPartner();
+    const saltHex = 'AB'.repeat(32);
+    const salt = new Uint8Array(32).fill(0xab);
+    const claim = await test.chain.addClaim(0n, { salt });
+
+    const first = await test.pay(claim, { payee: payee(DETAILS, saltHex) });
+    const second = await test.pay(claim, { payee: payee(DETAILS, saltHex.toLowerCase()) });
+
+    expect([first.status, second.status]).toEqual([201, 200]);
   });
 
   it('refuses a quote for another amount', async () => {
@@ -232,6 +287,13 @@ describe('chain mode over HTTP', () => {
     expect(records[0]).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('requires a quote in chain mode', async () => {
+    const test = await startChainPartner();
+    const claim = await test.chain.addClaim();
+
+    expect((await test.pay(claim, { quoteId: undefined })).status).toBe(400);
+  });
+
   it('requires a payee in chain mode and refuses one outside it', async () => {
     const test = await startChainPartner();
     const claim = await test.chain.addClaim();
@@ -247,11 +309,13 @@ describe('chain mode over HTTP', () => {
     const served = await serveMockPartner(test.partner);
     try {
       const client = new MockPartnerClient({ baseUrl: served.baseUrl, timeoutMs: 5000 });
+      const quoteId = await createQuoteId(test.partner.app, { sourceAmount: String(AMOUNT) });
       const submitted = await client.submit({
         idempotencyKey: 'key-1',
         amount: String(AMOUNT),
         currency: 'USDC',
         reference: claim,
+        quoteId,
         payee: payee(),
       });
 
@@ -267,6 +331,7 @@ describe('chain mode over HTTP', () => {
     const body = claimBody(stranger.address, {
       reference: 'claim-1',
       metadata: { claimId: 'claim-1' },
+      quoteId: 'qt_1',
     });
     expect((await postPayout(test.partner.app, body)).status).toBe(422);
     expect((await test.pay(stranger.address)).status).toBe(500);

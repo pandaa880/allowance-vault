@@ -1,6 +1,13 @@
 // Accounts as the chain would hold them, encoded with the generated client.
 import * as vault from '@allowance-vault/client';
-import { address, generateKeyPairSigner, none, some, type Address } from '@solana/kit';
+import {
+  address,
+  generateKeyPairSigner,
+  getAddressEncoder,
+  none,
+  some,
+  type Address,
+} from '@solana/kit';
 import type { RawAccount } from '../../src/domain/vault-accounts.js';
 
 export const DETAILS = 'upi:amma@okbank';
@@ -22,6 +29,14 @@ export const owned = (data: ArrayLike<number>): RawAccount => ({
   owner: vault.ALLOWANCE_VAULT_PROGRAM_ADDRESS,
   data: new Uint8Array(data),
 });
+
+export function tokenAccount(owner: Address, mint: Address = MINT): RawAccount {
+  const data = new Uint8Array(165);
+  data.set(getAddressEncoder().encode(mint), 0);
+  data.set(getAddressEncoder().encode(owner), 32);
+  data[108] = 1;
+  return { owner: vault.TOKEN_PROGRAM_ADDRESS, data };
+}
 
 export function allowanceData(fields: Partial<vault.AllowanceArgs> = {}) {
   return vault.getAllowanceEncoder().encode({

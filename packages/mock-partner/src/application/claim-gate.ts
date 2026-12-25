@@ -1,8 +1,13 @@
 // Reads what a claim check needs, all at finalized commitment.
-import { isAddress } from '@solana/kit';
+import { isAddress, type Address } from '@solana/kit';
 import { checkClaim, type ClaimVerdict, type PartnerChainTerms } from '../domain/claim-check.js';
 import type { CreatePayoutRequest, Payee } from '../domain/payout.js';
-import { decodeClaim, isClosed } from '../domain/vault-accounts.js';
+import {
+  decodeClaim,
+  isClosed,
+  isTokenAccountOf,
+  type RawAccount,
+} from '../domain/vault-accounts.js';
 import type { FinalizedAccounts } from './ports.js';
 
 export interface ClaimGateDeps {
@@ -25,6 +30,17 @@ export interface ClaimGate {
 
 const answer = (verdict: ClaimVerdict, slot = 0n): GateAnswer => ({ verdict, slot });
 
+/** We could capture into an account that is not the attester's, but never refund out of it. */
+function requireSettlement(
+  { terms }: ClaimGateDeps,
+  account: RawAccount | null,
+  mint: Address,
+): void {
+  if (!isTokenAccountOf(account, { mint, owner: terms.attester })) {
+    throw new Error('the settlement account is not a usable account of the attester');
+  }
+}
+
 async function read(deps: ClaimGateDeps, request: ClaimRequest): Promise<GateAnswer> {
   const { reference } = request;
   if (!isAddress(reference)) return answer({ kind: 'refused', reason: 'wrong_accounts' });
@@ -33,11 +49,13 @@ async function read(deps: ClaimGateDeps, request: ClaimRequest): Promise<GateAns
   if (isClosed(found)) return answer({ kind: 'not_yet' });
   const links = decodeClaim(found);
   if (links === undefined) return answer({ kind: 'refused', reason: 'not_our_account' });
-  // All three again, so that they are of one slot.
-  const { slot, accounts } = await deps.accounts.read([reference, links.allowance, links.route], {
-    minContextSlot: first.slot,
-  });
-  const [claim = null, allowance = null, route = null] = accounts;
+  // All again, so that they are of one slot.
+  const { slot, accounts } = await deps.accounts.read(
+    [reference, links.allowance, links.route, deps.terms.settlement],
+    { minContextSlot: first.slot },
+  );
+  const [claim = null, allowance = null, route = null, settlement = null] = accounts;
+  if (isClosed(claim)) return answer({ kind: 'not_yet' });
   const verdict = await checkClaim({
     request,
     accounts: {
@@ -48,6 +66,7 @@ async function read(deps: ClaimGateDeps, request: ClaimRequest): Promise<GateAns
     config: deps.terms,
     nowSeconds: BigInt(Math.floor(deps.now() / 1000)),
   });
+  if (verdict.kind === 'accepted') requireSettlement(deps, settlement, verdict.claim.mint);
   return answer(verdict, slot);
 }
 
