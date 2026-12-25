@@ -14,6 +14,10 @@ export interface ChainAccounts {
 }
 
 export type Difference =
+  /** Not exactly one creation: the start of the history is missing. */
+  | { readonly name: 'creation'; readonly events: number }
+  /** The node no longer lists the transaction we read last. */
+  | { readonly name: 'cursor_lost' }
   | { readonly name: 'rules_version'; readonly chain: bigint; readonly events: bigint }
   | { readonly name: 'tracked_funds'; readonly chain: bigint; readonly events: bigint[] }
   | { readonly name: 'claim_count'; readonly chain: bigint; readonly events: bigint }
@@ -48,6 +52,11 @@ export function openClaimNumbers(events: ReadonlyArray<Seen>, nextClaim: bigint)
     if (!closed.has(number)) open.push(number);
   }
   return open;
+}
+
+function creation(events: ReadonlyArray<Seen>): Difference[] {
+  const count = events.filter(({ body }) => body.name === 'AllowanceCreated').length;
+  return count === 1 ? [] : [{ name: 'creation', events: count }];
 }
 
 function rulesVersion(events: ReadonlyArray<Seen>, chain: bigint): Difference[] {
@@ -118,6 +127,7 @@ export function compareWithChain(
   accounts: ChainAccounts,
 ): Difference[] {
   return [
+    ...creation(events),
     ...rulesVersion(events, accounts.rulesVersion),
     ...trackedFunds(events, accounts.trackedFunds),
     ...claimCount(events, accounts.nextClaim),

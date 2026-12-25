@@ -161,6 +161,46 @@ describe('catching up', () => {
     expect(await sweep(w.deps, w.world.address)).toEqual({ outcome: 'trusted' });
   });
 
+  it('passes a failed transaction that the node cannot return', async () => {
+    const w = await newWorld(db.pool);
+    w.world.create();
+    const failed = w.chain.send([w.world.address], [], { err: 'UnsupportedVersion' });
+    w.node.missing.add(failed.signature);
+    w.world.fund(5n);
+
+    await run(w);
+
+    expect(await storedNames(w)).toEqual(['AllowanceCreated', 'Funded']);
+  });
+
+  it('stops when the node says both that a transaction succeeded and that it failed', async () => {
+    const w = await newWorld(db.pool);
+    const sent = w.world.create();
+    w.node.answer = (call, result) => {
+      if (call.method === 'getTransaction') sent.err = null;
+      else sent.err = 'AccountNotFound';
+      return result;
+    };
+
+    await expect(run(w)).rejects.toThrow(NodeAnswerError);
+
+    expect(await cursorOf(w)).toBeNull();
+  });
+
+  it('ends the trust when another content comes under a key', async () => {
+    const w = await newWorld(db.pool);
+    await history(w);
+    expect(await sweep(w.deps, w.world.address)).toEqual({ outcome: 'trusted' });
+    const newest = w.chain.transactions.at(-1);
+    if (newest === undefined) throw new Error('no history');
+    newest.inner = [{ index: 0, instructions: [w.world.event('Funded')] }];
+
+    const again = catchUp({ ...w.deps, store: forgetful(w.store) }, w.world.address);
+
+    await expect(again).rejects.toThrow(EventConflictError);
+    expect(await trusted(w)).toBe(false);
+  });
+
   it('passes a failed transaction with no events', async () => {
     const w = await newWorld(db.pool);
     w.world.create();

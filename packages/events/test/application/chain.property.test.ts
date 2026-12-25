@@ -47,6 +47,8 @@ const ON_CLAIM: Record<string, [ClaimState[], (v: FakeVault, n: bigint) => unkno
   reject: [[Requested], (v, n) => v.reject(n)],
   cancel: [[Requested, Approved], (v, n) => v.cancel(n)],
   capture: [[Approved], (v, n) => v.trackedFunds >= v.claim(n).amount && v.capture(n)],
+  expire: [[Requested, Approved], (v, n) => v.expire(n)],
+  fail: [[Released], (v, n) => v.fail(n)],
   confirm: [[Released], (v, n) => v.confirm(n)],
   refund: [[Released, PartnerConfirmed, PayoutFailed], (v, n) => v.refund(n)],
   close: [[Rejected, Cancelled, Expired, PartnerConfirmed, Refunded], (v, n) => v.close(n)],
@@ -75,16 +77,18 @@ async function act(v: FakeVault, kind: string, pick: number): Promise<void> {
   } else if (kind === 'fund') v.fund(amount);
   else if (kind === 'withdraw' && v.trackedFunds >= amount) v.withdraw(amount);
   else if (kind === 'tighten') v.change('RulesTightened');
+  else if (kind === 'failed') v.chain.send([v.address], [[v.event('Funded')]], { err: 'Failed' });
   else v.note('LimitsQueued');
 }
 
 const action = fc.record({
   kind: fc.constantFrom(
-    ...'fund withdraw request guarded wallet approve reject cancel capture confirm refund close tighten queue'.split(
+    ...'fund withdraw request guarded wallet approve reject cancel expire capture confirm fail refund close tighten queue failed'.split(
       ' ',
     ),
   ),
   pick: fc.nat(20),
+  sharesSlot: fc.boolean(),
 });
 
 const fault = fc.oneof(
@@ -156,8 +160,15 @@ describe('any history, read in any way', () => {
           const w = await newWorld(db.pool, pageSize);
           w.world.create();
           for (const { actions, read, fault: broken } of steps) {
-            for (const { kind, pick } of actions) await act(w.world, kind, pick);
+            for (const { kind, pick, sharesSlot } of actions) {
+              w.chain.sharesSlot = sharesSlot;
+              await act(w.world, kind, pick);
+            }
+            const before = await trusted(w);
             await readOnce(w, read, broken);
+            // Whatever failed, the history was complete.
+            const lost = before === true && (await trusted(w)) !== true;
+            expect(lost, 'a complete history was distrusted').toBe(false);
           }
           let result = await sweep(w.deps, w.world.address);
           while (result.outcome === 'busy') result = await sweep(w.deps, w.world.address);

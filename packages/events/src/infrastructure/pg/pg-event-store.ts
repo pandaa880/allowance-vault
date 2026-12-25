@@ -63,12 +63,19 @@ async function insert(client: DbClient, event: ChainEvent): Promise<void> {
   }
 }
 
+/** Set when a transaction could not be ended: nothing more may be written on the connection. */
+interface Connection {
+  readonly client: DbClient;
+  unusable: boolean;
+}
+
 async function commit(
-  client: DbClient,
+  connection: Connection,
   allowance: Address,
   through: Cursor,
   events: ReadonlyArray<ChainEvent>,
 ): Promise<void> {
+  const { client } = connection;
   await client.query(chainQueries.begin);
   try {
     for (const event of events) await insert(client, event);
@@ -76,19 +83,31 @@ async function commit(
     await client.query(chainQueries.advanceCursor, cursor);
     await client.query(chainQueries.commit);
   } catch (error) {
-    await client.query(chainQueries.rollback).catch(ignore); // keep the original error
+    // Keep the original error. The server rolls back when the connection is dropped.
+    await client.query(chainQueries.rollback).catch(() => {
+      connection.unusable = true;
+    });
     throw error;
   }
 }
 
-const session = (client: DbClient, allowance: Address): AllowanceSession => ({
-  cursor: async () => (await readAllowance(client, allowance)).cursor,
-  events: () => readEvents(client, allowance),
-  commit: (through, events) => commit(client, allowance, through, events),
-  async setTrusted(trusted) {
-    await client.query(chainQueries.setTrusted, [allowance, trusted]);
-  },
-});
+function session(connection: Connection, allowance: Address): AllowanceSession {
+  const usable = (): DbClient => {
+    if (connection.unusable) throw new Error('the connection is in a transaction that did not end');
+    return connection.client;
+  };
+  return {
+    cursor: async () => (await readAllowance(usable(), allowance)).cursor,
+    events: async () => readEvents(usable(), allowance),
+    async commit(through, events) {
+      usable();
+      await commit(connection, allowance, through, events);
+    },
+    async setTrusted(trusted) {
+      await usable().query(chainQueries.setTrusted, [allowance, trusted]);
+    },
+  };
+}
 
 export class PgEventStore implements EventStore {
   readonly #pool: DbPool;
@@ -153,6 +172,7 @@ export class PgEventStore implements EventStore {
     const client = await this.#pool.connect();
     client.on('error', ignore);
     const lock = [LOCK_NAMESPACE, allowance];
+    const connection: Connection = { client, unusable: false };
     let locked = false;
     // Until the answer is known the lock may be ours, so the connection must not be used again.
     let broken = true;
@@ -162,7 +182,7 @@ export class PgEventStore implements EventStore {
       broken = false;
       if (!locked) return { busy: true };
       await readAllowance(client, allowance);
-      return { busy: false, value: await work(session(client, allowance)) };
+      return { busy: false, value: await work(session(connection, allowance)) };
     } finally {
       if (locked) {
         // A connection that cannot unlock is dropped, which makes the server release the lock.
@@ -172,7 +192,7 @@ export class PgEventStore implements EventStore {
         );
       }
       client.off('error', ignore);
-      client.release(broken);
+      client.release(broken || connection.unusable);
     }
   }
 }

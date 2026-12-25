@@ -23,6 +23,8 @@ const funded = (slot: bigint, trackedFunds: bigint) => {
   return seen(slot, world.event('Funded').data);
 };
 
+const created = seen(0n, world.event('AllowanceCreated').data);
+
 const accounts = (changes: Partial<ChainAccounts> = {}): ChainAccounts => ({
   nextClaim: 0n,
   rulesVersion: 1n,
@@ -33,11 +35,18 @@ const accounts = (changes: Partial<ChainAccounts> = {}): ChainAccounts => ({
 
 describe('the comparison with the accounts', () => {
   it('finds nothing wrong with a new allowance', () => {
-    expect(compareWithChain([], accounts())).toEqual([]);
+    expect(compareWithChain([created], accounts())).toEqual([]);
+  });
+
+  it('needs exactly one creation, or the start of the history is missing', () => {
+    expect(compareWithChain([], accounts())).toEqual([{ name: 'creation', events: 0 }]);
+    expect(compareWithChain([created, created], accounts())).toEqual([
+      { name: 'creation', events: 2 },
+    ]);
   });
 
   it('accepts any fund value of the newest slot that has one, and no older one', () => {
-    const events = [funded(1n, 10n), funded(2n, 30n), funded(2n, 20n)];
+    const events = [created, funded(1n, 10n), funded(2n, 30n), funded(2n, 20n)];
 
     expect(compareWithChain(events, accounts({ trackedFunds: 30n }))).toEqual([]);
     expect(compareWithChain(events, accounts({ trackedFunds: 20n }))).toEqual([]);
@@ -47,7 +56,7 @@ describe('the comparison with the accounts', () => {
   });
 
   it('names the rules version and the number of claims', () => {
-    expect(compareWithChain([], accounts({ rulesVersion: 2n, nextClaim: 1n }))).toEqual([
+    expect(compareWithChain([created], accounts({ rulesVersion: 2n, nextClaim: 1n }))).toEqual([
       { name: 'rules_version', chain: 2n, events: 1n },
       { name: 'claim_count', chain: 1n, events: 0n },
       { name: 'claim_missing', number: 0n },
@@ -58,6 +67,7 @@ describe('the comparison with the accounts', () => {
     const chain = new FakeChain();
     const own = await FakeVault.open(chain);
     await own.request(3n);
+    own.create();
     const events = chain.transactions.flatMap((tx) =>
       tx.inner.flatMap((group) => group.instructions.map((i) => seen(tx.slot, i.data))),
     );

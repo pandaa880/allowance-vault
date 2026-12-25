@@ -8,7 +8,7 @@ import {
   EventDecodeError,
   NodeAnswerError,
 } from '../domain/errors.js';
-import type { AllowanceSession, Cursor, ReaderDeps } from './ports.js';
+import type { AllowanceSession, Cursor, ListedTransaction, ReaderDeps } from './ports.js';
 
 const PAGE_SIZE = 1_000;
 
@@ -21,9 +21,9 @@ async function listGap(
   allowance: Address,
   from: Cursor | null,
   signal?: AbortSignal,
-): Promise<Cursor[]> {
+): Promise<ListedTransaction[]> {
   const limit = deps.config.pageSize ?? PAGE_SIZE;
-  const gap: Cursor[] = [];
+  const gap: ListedTransaction[] = [];
   const seen = new Set<Signature>();
   let oldest: Cursor | undefined;
   for (;;) {
@@ -46,7 +46,11 @@ async function listGap(
 }
 
 /** A finalized transaction does not vanish, so a list without the cursor is not a full one. */
-function complete(gap: Cursor[], from: Cursor | null, seen: ReadonlySet<Signature>): Cursor[] {
+function complete(
+  gap: ListedTransaction[],
+  from: Cursor | null,
+  seen: ReadonlySet<Signature>,
+): ListedTransaction[] {
   if (from !== null && !seen.has(from.signature)) {
     throw new CursorLostError(`the node no longer lists ${from.signature}`);
   }
@@ -57,15 +61,20 @@ async function store(
   deps: ReaderDeps,
   session: AllowanceSession,
   allowance: Address,
-  listed: Cursor,
+  listed: ListedTransaction,
   signal?: AbortSignal,
 ): Promise<void> {
+  // It has no events, and anyone can send one the node cannot return in a form we know.
+  if (listed.failed) return session.commit(listed, []);
   const transaction = await deps.rpc.getTransaction(listed.signature, signal);
   if (transaction === null) {
     throw new NodeAnswerError(`the node lists ${listed.signature} and cannot return it`);
   }
   if (transaction.slot !== listed.slot) {
     throw new NodeAnswerError(`the node gives two slots for ${listed.signature}`);
+  }
+  if (transaction.failed) {
+    throw new NodeAnswerError(`the node lists ${listed.signature} as successful, then as failed`);
   }
   // Another allowance's events in the same transaction are left to its own cursor.
   const events = decodeEvents(transaction, ALLOWANCE_VAULT_PROGRAM_ADDRESS).filter(
@@ -88,8 +97,17 @@ export async function readFrom(
       await store(deps, session, allowance, listed, signal);
     }
   } catch (error) {
-    if (isBadHistory(error)) await session.setTrusted(false);
+    if (isBadHistory(error)) await distrust(session, error);
     throw error;
+  }
+}
+
+async function distrust(session: AllowanceSession, reason: unknown): Promise<void> {
+  try {
+    await session.setTrusted(false);
+  } catch (error) {
+    const what = 'the allowance could not be marked as not trusted';
+    throw new AggregateError([reason, error], what, { cause: error });
   }
 }
 

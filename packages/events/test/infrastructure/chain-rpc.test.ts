@@ -75,6 +75,43 @@ describe('the kit adapter', () => {
     });
   });
 
+  it('looks for a signature in the whole history, and says if it is finalized', async () => {
+    const { node, rpc, sent } = setup();
+
+    const { status } = await rpc.getSignatureStatus(sent.signature);
+
+    expect(status).toEqual({ slot: sent.slot, finalized: true });
+    expect(node.calls.at(-1)?.params[1]).toEqual({ searchTransactionHistory: true });
+    for (const confirmationStatus of ['confirmed', 'processed', null]) {
+      node.answer = () => ({
+        context: { slot: 9 },
+        value: [{ slot: 1, err: null, confirmationStatus }],
+      });
+      expect((await rpc.getSignatureStatus(sent.signature)).status?.finalized).toBe(false);
+    }
+  });
+
+  it('refuses accounts from before the slot asked for', async () => {
+    const { chain, node, rpc } = setup();
+
+    await rpc.getAccounts([allowance], { minContextSlot: chain.slot });
+
+    expect(node.calls.at(-1)?.params[1]).toMatchObject({ minContextSlot: Number(chain.slot) });
+    await expect(rpc.getAccounts([allowance], { minContextSlot: chain.slot + 1n })).rejects.toThrow(
+      NodeAnswerError,
+    );
+  });
+
+  it('says which listed transactions failed', async () => {
+    const { chain, rpc, sent } = setup();
+    const failed = chain.send([allowance], [], { err: { InstructionError: [0, 'Custom'] } });
+
+    expect(await rpc.getSignatures(allowance, { limit: 5 })).toEqual([
+      { signature: failed.signature, slot: failed.slot, failed: true },
+      { signature: sent.signature, slot: sent.slot, failed: false },
+    ]);
+  });
+
   it('gives `null` only when the node says it has none', async () => {
     const { rpc } = setup();
 
@@ -86,6 +123,7 @@ describe('the kit adapter', () => {
     ['no meta', (r: unknown) => ({ ...record.parse(r), meta: null })],
     ['no inner instructions', inMeta({ innerInstructions: null })],
     ['no error field', inMeta({ err: undefined })],
+    ['an error that is only `false`', inMeta({ err: false })],
     ['no loaded addresses', inMeta({ loadedAddresses: undefined })],
     [
       'a program index past the keys',
