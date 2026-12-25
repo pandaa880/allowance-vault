@@ -9,6 +9,8 @@ const DUE_MS = Number(EXPIRES) * 1000 + 5 * 60_000;
 
 const expired = async (): Promise<ExpireAnswer> => 'expired';
 
+const fail = async () => Promise.reject(new Error('the node is down'));
+
 function setup(
   more: (allowance: ReturnType<typeof newAddress>) => ReturnType<typeof event>[] = () => [],
 ) {
@@ -134,5 +136,30 @@ describe('the expirer', () => {
     await t.expirer.idle();
     await t.pass();
     expect(t.sent).toHaveLength(2);
+  });
+
+  it('reports a failing claim once until it succeeds again, and none caused by the stop', async () => {
+    const t = setup();
+    t.answering(fail);
+    await t.pass();
+    await t.pass();
+    expect(t.reports).toHaveLength(1);
+
+    t.answering(expired);
+    await t.pass();
+    t.answering(fail);
+    await t.pass();
+    expect(t.reports).toHaveLength(2);
+
+    t.answering(expired);
+    await t.pass();
+    const stop = new AbortController();
+    t.answering(async () => {
+      stop.abort();
+      throw new Error('aborted');
+    });
+    await t.expirer.pass(stop.signal);
+    await t.expirer.idle();
+    expect(t.reports).toHaveLength(2);
   });
 });

@@ -12,14 +12,20 @@ import {
 } from '@temporalio/client';
 import type { PayoutWorkflows } from '../application/ports.js';
 
+/**
+ * The service's own queue. A worker on the workflow package's default queue may have no chain
+ * ports, and would fail a claim on chain for good.
+ */
+export const CHAIN_TASK_QUEUE = 'chain-payouts';
+
 export interface WorkflowsOptions {
   readonly client: WorkflowClient;
-  readonly taskQueue: string;
+  readonly taskQueue?: string | undefined;
   readonly timing?: Partial<PayoutTiming> | undefined;
 }
 
 export function createPayoutWorkflows(options: WorkflowsOptions): PayoutWorkflows {
-  const { client, taskQueue, timing } = options;
+  const { client, taskQueue = CHAIN_TASK_QUEUE, timing } = options;
   return {
     async state(claimId) {
       try {

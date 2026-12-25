@@ -2,9 +2,10 @@
 import * as vault from '@allowance-vault/client';
 import { PgEventStore } from '@allowance-vault/events/chain';
 import { createPgLedger, createPgLedgerReader, createPgPool } from '@allowance-vault/ledger';
-import { generateWebhookSecret } from '@allowance-vault/mock-partner';
+import { generateWebhookSecret, MockPartnerClient } from '@allowance-vault/mock-partner';
 import {
   chainScope,
+  createPayoutWorker,
   declineSignal,
   ledgerClaimId,
   payoutWorkflowId,
@@ -70,6 +71,22 @@ async function startPartner(outcome: 'paid' | 'failed') {
 
 const startService = () => startScript('./service-process.ts', [], serviceEnv);
 
+/** A worker without the chain on the default queue, as another process might run one. */
+async function startStranger(): Promise<void> {
+  const worker = await createPayoutWorker({
+    connection: env.nativeConnection,
+    ledger: createPgLedger(pool),
+    partner: new MockPartnerClient({ baseUrl: serviceEnv['PARTNER_URL'] ?? '', timeoutMs: 5_000 }),
+    currentScopeFor: ({ scope }) => scope,
+  });
+  const running = worker.run();
+  stopStranger = async () => {
+    worker.shutdown();
+    await running;
+  };
+}
+let stopStranger = async (): Promise<void> => undefined;
+
 async function entry(...args: string[]): Promise<void> {
   const child = startScript('../../src/main.ts', args, serviceEnv);
   await until('the entry to end', async () => child.process.exitCode !== null);
@@ -130,11 +147,13 @@ beforeAll(async () => {
   await entry('track', main.address);
   await world.waitForAge(oldTransaction);
   partner = await startPartner('paid');
+  await startStranger();
   service = startService();
 }, 180_000);
 
 afterAll(async () => {
   await service?.kill();
+  await stopStranger();
   await partner?.stop();
   await pool?.end();
   await database?.drop();

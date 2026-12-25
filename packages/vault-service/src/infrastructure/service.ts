@@ -15,7 +15,6 @@ import { MockPartnerClient } from '@allowance-vault/mock-partner';
 import {
   createPayoutWorker,
   createWebhookReceiver,
-  PAYOUT_TASK_QUEUE,
   type PayoutTiming,
 } from '@allowance-vault/payout-workflow';
 import { serve, type ServerType } from '@hono/node-server';
@@ -31,11 +30,12 @@ import {
 import { createConsumer } from '../application/consumer.js';
 import { createExpirer } from '../application/expirer.js';
 import { createPassLoop } from '../application/pass-loop.js';
+import { closeAll, runWorker, together, type Part } from '../application/supervise.js';
 import type { Report, ServiceReport } from '../application/ports.js';
 import { createExpireSender } from './expire-sender.js';
 import { PgDetailsStore } from './pg/pg-details-store.js';
 import type { ServiceSettings } from './settings.js';
-import { createPayoutWorkflows } from './temporal-workflows.js';
+import { CHAIN_TASK_QUEUE, createPayoutWorkflows } from './temporal-workflows.js';
 
 const PARTNER_TIMEOUT_MS = 10_000;
 const PASS_EVERY_MS = 10_000;
@@ -54,27 +54,6 @@ export interface VaultService {
 
 type Resources = Array<() => Promise<unknown>>;
 
-/** Runs every part; one that fails stops the others, and its error is the one thrown. */
-async function together(
-  signal: AbortSignal,
-  parts: ReadonlyArray<(signal: AbortSignal) => Promise<void>>,
-): Promise<void> {
-  const failure = new AbortController();
-  const stop = AbortSignal.any([signal, failure.signal]);
-  const errors: unknown[] = [];
-  await Promise.all(
-    parts.map(async (part) => {
-      try {
-        await part(stop);
-      } catch (error) {
-        errors.push(error);
-        failure.abort();
-      }
-    }),
-  );
-  if (errors.length > 0) throw errors[0];
-}
-
 async function listen(
   fetch: Parameters<typeof serve>[0]['fetch'],
   port: number,
@@ -85,13 +64,17 @@ async function listen(
 }
 
 const closeServer = (server: ServerType): Promise<void> =>
-  new Promise((resolve) => server.close(() => resolve()));
+  new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+    // A kept-alive connection with nothing on it would hold the close back.
+    if ('closeIdleConnections' in server) server.closeIdleConnections();
+  });
 
 async function start(
   config: VaultServiceConfig,
   resources: Resources,
-): Promise<ReadonlyArray<(signal: AbortSignal) => Promise<void>>> {
-  const { report, taskQueue = PAYOUT_TASK_QUEUE, timing } = config;
+): Promise<ReadonlyArray<Part>> {
+  const { report, taskQueue = CHAIN_TASK_QUEUE, timing } = config;
   const reportService: Report = report;
   const now = Date.now;
 
@@ -107,17 +90,6 @@ async function start(
   const native = await NativeConnection.connect({ address });
   resources.push(() => native.close());
   const { workflow } = new Client({ connection, namespace: config.temporalNamespace });
-
-  const worker = await createPayoutWorker({
-    connection: native,
-    namespace: config.temporalNamespace,
-    taskQueue,
-    ledger,
-    partner: new MockPartnerClient({ baseUrl: config.partnerUrl, timeoutMs: PARTNER_TIMEOUT_MS }),
-    chainClaims: createChainClaims(store),
-    claimDetails: createClaimDetails(store, details),
-    currentScopeFor: createCurrentScope(store, now),
-  });
 
   const consumer = createConsumer({
     store,
@@ -166,18 +138,22 @@ async function start(
   const server = await listen(receiver.fetch, config.webhookPort);
   resources.push(() => closeServer(server));
 
+  // Last: a worker holds its connection until it has run, so nothing may fail after this.
+  const worker = await createPayoutWorker({
+    connection: native,
+    namespace: config.temporalNamespace,
+    taskQueue,
+    ledger,
+    partner: new MockPartnerClient({ baseUrl: config.partnerUrl, timeoutMs: PARTNER_TIMEOUT_MS }),
+    chainClaims: createChainClaims(store),
+    claimDetails: createClaimDetails(store, details),
+    currentScopeFor: createCurrentScope(store),
+  });
+
   return [
     (signal) => readChain(reader, signal),
     (signal) => loop.run(signal),
-    async (signal) => {
-      const running = worker.run();
-      const stop = () => worker.shutdown();
-      if (signal.aborted) stop();
-      else signal.addEventListener('abort', stop, { once: true });
-      await running;
-      // A worker that stops untold has failed.
-      if (!signal.aborted) throw new Error('the payout worker stopped');
-    },
+    (signal) => runWorker(worker, signal),
   ];
 }
 
@@ -188,7 +164,9 @@ export function createVaultService(config: VaultServiceConfig): VaultService {
       try {
         await together(signal, await start(config, resources));
       } finally {
-        for (const close of resources.toReversed()) await close();
+        await closeAll(resources, (error) =>
+          config.report({ kind: 'failed', part: 'shutdown', allowance: null, claim: null, error }),
+        );
       }
     },
   };

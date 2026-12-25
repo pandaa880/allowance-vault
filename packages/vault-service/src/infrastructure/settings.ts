@@ -44,8 +44,6 @@ const url =
 const http = url('http:', 'https:');
 const address: Parse<Address> = (value) => (isAddress(value) ? value : undefined);
 const signature: Parse<Signature> = (value) => (isSignature(value) ? value : undefined);
-const hostAndPort: Parse<string> = (value) =>
-  /^[^\s/:]+:\d{1,5}$/.test(value) ? value : undefined;
 const namespace: Parse<string> = (value) => (/^[\w.-]+$/.test(value) ? value : undefined);
 
 const port: Parse<number> = (value) => {
@@ -54,6 +52,19 @@ const port: Parse<number> = (value) => {
 };
 
 const MIN_SECRET_BYTES = 24;
+const hostAndPort: Parse<string> = async (value) => {
+  const number = /^[^\s/:]+:(\d{1,5})$/.exec(value)?.[1];
+  return number !== undefined && (await port(number)) !== undefined ? value : undefined;
+};
+
+const LOOPBACK = /^(localhost|\[::1\]|127(\.\d{1,3}){3})$/;
+/** Payee details travel to the partner: unencrypted only where they do not leave the machine. */
+const partnerUrl: Parse<string> = (value) => {
+  const { protocol, hostname } = new URL(value);
+  const kept = protocol === 'https:' || (protocol === 'http:' && LOOPBACK.test(hostname));
+  return kept ? value : undefined;
+};
+
 const webhookSecret: Parse<string> = (value) => {
   const encoded = /^whsec_([A-Za-z0-9+/]+={0,2})$/.exec(value)?.[1] ?? '';
   return Buffer.from(encoded, 'base64').length >= MIN_SECRET_BYTES ? value : undefined;
@@ -110,7 +121,7 @@ export async function serviceSettings(env: Environment): Promise<ServiceSettings
     oldTransaction: await optional(env, 'OLD_TRANSACTION', signature),
     temporalAddress: await read(env, 'TEMPORAL_ADDRESS', hostAndPort),
     temporalNamespace: await read(env, 'TEMPORAL_NAMESPACE', namespace),
-    partnerUrl: await read(env, 'PARTNER_URL', http),
+    partnerUrl: await read(env, 'PARTNER_URL', partnerUrl),
     partnerAttester: await read(env, 'PARTNER_ATTESTER', address),
     partnerSettlement: await read(env, 'PARTNER_SETTLEMENT', address),
     feePayer: await read(env, 'FEE_PAYER_KEY_FILE', keyFile),

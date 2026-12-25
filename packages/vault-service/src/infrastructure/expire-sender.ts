@@ -7,6 +7,7 @@ import {
   signTransactionMessageWithSigners,
   type TransactionSigner,
 } from '@solana/kit';
+import { ExpireRefusedError } from '../application/errors.js';
 import type { ExpireAnswer, ExpirerDeps } from '../application/expirer.js';
 
 const MAX_PRIORITY_FEE_LAMPORTS = 10_000n;
@@ -20,12 +21,10 @@ export interface ExpireSenderConfig {
 
 /** The program's two "not an error" answers; any other failure is one. */
 function answerTo(failure: vault.TransactionFailure): ExpireAnswer {
-  if (failure.kind === 'program') {
-    if (failure.name === 'ClaimNotExpired') return 'too_early';
-    if (failure.name === 'WrongClaimState') return 'already_ended';
-    throw new Error(`expire_claim was refused: ${failure.name}`);
-  }
-  throw new Error(`expire_claim was refused: ${failure.detail}`);
+  if (failure.kind !== 'program') throw new ExpireRefusedError('not an error of the program');
+  if (failure.name === 'ClaimNotExpired') return 'too_early';
+  if (failure.name === 'WrongClaimState') return 'already_ended';
+  throw new ExpireRefusedError(failure.name);
 }
 
 export function createExpireSender(config: ExpireSenderConfig): ExpirerDeps['expire'] {
@@ -54,6 +53,7 @@ export function createExpireSender(config: ExpireSenderConfig): ExpirerDeps['exp
     const outcome = await vault.land(signed, records, rpc, clock, signal, limits);
     if (outcome.outcome === 'landed') return 'expired';
     if ('failure' in outcome) return answerTo(outcome.failure);
-    throw new Error(`expire_claim did not land: ${outcome.outcome}`);
+    const why = outcome.outcome === 'unknown' ? outcome.reason : outcome.outcome;
+    throw new ExpireRefusedError(`it did not land, ${why}`);
   };
 }

@@ -73,6 +73,42 @@ describe.each([
   });
 });
 
+const partnerAt = (PARTNER_URL: string) => serviceSettings({ ...SERVICE, PARTNER_URL });
+
+describe('the partner`s address', () => {
+  it.each([
+    'http://127.0.0.1:4000',
+    'http://localhost:4000',
+    'http://[::1]:4000',
+    'https://partner.example',
+  ])('takes %s', async (url) => {
+    await expect(partnerAt(url)).resolves.toMatchObject({ partnerUrl: url });
+  });
+
+  // Payee details travel over it.
+  it.each([
+    'http://partner.example',
+    'http://10.0.0.7:4000',
+    'http://127.0.0.1.example',
+    'ftp://localhost',
+  ])('refuses %s', async (url) => {
+    await expect(partnerAt(url)).rejects.toThrow('PARTNER_URL is not usable');
+  });
+});
+
+const temporalAt = (port: number) =>
+  serviceSettings({ ...SERVICE, TEMPORAL_ADDRESS: `localhost:${port}` });
+
+describe('the port of Temporal', () => {
+  it('is one of 1 to 65535', async () => {
+    await expect(temporalAt(1)).resolves.toBeDefined();
+    await expect(temporalAt(65_535)).resolves.toBeDefined();
+    for (const port of [0, 65_536, 99_999]) {
+      await expect(temporalAt(port)).rejects.toThrow('TEMPORAL_ADDRESS is not usable');
+    }
+  });
+});
+
 describe('the optional settings', () => {
   it('refuses a wrong one all the same', async () => {
     await expect(serviceSettings({ ...SERVICE, OLD_TRANSACTION: BAD })).rejects.toThrow(

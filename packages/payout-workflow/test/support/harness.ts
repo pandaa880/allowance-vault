@@ -160,6 +160,8 @@ export interface ScenarioOptions {
   /** Chain mode. The plain mock takes no payee, so it is kept in `payees` and not passed on. */
   readonly chainClaims?: ChainClaims;
   readonly claimDetails?: ClaimDetails;
+  /** A queue of its own unless a test needs a certain one. */
+  readonly taskQueue?: string;
   /** While it answers true, the partner does its work but every reply to us is a 500. */
   readonly down?: (kind: 'quote' | 'pay' | 'enquiry') => boolean;
   /** The partner refuses pay calls with this message. */
@@ -181,7 +183,7 @@ export interface PayBody {
  */
 export function scenario(options: ScenarioOptions) {
   const { env, bundle, ledger, timing = FAST } = options;
-  const taskQueue = `payouts-${randomUUID()}`;
+  const taskQueue = options.taskQueue ?? `payouts-${randomUUID()}`;
   // A series per setup, so a test can name the quotes by number.
   const series = randomUUID();
   const quoteId = (n: number): string => `qt_${series}_${n}`;

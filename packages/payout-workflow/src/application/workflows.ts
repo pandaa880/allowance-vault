@@ -712,7 +712,8 @@ async function awaitRefund(
   claimAddress: string,
   timing: PayoutTiming,
 ): Promise<void> {
-  const chainEnding = watchChain(claimAddress, timing);
+  // The id goes along, so that a wrong pair fails at the first look, not after the refund.
+  const chainEnding = watchChain(claimAddress, timing, claimId);
   const alertAt = Date.now() + timing.notFoundWindowMs;
   let alerted = false;
   for (let attempt = 0; (await chainEnding()) !== 'refunded'; attempt += 1) {

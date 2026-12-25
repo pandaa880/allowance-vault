@@ -1,9 +1,10 @@
 // What the payout workflow reads through (ADR 0018, part B), from the stored events and details.
 import type { ChainClaims, ClaimDetails } from '@allowance-vault/payout-workflow';
-import { chainScope } from '@allowance-vault/payout-workflow';
+import { chainScope, ledgerClaimId } from '@allowance-vault/payout-workflow';
 import { isAddress } from '@solana/kit';
 import { claimsOf, endingOf } from '../domain/claim-history.js';
 import { periodIndexAt, periodsOf } from '../domain/period.js';
+import { IncompleteHistoryError, NoRefundStoredError, NotAChainScopeError } from './errors.js';
 import type { AllowanceEvents, ClaimEventsSource, DetailsStore } from './ports.js';
 
 export function createChainClaims(store: ClaimEventsSource): ChainClaims {
@@ -38,27 +39,34 @@ export function createClaimDetails(
   };
 }
 
+interface ClaimScope {
+  readonly claimId: string;
+  readonly scope: string;
+}
+
 const CHAIN_SCOPE = /^([1-9A-HJ-NP-Za-km-z]{32,44}):p\d+$/;
 
 /**
- * The scope of the period now running, for a reversal: the program gives a refunded amount back to
- * the cap only within the claim's own period, and so does the ledger.
+ * The scope a reversal is booked against: the period the program was in when it refunded. It gives
+ * the amount back to the cap only if that is the claim's own period (`give_back`), and so does the
+ * ledger, however much later this is booked. Without the stored refund it throws, to be retried.
  */
-export function createCurrentScope(store: AllowanceEvents, now: () => number) {
-  return async ({ scope }: { readonly scope: string }): Promise<string> => {
+export function createCurrentScope(store: AllowanceEvents) {
+  return async ({ claimId, scope }: ClaimScope): Promise<string> => {
     const allowance = CHAIN_SCOPE.exec(scope)?.[1];
-    if (allowance === undefined || !isAddress(allowance)) {
-      throw new Error('not the scope of a claim on chain');
-    }
+    if (allowance === undefined || !isAddress(allowance)) throw new NotAChainScopeError();
     const events = await store.events(allowance);
     const periods = periodsOf(events);
-    if (periods === null) throw new Error('the history of the allowance is incomplete');
-    const seconds = BigInt(Math.floor(now() / 1000));
-    let current = periodIndexAt(seconds, periods.anchor, periods.length);
-    // Like the program, never earlier than a period already used.
-    for (const claim of claimsOf(events)) {
-      if (claim.periodIndex > current) current = claim.periodIndex;
+    if (periods === null) throw new IncompleteHistoryError();
+    for (const { slot, body } of events) {
+      if (body.name !== 'ClaimRefunded' || ledgerClaimId(body.data.claim) !== claimId) continue;
+      let current = periodIndexAt(body.data.time, periods.anchor, periods.length);
+      // Like the program, never earlier than a period it had already used by then.
+      for (const { requested, periodIndex } of claimsOf(events)) {
+        if (requested.slot <= slot && periodIndex > current) current = periodIndex;
+      }
+      return chainScope(allowance, current);
     }
-    return chainScope(allowance, current);
+    throw new NoRefundStoredError();
   };
 }

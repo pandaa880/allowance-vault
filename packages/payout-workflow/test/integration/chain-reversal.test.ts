@@ -1,6 +1,5 @@
 import { createPgLedger, createPgPool, migrate, type Ledger } from '@allowance-vault/ledger';
 import { generateWebhookSecret, type Payout } from '@allowance-vault/mock-partner';
-import { WorkflowFailedError } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
 import {
   bundleWorkflowCode,
@@ -20,6 +19,7 @@ import {
   payoutWorkflow,
   reversalWorkflow,
 } from '../../src/application/workflows.js';
+import { NEEDS_ATTENTION } from '../../src/domain/payout.js';
 import { chainCase, fakeChain, PERIOD_CAP, type ChainCase } from '../support/chain.js';
 import {
   CONFIRMED_RATE,
@@ -219,32 +219,38 @@ describe('chain mode: webhooks', { timeout: 60_000 }, () => {
     });
   });
 
-  it('refuses a claim id that is not its address`s, booking nothing', async () => {
+  it('refuses a claim id that is not its address`s, before waiting for any refund', async () => {
     const t = setup();
     const c = chainCase();
     const other = chainCase();
     const worker = await t.newWorker();
 
-    await worker.runUntil(async () => {
+    const failure = await worker.runUntil(async () => {
       await start(t.taskQueue, c);
       await payoutOf(c).result();
-      t.chain.end(other.address, 'refunded');
+      const [payout] = await t.partner.store.listPayouts();
+      const payoutId = payout?.id ?? '';
+      // Neither address shows a refund: a run that waited for one would never end.
       const handle = await env.client.workflow.start(reversalWorkflow, {
-        workflowId: reversalWorkflowId('po_wrong_address'),
+        workflowId: reversalWorkflowId(payoutId),
         taskQueue: t.taskQueue,
         args: [
           {
             claimId: c.claim.claimId,
-            payoutId: 'po_wrong_address',
+            payoutId,
             reason: 'bank_return',
             timing: TIMING,
             chain: { claimAddress: other.address },
           },
         ],
       });
-      await expect(handle.result()).rejects.toBeInstanceOf(WorkflowFailedError);
+      return handle.result().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
     });
 
+    expect(failure).toMatchObject({ cause: { cause: { type: NEEDS_ATTENTION.input } } });
     expect(await stateOf(c)).toBe('paid');
     expect(await refundsOf(c)).toBe(0);
   });

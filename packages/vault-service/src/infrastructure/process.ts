@@ -1,6 +1,12 @@
 // What the entries share: stopping on a signal, and reports with no value of a setting in them.
-import { TrackRefusedError, type Report as ReaderReport } from '@allowance-vault/events/chain';
+import {
+  NodeRefusedError,
+  TrackRefusedError,
+  type Report as ReaderReport,
+} from '@allowance-vault/events/chain';
+import { SafeError } from '../application/errors.js';
 import type { ServiceReport } from '../application/ports.js';
+import { DetailsError } from './pg/pg-details-store.js';
 import { SettingsError } from './settings.js';
 
 export function stopSignal(): AbortSignal {
@@ -16,10 +22,17 @@ export class UsageError extends Error {
   override readonly name = 'UsageError';
 }
 
-/** Only the name of a foreign error: its message may quote a URL with a key in it. */
+/** A foreign error shows only its name: its message may quote a URL with a key in it. */
 export function errorName(error: unknown): string {
   if (error instanceof SettingsError || error instanceof UsageError) return error.message;
-  if (error instanceof TrackRefusedError) return `${error.name}: ${error.reason}`;
+  if (error instanceof SafeError) return `${error.name}: ${error.message}`;
+  if (
+    error instanceof TrackRefusedError ||
+    error instanceof NodeRefusedError ||
+    error instanceof DetailsError
+  ) {
+    return `${error.name}: ${error.reason}`;
+  }
   return error instanceof Error ? error.name : 'unknown error';
 }
 

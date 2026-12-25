@@ -1,3 +1,5 @@
+import type { ChainEvent } from '@allowance-vault/events/chain';
+import { ledgerClaimId } from '@allowance-vault/payout-workflow';
 import { describe, expect, it } from 'vitest';
 import {
   createChainClaims,
@@ -69,26 +71,58 @@ describe('the details of a claim', () => {
   });
 });
 
-const scopeAt = (seconds: bigint, t: ReturnType<typeof store>) =>
-  createCurrentScope(t.source, () => Number(seconds) * 1000)({ scope: `${t.allowance}:p0` });
+/** A claim of another allowance counted in a period, for what that period says of the time. */
+const used = (periodIndex: bigint, slot: bigint) =>
+  requested({ allowance: newAddress(), claim: newAddress(), periodIndex, slot });
 
-describe('the current scope', () => {
-  it('is the period now running', async () => {
+describe('the scope a reversal is booked against', () => {
+  const PERIOD = 2n;
+  const BEGINS = START + PERIOD * LENGTH;
+
+  /** A claim of period 2, refunded at `time`. */
+  function refunded(time: bigint, more: ChainEvent[] = []) {
     const t = store();
-    expect(await scopeAt(START + 2n * LENGTH, t)).toBe(`${t.allowance}:p2`);
-    expect(await scopeAt(START + 2n * LENGTH - 1n, t)).toBe(`${t.allowance}:p1`);
+    t.events.push(
+      requested({ allowance: t.allowance, claim: t.claim, periodIndex: PERIOD }),
+      event(t.allowance, 'ClaimRefunded', { claim: t.claim, time }, 200n),
+      ...more,
+    );
+    const scope = `${t.allowance}:p${PERIOD}`;
+    const current = createCurrentScope(t.source)({ claimId: ledgerClaimId(t.claim), scope });
+    return { ...t, current };
+  }
+
+  it('is the claim`s own for a refund in its period, however late it is booked', async () => {
+    const t = refunded(BEGINS + LENGTH - 1n);
+    expect(await t.current).toBe(`${t.allowance}:p2`);
   });
 
-  it('is never earlier than a period already used', async () => {
+  it('is the period of the refund, where that is a later one', async () => {
+    const t = refunded(BEGINS + LENGTH);
+    expect(await t.current).toBe(`${t.allowance}:p3`);
+  });
+
+  it('counts a period already used when the refund was made, and none used after it', async () => {
+    const before = refunded(BEGINS, [used(4n, 150n)]);
+    const after = refunded(BEGINS, [used(4n, 201n)]);
+
+    expect(await before.current).toBe(`${before.allowance}:p4`);
+    expect(await after.current).toBe(`${after.allowance}:p2`);
+  });
+
+  it('is not known until the refund is stored', async () => {
     const t = store();
-    t.events.push(requested({ allowance: t.allowance, claim: t.claim, periodIndex: 3n }));
-    expect(await scopeAt(START, t)).toBe(`${t.allowance}:p3`);
+    t.events.push(requested({ allowance: t.allowance, claim: t.claim }));
+    const current = createCurrentScope(t.source);
+    await expect(
+      current({ claimId: ledgerClaimId(t.claim), scope: `${t.allowance}:p0` }),
+    ).rejects.toThrow('no refund is stored for the claim yet');
   });
 
   it('is refused for a scope that is not a claim`s', async () => {
-    const current = createCurrentScope(store().source, () => 0);
-    await expect(current({ scope: 'beneficiary-1:2026-12' })).rejects.toThrow(
-      'not the scope of a claim',
-    );
+    const current = createCurrentScope(store().source);
+    await expect(
+      current({ claimId: ledgerClaimId(newAddress()), scope: 'beneficiary-1:2026-12' }),
+    ).rejects.toThrow('not the scope of a claim');
   });
 });

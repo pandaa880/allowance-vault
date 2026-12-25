@@ -52,7 +52,7 @@ export type ServiceReport =
     }
   | {
       readonly kind: 'failed';
-      readonly part: 'consumer' | 'expirer';
+      readonly part: 'consumer' | 'expirer' | 'shutdown';
       readonly allowance: string | null;
       readonly claim: string | null;
       readonly error: unknown;

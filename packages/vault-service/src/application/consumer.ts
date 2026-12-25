@@ -3,7 +3,7 @@
 // crash between reading and starting loses nothing and starts nothing twice.
 import * as vault from '@allowance-vault/client';
 import { decodeRoute } from '@allowance-vault/events/chain';
-import { ledgerClaimId } from '@allowance-vault/payout-workflow';
+import { chainScope, ledgerClaimId } from '@allowance-vault/payout-workflow';
 import { isSome, type Address } from '@solana/kit';
 import { claimsOf, rulesVersionOf, type ClaimHistory } from '../domain/claim-history.js';
 import { periodCap } from '../domain/period.js';
@@ -17,6 +17,8 @@ import {
   type StartFacts,
   type WorkflowState,
 } from '../domain/start-decision.js';
+import { LedgerUnavailableError, NodeBehindError } from './errors.js';
+import { createFailureLog } from './failure-log.js';
 import type { ConsumerDeps } from './ports.js';
 
 /** Reasons that nothing later can undo, so the claim is not looked at again. */
@@ -25,7 +27,6 @@ const FOR_GOOD: ReadonlySet<HeldReason> = new Set([
   'wallet_route',
   'ended',
   'rules_changed',
-  'route_disabled',
 ]);
 
 export interface Consumer {
@@ -39,17 +40,25 @@ interface Memory {
   readonly over: Set<Address>;
 }
 
+/** The program's partner routes, by name: a kind added later is not taken for one. */
+const PARTNER_KINDS: ReadonlySet<vault.RouteKind> = new Set([
+  vault.RouteKind.AdBankWire,
+  vault.RouteKind.Rda,
+  vault.RouteKind.Mtss,
+]);
+
 async function ledgerFacts(deps: ConsumerDeps, claim: ClaimHistory): Promise<LedgerFacts> {
   const claimId = ledgerClaimId(claim.address);
   const status = await deps.ledger.claimStatus(claimId);
   if (!status.ok && status.error.kind !== 'UnknownClaim') {
-    throw new Error(`the ledger cannot be asked about the claim: ${status.error.kind}`);
+    throw new LedgerUnavailableError(status.error.kind);
   }
   const reserve = await deps.reserves.claimReserve(claimId);
-  const scope = `${claim.allowance}:p${claim.periodIndex}`;
+  const scope = chainScope(claim.allowance, claim.periodIndex);
   const { authorized, unused } = await deps.ledger.periodSummary(scope);
-  const state = status.ok ? status.value.status.state : null;
-  return { state, reserve, authorized, unused };
+  const found = status.ok ? status.value.status : null;
+  const failure = found?.state === 'failed' ? found.reason : null;
+  return { state: found?.state ?? null, failure, reserve, authorized, unused };
 }
 
 /**
@@ -74,7 +83,7 @@ async function routeFacts(
 ): Promise<RouteFacts> {
   const minContextSlot = claim.releasedSlot ?? claim.approved?.slot ?? claim.requested.slot;
   const answer = await deps.rpc.getAccounts([claim.route], { minContextSlot }, signal);
-  if (answer.slot < minContextSlot) throw new Error('the node is behind the events');
+  if (answer.slot < minContextSlot) throw new NodeBehindError();
   const account = answer.accounts[0];
   if (account === undefined || account === null) return { kind: 'missing' };
   const decoded = decodeRoute(account);
@@ -83,7 +92,7 @@ async function routeFacts(
   return {
     kind: 'route',
     allowance,
-    partner: kind !== vault.RouteKind.Wallet,
+    partner: PARTNER_KINDS.has(kind),
     attester: isSome(attester) ? attester.value : null,
     destination,
     active,
@@ -131,7 +140,7 @@ async function consider(
 ): Promise<void> {
   if (memory.over.has(claim.address)) return;
   // Most claims of an old allowance are long over, and the ledger alone says so.
-  if (isFinished(await ledgerFacts(deps, claim))) {
+  if (isFinished(claim, await ledgerFacts(deps, claim))) {
     memory.over.add(claim.address);
     return;
   }
@@ -145,17 +154,28 @@ async function consider(
 
 export function createConsumer(deps: ConsumerDeps): Consumer {
   const memory: Memory = { reported: new Set(), over: new Set() };
-  const failed = (allowance: string | null, claim: string | null, error: unknown): void =>
-    deps.report({ kind: 'failed', part: 'consumer', allowance, claim, error });
+  const failures = createFailureLog(deps.report);
+
+  /** Runs one step for a subject. One that fails does not stop the others. */
+  async function attempt(
+    allowance: string,
+    claim: string | null,
+    signal: AbortSignal | undefined,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await work();
+      failures.succeeded('consumer', allowance, claim);
+    } catch (error) {
+      // What the stop itself broke off is no failure.
+      if (!signal?.aborted) failures.failed('consumer', allowance, claim, error);
+    }
+  }
 
   async function visit(allowance: Address, signal?: AbortSignal): Promise<void> {
     for (const claim of claimsOf(await deps.store.events(allowance))) {
       if (signal?.aborted) return;
-      try {
-        await consider(deps, memory, claim, signal);
-      } catch (error) {
-        failed(allowance, claim.address, error);
-      }
+      await attempt(allowance, claim.address, signal, () => consider(deps, memory, claim, signal));
     }
   }
 
@@ -163,11 +183,7 @@ export function createConsumer(deps: ConsumerDeps): Consumer {
     async pass(signal) {
       for (const { address } of await deps.store.allowances()) {
         if (signal?.aborted) return;
-        try {
-          await visit(address, signal);
-        } catch (error) {
-          failed(address, null, error);
-        }
+        await attempt(address, null, signal, () => visit(address, signal));
       }
     },
   };

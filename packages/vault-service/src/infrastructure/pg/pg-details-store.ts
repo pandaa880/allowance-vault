@@ -58,7 +58,10 @@ export class PgDetailsStore implements DetailsStore {
     if (inserted.length > 0) return 'stored';
     // Equal hashes mean equal details and salt, so only the rate can differ.
     const kept = await this.find(claimAddress, hash);
-    if (kept?.confirmedRate !== confirmedRate) throw new DetailsError('other_rate');
+    // As amounts: the database writes a number its own way.
+    if (kept === null || BigInt(kept.confirmedRate) !== BigInt(confirmedRate)) {
+      throw new DetailsError('other_rate');
+    }
     return 'same';
   }
 

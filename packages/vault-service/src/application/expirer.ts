@@ -2,6 +2,7 @@
 // the program accepts it once and only from the expiry on, so the worst a mistake costs is a fee.
 import type { Address } from '@solana/kit';
 import { claimsOf, type ClaimHistory } from '../domain/claim-history.js';
+import { createFailureLog } from './failure-log.js';
 import type { AllowanceEvents, Report } from './ports.js';
 
 /** After the expiry, so that the cluster's clock has passed it too. */
@@ -36,32 +37,40 @@ function isDue(claim: ClaimHistory, nowMs: number): boolean {
 
 export function createExpirer(deps: ExpirerDeps): Expirer {
   const underWay = new Map<Address, Promise<void>>();
-  const failed = (allowance: string, claim: string | null, error: unknown): void =>
-    deps.report({ kind: 'failed', part: 'expirer', allowance, claim, error });
+  const failures = createFailureLog(deps.report);
+
+  async function attempt(
+    allowance: string,
+    claim: string | null,
+    signal: AbortSignal | undefined,
+    work: () => Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await work();
+      failures.succeeded('expirer', allowance, claim);
+    } catch (error) {
+      // What the stop itself broke off is no failure.
+      if (!signal?.aborted) failures.failed('expirer', allowance, claim, error);
+    }
+  }
 
   function begin(claim: ClaimHistory, signal: AbortSignal | undefined): void {
     if (underWay.has(claim.address)) return;
-    const attempt = Promise.resolve()
-      .then(() => deps.expire(claim, signal))
-      .then(
-        () => undefined,
-        (error: unknown) => failed(claim.allowance, claim.address, error),
-      )
-      .finally(() => underWay.delete(claim.address));
-    underWay.set(claim.address, attempt);
+    const running = attempt(claim.allowance, claim.address, signal, () =>
+      deps.expire(claim, signal),
+    ).finally(() => underWay.delete(claim.address));
+    underWay.set(claim.address, running);
   }
 
   return {
     async pass(signal) {
       for (const { address } of await deps.store.allowances()) {
         if (signal?.aborted) return;
-        try {
+        await attempt(address, null, signal, async () => {
           for (const claim of claimsOf(await deps.store.events(address))) {
             if (isDue(claim, deps.now())) begin(claim, signal);
           }
-        } catch (error) {
-          failed(address, null, error);
-        }
+        });
       }
     },
     async idle() {

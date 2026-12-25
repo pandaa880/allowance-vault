@@ -28,7 +28,7 @@ const GOOD: StartFacts = {
   terms: TERMS,
   details: { confirmedRate: '8469' },
   periodCap: 500n,
-  ledger: { state: null, reserve: 0n, authorized: 0n, unused: 0n },
+  ledger: { state: null, failure: null, reserve: 0n, authorized: 0n, unused: 0n },
   workflow: 'none',
   nowMs: Number(START) * 1000,
 };
@@ -115,9 +115,29 @@ const CASES: ReadonlyArray<readonly [string, string, StartFacts]> = [
   ],
   ['ignore', 'finished', withLedger({ state: 'paid' }, { workflow: 'closed' })],
   ['ignore', 'finished', withLedger({ state: 'settled' })],
-  ['ignore', 'finished', withLedger({ state: 'failed' })],
+  ['ignore', 'finished', withLedger({ state: 'failed', failure: 'partner_failed' })],
+  // Nothing was sent for a claim the vault still holds approved: someone has to look.
+  ['needs_person', 'reserve_refused', withLedger({ state: 'failed', failure: 'reserve_refused' })],
+  ['needs_person', 'cap_too_large', { ...GOOD, periodCap: 9_223_372_036_854_775_808n }],
+  [
+    'needs_person',
+    'events_disagree',
+    withClaim({ approved: { ...approval, billerHash: claim.billerHash.slice(0, 31) } }),
+  ],
+  [
+    'needs_person',
+    'released_without_us',
+    { ...withClaim({ releasedSlot: 103n }), route: { kind: 'missing' } },
+  ],
+  [
+    'ignore',
+    'foreign_attester',
+    { ...withRoute({ attester: newAddress() }), claim: { ...claim, releasedSlot: 103n } },
+  ],
   ['ignore', 'finished', withLedger({ state: 'reversed' })],
 ];
+
+const indexes = (cases: ReadonlyArray<unknown>) => cases.map((_case, index) => index);
 
 describe('startDecision', () => {
   it('starts a claim with everything in order, with the workflow input', () => {
@@ -158,17 +178,41 @@ describe('startDecision', () => {
     for (const facts of edges) expect(startDecision(facts).kind).toBe('start');
   });
 
+  it('reports a refused reserve only while the claim is still approved', () => {
+    const refused = withLedger({ state: 'failed', failure: 'reserve_refused' });
+    const ended = { ...refused, claim: { ...claim, ending: 'cancelled' as const } };
+    expect(startDecision(ended)).toEqual({ kind: 'ignore', reason: 'finished' });
+  });
+
   it('starts only when every condition holds, whatever is changed', () => {
-    const breaks = fc.subarray(CASES.map((_case, index) => index));
+    // Differences that must not matter, mixed with those that must.
+    const harmless: ReadonlyArray<StartFacts> = [
+      withAllowance({ ageMs: 0 }),
+      withAllowance({ ageMs: MAX_AGE_MS - 1 }),
+      { ...GOOD, nowMs: Number(approval.expiresAt) * 1000 - 1 },
+      { ...GOOD, periodCap: 9_223_372_036_854_775_807n },
+      { ...GOOD, details: { confirmedRate: '1' } },
+      withLedger({ state: 'requested' }),
+      withLedger({ authorized: 500n, unused: 120n }),
+      withLedger({ state: 'requested', reserve: 120n, authorized: 500n }),
+    ];
+    let started = 0;
     fc.assert(
-      fc.property(breaks, (chosen) => {
-        // Every case's own difference from the good facts, laid over each other.
-        let facts: StartFacts = GOOD;
-        for (const index of chosen) facts = overlay(facts, CASES[index]?.[2] ?? GOOD);
-        expect(startDecision(facts).kind === 'start').toBe(holds(facts));
-      }),
+      fc.property(
+        fc.subarray(indexes(harmless)),
+        fc.oneof(fc.constant([]), fc.subarray(indexes(CASES))),
+        (edges, breaks) => {
+          let facts: StartFacts = GOOD;
+          for (const index of edges) facts = overlay(facts, harmless[index] ?? GOOD);
+          for (const index of breaks) facts = overlay(facts, CASES[index]?.[2] ?? GOOD);
+          const starts = startDecision(facts).kind === 'start';
+          if (starts) started += 1;
+          expect(starts).toBe(holds(facts));
+        },
+      ),
       { numRuns: 2_000 },
     );
+    expect(started).toBeGreaterThan(500);
   });
 });
 
@@ -196,8 +240,10 @@ function overlay(base: StartFacts, changed: StartFacts): StartFacts {
 function holds({ claim: c, allowance, route: r, ledger, ...facts }: StartFacts): boolean {
   const { approved } = c;
   if (approved === null || c.ending !== null || c.releasedSlot !== null || c.closed) return false;
-  if (approved.amount !== c.amount || !approved.billerHash.every((b, i) => b === c.billerHash[i]))
-    return false;
+  const sameHash =
+    approved.billerHash.length === c.billerHash.length &&
+    approved.billerHash.every((b, i) => b === c.billerHash[i]);
+  if (approved.amount !== c.amount || !sameHash) return false;
   if (!allowance.trusted || allowance.ageMs === null || allowance.ageMs >= 15 * 60_000)
     return false;
   if (allowance.rulesVersion !== c.rulesVersion) return false;
@@ -205,6 +251,7 @@ function holds({ claim: c, allowance, route: r, ledger, ...facts }: StartFacts):
   if (r.kind !== 'route' || r.allowance !== c.allowance || !r.partner || !r.active) return false;
   if (r.attester !== facts.terms.attester || r.destination !== facts.terms.settlement) return false;
   if (facts.details === null || facts.periodCap === null || facts.workflow !== 'none') return false;
+  if (facts.periodCap > 9_223_372_036_854_775_807n) return false;
   if (ledger.state !== null && ledger.state !== 'requested') return false;
   const growth = facts.periodCap > ledger.authorized ? facts.periodCap - ledger.authorized : 0n;
   return ledger.reserve > 0n || ledger.unused + growth >= c.amount;

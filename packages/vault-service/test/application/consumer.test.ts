@@ -4,12 +4,14 @@ import * as vault from '@allowance-vault/client';
 import { createPgLedger, createPgLedgerReader, type Ledger } from '@allowance-vault/ledger';
 import {
   chainScope,
+  createPayoutWorker,
   ledgerClaimId,
   payoutWorkflowId,
   reversalWorkflowId,
   startReversalWorkflow,
   workflowsPath,
 } from '@allowance-vault/payout-workflow';
+import { MockPartnerClient } from '@allowance-vault/mock-partner';
 import { some, type Address } from '@solana/kit';
 import { Connection, WorkflowClient } from '@temporalio/client';
 import type { TestWorkflowEnvironment } from '@temporalio/testing';
@@ -32,11 +34,16 @@ import { createClaimDetails, createCurrentScope } from '../../src/application/ch
 import { createConsumer } from '../../src/application/consumer.js';
 import type { ConsumerDeps, PayoutWorkflows, ServiceReport } from '../../src/application/ports.js';
 import { PgDetailsStore } from '../../src/infrastructure/pg/pg-details-store.js';
-import { createPayoutWorkflows } from '../../src/infrastructure/temporal-workflows.js';
+import {
+  CHAIN_TASK_QUEUE,
+  createPayoutWorkflows,
+} from '../../src/infrastructure/temporal-workflows.js';
 import { createTestDatabase } from '../support/database.js';
 import {
   approved,
   created,
+  event,
+  LENGTH,
   newAddress,
   PARTNER_KIND,
   requested,
@@ -91,10 +98,10 @@ function world(options: Partial<ScenarioOptions> = {}) {
     partner: { mode: 'strong' },
     chainClaims: chain.chainClaims,
     claimDetails: createClaimDetails(store, details),
-    currentScopeFor: createCurrentScope(store, now),
+    currentScopeFor: createCurrentScope(store),
     ...options,
   });
-  const account = {
+  const account: { readonly owner: Address; readonly data: Uint8Array } = {
     owner: vault.ALLOWANCE_VAULT_PROGRAM_ADDRESS,
     data: new Uint8Array(
       vault.getRouteEncoder().encode({
@@ -114,9 +121,16 @@ function world(options: Partial<ScenarioOptions> = {}) {
     taskQueue: t.taskQueue,
     timing: FAST,
   });
+  /** What the node answers, and what it was asked for. */
+  const node = { slot: 1_000n, account, asked: [] as unknown[] };
   const deps: ConsumerDeps = {
     store,
-    rpc: { getAccounts: async () => ({ slot: 1_000n, accounts: [account] }) },
+    rpc: {
+      getAccounts: async (_addresses, asked) => {
+        node.asked.push(asked);
+        return { slot: node.slot, accounts: [node.account] };
+      },
+    },
     details,
     ledger,
     reserves: createPgLedgerReader(database.pool),
@@ -143,7 +157,7 @@ function world(options: Partial<ScenarioOptions> = {}) {
     return { address, claimId: ledgerClaimId(address), payee };
   }
 
-  return { ...t, allowance, route, events, chain, deps, reports, claim: ask, workflows };
+  return { ...t, allowance, route, events, chain, node, deps, reports, claim: ask, workflows };
 }
 
 type World = ReturnType<typeof world>;
@@ -271,15 +285,119 @@ describe('the consumer', { timeout: 60_000 }, () => {
   it('reports a wait once, and starts when the reason is gone', async () => {
     const w = world();
     const address = newAddress();
-    const at = { allowance: w.allowance, claim: address, amount: AMOUNT };
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const payee = 'upi:late@okbank';
+    const billerHash = await vault.billerHash(salt, payee);
+    const at = { allowance: w.allowance, claim: address, amount: AMOUNT, billerHash };
     w.events.push(requested(at), approved(at));
     const consumer = createConsumer(w.deps);
 
+    await run(w, async () => {
+      await consumer.pass();
+      await consumer.pass();
+      expect(held(w.reports)).toEqual(['no_details']);
+      expect(await w.workflows.state(ledgerClaimId(address))).toBe('none');
+
+      const confirmedRate = CONFIRMED_RATE;
+      await details.put({ claimAddress: address, details: payee, salt, confirmedRate });
+      await consumer.pass();
+      expect(await resultOf(ledgerClaimId(address))).toMatchObject({ outcome: 'paid' });
+    });
+
+    expect(startedOf(w.reports)).toHaveLength(1);
+  });
+
+  it('asks for the route no older than the approval, and starts nothing on an older answer', async () => {
+    const w = world();
+    const c = await w.claim();
+    w.node.slot = 99n;
+
+    await createConsumer(w.deps).pass();
+
+    expect(w.node.asked).toEqual([{ minContextSlot: 100n }]);
+    expect(w.reports).toMatchObject([{ kind: 'failed', claim: c.address }]);
+    expect(await w.workflows.state(c.claimId)).toBe('none');
+  });
+
+  it('starts nothing on a route account that is not the program`s', async () => {
+    const w = world();
+    const c = await w.claim();
+    w.node.account = { ...w.node.account, owner: newAddress() };
+
+    await createConsumer(w.deps).pass();
+
+    expect(held(w.reports)).toEqual(['route_not_ours']);
+    expect(await w.workflows.state(c.claimId)).toBe('none');
+  });
+
+  it('still notices a release after the route was disabled', async () => {
+    const w = world();
+    const c = await w.claim();
+    const data = new Uint8Array(w.node.account.data);
+    // `active` is the byte before the bump.
+    data[data.length - 2] = 0;
+    w.node.account = { ...w.node.account, data };
+    const consumer = createConsumer(w.deps);
+
     await consumer.pass();
+    w.events.push(event(w.allowance, 'ClaimReleased', { claim: c.address }, 200n));
     await consumer.pass();
 
-    expect(held(w.reports)).toEqual(['no_details']);
-    expect(await w.workflows.state(ledgerClaimId(address))).toBe('none');
+    expect(held(w.reports)).toEqual(['released_without_us']);
+  });
+
+  it('reports a failure once until that claim succeeds again, and none caused by the stop', async () => {
+    const w = world();
+    await w.claim();
+    const consumer = createConsumer(w.deps);
+    const failures = () => w.reports.filter((r) => r.kind === 'failed').length;
+    w.node.slot = 99n;
+
+    await consumer.pass();
+    await consumer.pass();
+    expect(failures()).toBe(1);
+
+    w.node.slot = 1_000n;
+    w.node.account = { ...w.node.account, owner: newAddress() };
+    await consumer.pass();
+    w.node.slot = 99n;
+    await consumer.pass();
+    expect(failures()).toBe(2);
+
+    const stop = new AbortController();
+    const stopping = createConsumer({
+      ...w.deps,
+      rpc: {
+        getAccounts: async () => {
+          stop.abort();
+          throw new Error('aborted');
+        },
+      },
+    });
+    await stopping.pass(stop.signal);
+    expect(failures()).toBe(2);
+  });
+
+  it('keeps its own queue: a worker without the chain on the default one gets nothing', async () => {
+    const w = world({ taskQueue: CHAIN_TASK_QUEUE });
+    const c = await w.claim();
+    const connection = env.nativeConnection;
+    const plain = await createPayoutWorker({
+      connection,
+      workflowBundle: bundle,
+      ledger,
+      // It must never be asked: nothing may reach this worker.
+      partner: new MockPartnerClient({ baseUrl: 'http://mock-partner.test', timeoutMs: 1_000 }),
+      currentScopeFor: ({ scope }) => scope,
+    });
+    const workflows = createPayoutWorkflows({ client: env.client.workflow, timing: FAST });
+
+    await plain.runUntil(() =>
+      run(w, async () => {
+        await createConsumer({ ...w.deps, workflows }).pass();
+        expect(await resultOf(c.claimId)).toMatchObject({ outcome: 'paid' });
+      }),
+    );
   });
 
   it('carries on after a round in which Temporal was down', async () => {
@@ -375,7 +493,12 @@ describe(
       expect(startedOf(w.reports)).toHaveLength(2);
     });
 
-    it('after a reversal: the refunded amount is free again', async () => {
+    // The program's give_back: the cap comes back only if the refund is in the claim's own period,
+    // whenever the reversal is booked here.
+    it.each([
+      ['in the claim`s period', START + 1n, CAP],
+      ['in a later one', START + LENGTH, 0n],
+    ])('after a reversal of a refund made %s', async (_when, time, unused) => {
       const w = world();
       const first = await w.claim(0n, CAP);
       const consumer = createConsumer(w.deps);
@@ -384,6 +507,8 @@ describe(
         await consumer.pass();
         const paid = await resultOf(first.claimId);
         const payoutId = paid.outcome === 'paid' ? paid.payoutId : '';
+        const refund = { claim: first.address, time };
+        w.events.push(event(w.allowance, 'ClaimRefunded', refund, 200n));
         w.chain.end(first.address, 'refunded');
         await startReversalWorkflow(env.client.workflow, {
           claimId: first.claimId,
@@ -394,11 +519,7 @@ describe(
           taskQueue: w.taskQueue,
         });
         await env.client.workflow.getHandle(reversalWorkflowId(payoutId)).result();
-        expect((await ledger.periodSummary(scopeOf(w))).unused).toBe(CAP);
-
-        const second = await w.claim(1n, CAP);
-        await consumer.pass();
-        expect(await resultOf(second.claimId)).toMatchObject({ outcome: 'paid' });
+        expect((await ledger.periodSummary(scopeOf(w))).unused).toBe(unused);
       });
     });
   },

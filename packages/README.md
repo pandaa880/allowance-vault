@@ -173,7 +173,12 @@ partner. It starts a payout only when the stored events, the route account and t
 details all agree; otherwise it waits or says that a person is needed, on stderr, once per claim and
 reason. Read the doubt before acting: a `needs_person` claim is never started again by itself.
 
+The service has a task queue of its own, `chain-payouts`: a worker without the chain must never
+take a claim on chain. A reversal of such a claim has to be started on that queue too.
+
 **Not done yet:**
+
+- `reconciliation` starts reversals on the default queue, so not yet for claims on chain.
 
 - Claims on a wallet route are not in the ledger. The service ignores them.
 - Payee details are stored as they are and are not deleted yet.
@@ -188,7 +193,7 @@ reason. Read the doubt before acting: a `needs_person` claim is never started ag
 | `OLD_TRANSACTION`             | service, optional       | A finalized transaction at least 1000 slots old.      |
 | `TEMPORAL_ADDRESS`            | service                 | `host:port`.                                          |
 | `TEMPORAL_NAMESPACE`          | service                 |                                                       |
-| `PARTNER_URL`                 | service                 | The mock partner.                                     |
+| `PARTNER_URL`                 | service                 | The mock partner: https, or http on this machine.     |
 | `PARTNER_ATTESTER`            | service                 | The partner's key on the route.                       |
 | `PARTNER_SETTLEMENT`          | service, partner        | The partner's token account.                          |
 | `FEE_PAYER_KEY_FILE`          | service                 | Key file that pays `expire_claim` fees, nothing else. |

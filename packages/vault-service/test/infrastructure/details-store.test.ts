@@ -99,6 +99,22 @@ describe('the details store', () => {
     expect(textOf(error)).not.toContain(saltHex);
   });
 
+  it.each([
+    ['empty details', { details: '' }],
+    ['a salt of another length', { salt: new Uint8Array(33) }],
+  ])('refuses %s before asking the database', async (_what, patch) => {
+    let asked = 0;
+    const counting = new PgDetailsStore({
+      query: () => {
+        asked += 1;
+        return Promise.reject(new Error('not reached'));
+      },
+    });
+
+    await expect(counting.put({ ...row(), ...patch })).rejects.toMatchObject({ reason: 'invalid' });
+    expect(asked).toBe(0);
+  });
+
   it('passes nothing of the database`s own error on', async () => {
     const broken = new PgDetailsStore({
       query: () => Promise.reject(new Error(`Failing row contains (${DETAILS}, ${saltHex})`)),

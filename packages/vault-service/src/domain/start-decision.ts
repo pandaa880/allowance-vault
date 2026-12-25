@@ -1,6 +1,6 @@
 // Whether to start a payout for a claim (ADR 0018, part B, point 3). When in doubt it does not
 // start: nothing here can be undone by a later pass, since a claim is started once. Pure.
-import { isFinal, type ClaimState } from '@allowance-vault/ledger';
+import { isFinal, MAX_AMOUNT, type ClaimState, type FailureReason } from '@allowance-vault/ledger';
 import {
   chainScope,
   ledgerClaimId,
@@ -33,6 +33,8 @@ export interface PartnerTerms {
 export interface LedgerFacts {
   /** `null` for a claim the ledger does not know. */
   readonly state: ClaimState | null;
+  /** Why it failed, for a failed claim. */
+  readonly failure: FailureReason | null;
   /** What of the claim is set aside. */
   readonly reserve: bigint;
   /** The claim's period scope: what was funded, and what of it is free. */
@@ -78,6 +80,8 @@ export type HeldReason =
   | 'no_details'
   | 'no_room'
   | 'workflow_stopped'
+  | 'reserve_refused'
+  | 'cap_too_large'
   | 'released_without_us'
   | 'route_not_ours'
   | 'route_of_another_allowance'
@@ -96,27 +100,44 @@ const ignore = (reason: HeldReason): Held => ({ kind: 'ignore', reason });
 const wait = (reason: HeldReason): Held => ({ kind: 'wait', reason });
 const needsPerson = (reason: HeldReason): Held => ({ kind: 'needs_person', reason });
 
+/** The vault still holds the claim approved, and the ledger refused it for good. */
+const isRefused = (claim: ClaimHistory, { state, failure }: LedgerFacts): boolean =>
+  state === 'failed' &&
+  failure === 'reserve_refused' &&
+  claim.approved !== null &&
+  claim.ending === null;
+
 /**
  * Nothing is left to do. A `paid` claim is over for us too: only reconciliation moves it on. The
  * status alone is not enough, since it is final before the reserve is returned.
  */
-export const isFinished = ({ state, reserve }: LedgerFacts): boolean =>
-  state !== null && (isFinal(state) || state === 'paid') && reserve === 0n;
+export const isFinished = (claim: ClaimHistory, ledger: LedgerFacts): boolean =>
+  ledger.state !== null &&
+  (isFinal(ledger.state) || ledger.state === 'paid') &&
+  ledger.reserve === 0n &&
+  !isRefused(claim, ledger);
 
 /** What was started already is asked of the ledger and the workflow. */
-function started({ ledger, workflow }: StartFacts): Held | null {
-  if (isFinished(ledger)) return ignore('finished');
+function started({ claim, ledger, workflow }: StartFacts): Held | null {
+  if (isRefused(claim, ledger)) return needsPerson('reserve_refused');
+  if (isFinished(claim, ledger)) return ignore('finished');
   if (workflow === 'running') return ignore('in_progress');
   const beyondRequested = ledger.state !== null && ledger.state !== 'requested';
   return beyondRequested || workflow === 'closed' ? needsPerson('workflow_stopped') : null;
 }
 
-/** What the route is for, before anything about the claim: a wallet claim is never ours. */
-function routeOwner({ claim, route }: StartFacts): Held | null {
-  if (route.kind === 'missing') return wait('route_missing');
+/**
+ * Whose route it is, before anything about the claim: a wallet claim and another partner's are
+ * never ours, released or not.
+ */
+function routeOwner({ claim, route, terms }: StartFacts): Held | null {
+  if (route.kind === 'missing') {
+    return claim.releasedSlot === null ? wait('route_missing') : needsPerson('released_without_us');
+  }
   if (route.kind === 'not_ours') return needsPerson('route_not_ours');
   if (!route.partner) return ignore('wallet_route');
-  return route.allowance === claim.allowance ? null : needsPerson('route_of_another_allowance');
+  if (route.allowance !== claim.allowance) return needsPerson('route_of_another_allowance');
+  return route.attester === terms.attester ? null : ignore('foreign_attester');
 }
 
 function onChain({ claim }: StartFacts): Held | null {
@@ -128,6 +149,7 @@ function onChain({ claim }: StartFacts): Held | null {
   if (claim.closed) return wait('closed_without_ending');
   const same =
     approved.amount === claim.amount &&
+    approved.billerHash.length === claim.billerHash.length &&
     approved.billerHash.every((byte, index) => byte === claim.billerHash[index]);
   return same ? null : needsPerson('events_disagree');
 }
@@ -144,7 +166,6 @@ function usable({ claim, allowance, nowMs }: StartFacts): Held | null {
 function ourRoute({ route, terms }: StartFacts): Held | null {
   if (route.kind !== 'route') return wait('route_missing');
   if (!route.active) return ignore('route_disabled');
-  if (route.attester !== terms.attester) return ignore('foreign_attester');
   return route.destination === terms.settlement ? null : needsPerson('foreign_destination');
 }
 
@@ -161,6 +182,8 @@ function hasRoom({ claim, ledger }: StartFacts, cap: bigint): boolean {
 function start(facts: StartFacts): StartDecision {
   const { claim, details, periodCap } = facts;
   if (periodCap === null) return needsPerson('history_incomplete');
+  // The ledger could not hold it: the workflow would fail, and a claim is started once.
+  if (periodCap > MAX_AMOUNT) return needsPerson('cap_too_large');
   if (details === null) return wait('no_details');
   if (!hasRoom(facts, periodCap)) return wait('no_room');
   return {

@@ -2,6 +2,7 @@
 // says nothing.
 import type { Consumer } from './consumer.js';
 import type { Expirer } from './expirer.js';
+import { createFailureLog, type Part } from './failure-log.js';
 import type { Report } from './ports.js';
 
 export interface PassLoop {
@@ -37,11 +38,13 @@ export function createPassLoop({ consumer, expirer, everyMs, report }: PassLoopD
     });
   };
 
-  const attempt = async (part: 'consumer' | 'expirer', work: () => Promise<void>) => {
+  const failures = createFailureLog(report);
+  const attempt = async (part: Part, signal: AbortSignal, work: () => Promise<void>) => {
     try {
       await work();
+      failures.succeeded(part, null, null);
     } catch (error) {
-      report({ kind: 'failed', part, allowance: null, claim: null, error });
+      if (!signal.aborted) failures.failed(part, null, null, error);
     }
   };
 
@@ -53,8 +56,8 @@ export function createPassLoop({ consumer, expirer, everyMs, report }: PassLoopD
     async run(signal) {
       while (!signal.aborted) {
         woken = false;
-        await attempt('expirer', () => expirer.pass(signal));
-        await attempt('consumer', () => consumer.pass(signal));
+        await attempt('expirer', signal, () => expirer.pass(signal));
+        await attempt('consumer', signal, () => consumer.pass(signal));
         await pause(signal);
       }
       await expirer.idle();
