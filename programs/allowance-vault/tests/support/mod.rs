@@ -2,6 +2,8 @@
 //! list as a struct, so a test can swap one account before sending.
 #![allow(dead_code, unused_imports)] // each test binary uses its own part
 
+use std::{cell::RefCell, collections::HashMap};
+
 use anchor_lang::{
     prelude::{Clock, Pubkey},
     solana_program::{
@@ -70,7 +72,29 @@ pub fn program_id() -> Pubkey {
 }
 
 pub fn pda(seeds: &[&[u8]]) -> Pubkey {
-    Pubkey::find_program_address(seeds, &program_id()).0
+    derived(seeds).0
+}
+
+/// Addresses and their bumps, by their seeds.
+type Derived = HashMap<Vec<Vec<u8>>, (Pubkey, u8)>;
+
+/// The address's canonical bump.
+pub fn bump(seeds: &[&[u8]]) -> u8 {
+    derived(seeds).1
+}
+
+/// Kept per thread: the random runs check the same addresses after every step, and searching for a
+/// bump is slow in an unoptimised build.
+fn derived(seeds: &[&[u8]]) -> (Pubkey, u8) {
+    thread_local! {
+        static FOUND: RefCell<Derived> = RefCell::default();
+    }
+    let key: Vec<Vec<u8>> = seeds.iter().map(|seed| seed.to_vec()).collect();
+    FOUND.with_borrow_mut(|found| {
+        *found
+            .entry(key)
+            .or_insert_with(|| Pubkey::find_program_address(seeds, &program_id()))
+    })
 }
 
 pub fn route_address(allowance: Pubkey, number: u8) -> Pubkey {

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use allowance_vault::{Change, ClaimState, UndoSnapshot};
+use allowance_vault::{Change, ClaimState, RouteKind, UndoSnapshot};
 use anchor_lang::prelude::Pubkey;
 
 use super::action::Intent;
@@ -20,21 +20,35 @@ pub fn require(rule: bool) -> Verdict {
 
 #[derive(Clone, Debug)]
 pub struct ModelRoute {
-    pub partner: bool,
+    pub kind: RouteKind,
     pub destination: Pubkey,
     pub attester: Option<Pubkey>,
     pub active: bool,
+}
+
+impl ModelRoute {
+    pub fn partner(&self) -> bool {
+        is_partner(self.kind)
+    }
+}
+
+pub fn is_partner(kind: RouteKind) -> bool {
+    kind != RouteKind::Wallet
 }
 
 #[derive(Clone, Debug)]
 pub struct ModelClaim {
     pub amount: u64,
     pub route: usize,
+    pub requester: Pubkey,
+    pub biller: [u8; 32],
     pub period: u64,
     pub version: u64,
     pub state: ClaimState,
+    pub requested_at: i64,
     pub expires_at: i64,
     pub released_at: Option<i64>,
+    pub receipt: Option<[u8; 32]>,
     pub lamports: u64,
     pub closed: bool,
 }
@@ -44,6 +58,8 @@ pub struct Queued {
     pub change: Change,
     pub queued_at: i64,
     pub applies_at: i64,
+    /// What the change account holds: its own rent, and a queued route's.
+    pub lamports: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +91,8 @@ pub struct ModelAllowance {
     pub vault: Pubkey,
     /// The addresses of this allowance: itself, vault, rent reserve, change.
     pub own: [Pubkey; 4],
+    /// The vault and the token accounts those addresses own; no route may pay them.
+    pub own_payees: [Pubkey; 4],
 }
 
 impl ModelAllowance {
@@ -103,6 +121,9 @@ impl ModelAllowance {
 #[derive(Clone, Copy, Debug)]
 pub struct Rents {
     pub claim: u64,
+    pub route: u64,
+    /// A change account without a route's rent.
+    pub change: u64,
     pub empty: u64,
 }
 
@@ -117,6 +138,8 @@ pub struct Model {
     pub allowances: [ModelAllowance; 2],
     /// Every token account's balance.
     pub balances: HashMap<Pubkey, u64>,
+    /// The SOL of every key that can sign. None of them pays a fee.
+    pub lamports: HashMap<Pubkey, u64>,
 }
 
 impl Model {
@@ -128,6 +151,12 @@ impl Model {
         require(self.balance(from) >= amount)?;
         *self.balances.entry(from).or_default() -= amount;
         *self.balances.entry(to).or_default() += amount;
+        Ok(())
+    }
+
+    pub fn pay_lamports(&mut self, from: Pubkey, lamports: u64) -> Verdict {
+        let held = self.lamports.get_mut(&from).ok_or(Refused)?;
+        *held = held.checked_sub(lamports).ok_or(Refused)?;
         Ok(())
     }
 
@@ -149,13 +178,15 @@ impl Model {
                 *self.balances.entry(vault).or_default() += amount;
                 Ok(())
             }
+            FundRent(lamports) => self.fund_rent(a, lamports, signer),
             AddRoute(route) => self.add_initial_route(a, route, signer),
             Request {
                 route,
                 amount,
                 number,
-            } => self.request(a, route, amount, number, signer),
-            Approve { claim, terms_match } => self.approve(a, claim, terms_match, signer),
+                biller,
+            } => self.request(a, route, amount, number, biller, signer),
+            Approve { claim, wrong } => self.approve(a, claim, wrong.is_none(), signer),
             Reject(claim) => self.reject(a, claim, signer),
             Cancel(claim) => self.cancel(a, claim, signer),
             Expire(claim) => self.expire(a, claim),

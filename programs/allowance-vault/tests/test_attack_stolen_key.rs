@@ -8,14 +8,17 @@ mod support;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use attack::{
-    runner::run_cases,
+    runner::{run_cases, Actor, ADDED_ROUTE_MARKS},
     thief::{play, sequence, Stolen},
 };
 
-const CASES: u32 = 32;
+const CASES: u32 = 48;
+/// Of the thief's own successes alone, so that a rare use does not fail a run by chance.
+const LEAST_THIEF_SUCCESSES: u64 = 3;
 
 /// Runs the sequences and makes sure the thief got to use each of `uses`, so that the bound was
-/// tested and not just never approached. Returns how many runs ended with the thief richer.
+/// tested and not just never approached. The honest holders' successes are counted apart. Returns
+/// how many runs ended with the thief richer.
 fn attack_with(name: &'static str, stolen: Stolen, uses: &[&str]) -> (u64, bool) {
     let richer = AtomicU64::new(0);
     let (counts, long_enough) = run_cases(name, CASES, sequence(stolen), |turns, counts| {
@@ -28,8 +31,14 @@ fn attack_with(name: &'static str, stolen: Stolen, uses: &[&str]) -> (u64, bool)
     println!("{name}: the thief ended richer in {richer} runs");
     if long_enough {
         for action in uses {
-            assert!(counts.accepted(action) >= 10, "{action} hardly ever worked");
+            let worked = counts.accepted(Actor::Thief, action);
+            assert!(
+                worked >= LEAST_THIEF_SUCCESSES,
+                "{action} only worked {worked} times"
+            );
         }
+        let [request, _, _] = ADDED_ROUTE_MARKS;
+        assert!(counts.marked(request) > 0, "no claim on a later route");
     }
     (richer, long_enough)
 }

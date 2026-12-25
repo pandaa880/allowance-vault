@@ -3,7 +3,10 @@
 use allowance_vault::{ClaimState, CLAIM_LIFETIME_SECONDS, CLOSE_DELAY_SECONDS};
 use anchor_lang::prelude::Pubkey;
 
-use super::model::{require, Model, ModelClaim, Refused, Verdict};
+use super::{
+    action::receipt_of,
+    model::{require, Model, ModelClaim, Refused, Verdict},
+};
 
 impl Model {
     /// The claim, if its account still exists.
@@ -26,7 +29,7 @@ impl Model {
 
     fn require_attester(&self, a: usize, claim: &ModelClaim, signer: Pubkey) -> Verdict {
         let route = &self.allowances[a].routes[claim.route];
-        require(route.partner && route.attester == Some(signer))
+        require(route.partner() && route.attester == Some(signer))
     }
 
     /// A claim's amount goes back to the cap only within the period it was counted in.
@@ -79,12 +82,22 @@ impl Model {
         Ok(())
     }
 
+    /// A plain transfer: the only rule is that the reserve may not be left below rent exemption.
+    pub(super) fn fund_rent(&mut self, a: usize, lamports: u64, signer: Pubkey) -> Verdict {
+        let reserve = self.allowances[a].reserve + lamports;
+        require(reserve >= self.rents.empty)?;
+        self.pay_lamports(signer, lamports)?;
+        self.allowances[a].reserve = reserve;
+        Ok(())
+    }
+
     pub(super) fn request(
         &mut self,
         a: usize,
         route: usize,
         amount: u64,
         number: u64,
+        biller: [u8; 32],
         signer: Pubkey,
     ) -> Verdict {
         self.require_not_paused(a)?;
@@ -94,7 +107,7 @@ impl Model {
         require(signer == allowance.sender || allowance.spender == Some(signer))?;
         require(allowance.pending.is_none())?;
         let found = allowance.routes.get(route).ok_or(Refused)?;
-        let partner = found.partner;
+        let partner = found.partner();
         require(found.active)?;
         let period = allowance.period_at(now);
         let used = allowance.used_in(period) + amount;
@@ -121,11 +134,15 @@ impl Model {
         allowance.claims.push(ModelClaim {
             amount,
             route,
+            requester: signer,
+            biller,
             period,
             version: allowance.version,
             state,
+            requested_at: now,
             expires_at: now + CLAIM_LIFETIME_SECONDS,
             released_at: None,
+            receipt: None,
             lamports,
             closed: false,
         });
@@ -150,7 +167,7 @@ impl Model {
         require(allowance.current_guardian(self.now) == Some(signer))?;
         require(claim.state == ClaimState::Requested && terms_match)?;
         self.require_usable(a, &claim)?;
-        if !allowance.routes[claim.route].partner {
+        if !allowance.routes[claim.route].partner() {
             return self.release(a, number);
         }
         let expires_at = self.now + CLAIM_LIFETIME_SECONDS;
@@ -208,7 +225,11 @@ impl Model {
         let claim = self.open_claim(a, number)?;
         self.require_attester(a, &claim, signer)?;
         require(claim.state == ClaimState::Released)?;
-        self.allowances[a].claims[number].state = state;
+        let claim = &mut self.allowances[a].claims[number];
+        claim.state = state;
+        if state == ClaimState::PartnerConfirmed {
+            claim.receipt = Some(receipt_of(number));
+        }
         Ok(())
     }
 
@@ -238,7 +259,7 @@ impl Model {
     pub(super) fn close(&mut self, a: usize, number: usize) -> Verdict {
         use ClaimState::*;
         let claim = self.open_claim(a, number)?;
-        let partner = self.allowances[a].routes[claim.route].partner;
+        let partner = self.allowances[a].routes[claim.route].partner();
         require(match claim.state {
             Rejected | Cancelled | Expired | Refunded => true,
             Released => !partner,
@@ -282,6 +303,7 @@ impl Model {
         let left = allowance.reserve.checked_sub(amount).ok_or(Refused)?;
         require(amount > 0 && (left == 0 || left >= empty))?;
         allowance.reserve = left;
+        *self.lamports.entry(signer).or_default() += amount;
         Ok(())
     }
 }

@@ -7,7 +7,8 @@ mod support;
 use attack::{
     action::NAMES,
     generate::sequence,
-    runner::{run_cases, Play},
+    repair::DECISIVE,
+    runner::{run_cases, Actor, Play, ADDED_ROUTE_MARKS},
 };
 
 const CASES: u32 = 128;
@@ -19,14 +20,14 @@ fn random_sequences_match_the_model_and_keep_the_invariants() {
     let (counts, long_enough) = run_cases("random_sequences", CASES, sequence, |steps, counts| {
         let mut play = Play::new();
         for step in &steps {
-            play.step(step, counts);
+            play.step(step, Actor::Family, counts);
         }
         play.senders_get_everything_back();
     });
     counts.print("random sequences");
     if long_enough {
         for name in NAMES {
-            let worked = counts.accepted(name);
+            let worked = counts.accepted(Actor::Family, name);
             // Initial routes are refused once funded, which every allowance here is.
             if name == "add initial route" {
                 assert_eq!(worked, 0);
@@ -36,6 +37,10 @@ fn random_sequences_match_the_model_and_keep_the_invariants() {
                     "{name} only worked {worked} times"
                 );
             }
+        }
+        // These are rarer than the actions, so only "never" fails the run.
+        for mark in ADDED_ROUTE_MARKS.into_iter().chain(DECISIVE) {
+            assert!(counts.marked(mark) > 0, "{mark}: never came up");
         }
     }
 }

@@ -10,7 +10,7 @@ use anchor_spl::associated_token::get_associated_token_address;
 
 use super::{
     action::NewRoute,
-    model::{require, Model, ModelAllowance, ModelRoute, Queued, Refused, Verdict},
+    model::{is_partner, require, Model, ModelAllowance, ModelRoute, Queued, Refused, Verdict},
 };
 
 fn require_sender(allowance: &ModelAllowance, signer: Pubkey) -> Verdict {
@@ -34,7 +34,7 @@ fn check_limits_change(allowance: &ModelAllowance, change: &LimitsChange) -> Ver
         || change.threshold.is_some_and(|t| t != allowance.threshold)
         || (change.resume && allowance.paused)
         || change.spender.is_some_and(|s| allowance.spender != Some(s));
-    require(changes)?;
+    require(changes && change.spender != Some(Pubkey::default()))?;
     check_limits(
         change.cap.unwrap_or(allowance.cap),
         change.threshold.unwrap_or(allowance.threshold),
@@ -47,7 +47,7 @@ fn check_limits_change(allowance: &ModelAllowance, change: &LimitsChange) -> Ver
 }
 
 fn check_guardian_change(allowance: &ModelAllowance, guardian: Option<Pubkey>) -> Verdict {
-    require(guardian != allowance.guardian)?;
+    require(guardian != allowance.guardian && guardian != Some(Pubkey::default()))?;
     check_independent(allowance, guardian, allowance.spender)
 }
 
@@ -58,17 +58,25 @@ fn guardian_delay(allowance: &ModelAllowance) -> i64 {
     }
 }
 
-/// A tightening drops a queued limits or route change, never a guardian or wallet one.
-fn drop_queued(allowance: &mut ModelAllowance) {
-    let dropped = allowance
-        .queued
-        .is_some_and(|queued| matches!(queued.change, Change::Limits(_) | Change::Route { .. }));
-    if dropped {
-        allowance.queued = None;
-    }
-}
-
 impl Model {
+    /// Ends the queued change: what its account holds goes to the sender, less `kept`.
+    fn close_change(&mut self, a: usize, kept: u64) {
+        let allowance = &mut self.allowances[a];
+        if let Some(queued) = allowance.queued.take() {
+            *self.lamports.entry(allowance.sender).or_default() += queued.lamports - kept;
+        }
+    }
+
+    /// A tightening drops a queued limits or route change, never a guardian or wallet one.
+    fn drop_queued(&mut self, a: usize) {
+        let dropped = self.allowances[a]
+            .queued
+            .is_some_and(|q| matches!(q.change, Change::Limits(_) | Change::Route { .. }));
+        if dropped {
+            self.close_change(a, 0);
+        }
+    }
+
     /// Where a withdrawal to `wallet` lands.
     pub fn wallet_account(&self, wallet: Pubkey) -> Pubkey {
         get_associated_token_address(&wallet, &self.mint)
@@ -76,15 +84,17 @@ impl Model {
 
     fn check_new_route(&self, a: usize, route: NewRoute) -> Verdict {
         let allowance = &self.allowances[a];
-        // Among the accounts a test can pick, only the vault belongs to the allowance.
-        require(route.destination != allowance.vault)?;
+        // `balances` lists every token account of the mint.
+        require(self.balances.contains_key(&route.destination))?;
+        require(!allowance.own_payees.contains(&route.destination))?;
         require(allowance.routes.len() < usize::from(MAX_ROUTES))?;
-        require(route.kind.is_partner() == route.attester.is_some())
+        require(route.attester != Some(Pubkey::default()))?;
+        require(is_partner(route.kind) == route.attester.is_some())
     }
 
     fn push_route(&mut self, a: usize, route: NewRoute) {
         self.allowances[a].routes.push(ModelRoute {
-            partner: route.kind.is_partner(),
+            kind: route.kind,
             destination: route.destination,
             attester: route.attester,
             active: true,
@@ -101,6 +111,7 @@ impl Model {
         require_sender(allowance, signer)?;
         require(!allowance.ever_funded && allowance.claims.is_empty())?;
         self.check_new_route(a, route)?;
+        self.pay_lamports(signer, self.rents.route)?;
         self.push_route(a, route);
         Ok(())
     }
@@ -136,7 +147,7 @@ impl Model {
             allowance.spender = None;
         }
         allowance.raise_version();
-        drop_queued(allowance);
+        self.drop_queued(a);
         Ok(())
     }
 
@@ -147,7 +158,7 @@ impl Model {
         require(found.active)?;
         found.active = false;
         allowance.raise_version();
-        drop_queued(allowance);
+        self.drop_queued(a);
         Ok(())
     }
 
@@ -161,18 +172,21 @@ impl Model {
         allowance.threshold = undo.threshold;
         allowance.paused = undo.paused;
         allowance.raise_version();
-        drop_queued(allowance);
+        self.drop_queued(a);
         Ok(())
     }
 
     fn queue(&mut self, a: usize, change: Change, delay: i64) -> Verdict {
         let now = self.now;
-        let allowance = &mut self.allowances[a];
-        require(allowance.queued.is_none())?;
-        allowance.queued = Some(Queued {
+        require(self.allowances[a].queued.is_none())?;
+        let route = matches!(change, Change::Route { .. });
+        let lamports = self.rents.change + if route { self.rents.route } else { 0 };
+        self.pay_lamports(self.allowances[a].sender, lamports)?;
+        self.allowances[a].queued = Some(Queued {
             change,
             queued_at: now,
             applies_at: now + delay,
+            lamports,
         });
         Ok(())
     }
@@ -216,6 +230,7 @@ impl Model {
         let allowance = &self.allowances[a];
         require_sender(allowance, signer)?;
         require(wallet != allowance.withdrawal_wallet && !allowance.own.contains(&wallet))?;
+        require(wallet != Pubkey::default())?;
         self.queue(a, Change::WithdrawalWallet(wallet), LONG_DELAY_SECONDS)
     }
 
@@ -260,8 +275,9 @@ impl Model {
                 allowance.withdrawal_wallet = wallet;
             }
         }
+        let route = matches!(queued.change, Change::Route { .. });
+        self.close_change(a, if route { self.rents.route } else { 0 });
         let allowance = &mut self.allowances[a];
-        allowance.queued = None;
         allowance.undo = None;
         allowance.raise_version();
         Ok(())
@@ -275,7 +291,7 @@ impl Model {
             require(allowance.current_guardian(now) == Some(signer))?;
             require(queued.change.kind() != ChangeKind::Guardian)?;
         }
-        allowance.queued = None;
+        self.close_change(a, 0);
         Ok(())
     }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use allowance_vault::{Allowance, Claim, ClaimState, Config, PendingChange, MAX_ROUTES};
+use allowance_vault::{Allowance, Claim, ClaimState, Config, PendingChange, Route, MAX_ROUTES};
 use anchor_lang::{prelude::Pubkey, AccountDeserialize};
 
 use super::{
@@ -33,6 +33,7 @@ impl Observed {
         ];
         let mut addresses = vec![config_address()];
         addresses.extend(&h.token_accounts);
+        addresses.extend(&h.other_mint_accounts);
         addresses.extend(h.keys().iter().map(|k| solana_signer::Signer::pubkey(*k)));
         let mut claims = HashMap::new();
         for (p, allowance) in h.parties.iter().zip(&allowances) {
@@ -339,14 +340,12 @@ fn queued_means_a_change(h: &Harness, after: &Observed) {
 pub fn assert_matches_model(h: &Harness, seen: &Observed) {
     let model = &h.model;
     assert_eq!(h.world.now(), model.now);
-    let config: Config = h.world.read(config_address());
-    assert_eq!(
-        (config.paused_until, config.cooldown_end),
-        (model.paused_until, model.cooldown_end),
-        "program pause"
-    );
+    assert_config(h);
     for (account, balance) in &seen.balances {
         assert_eq!(*balance, model.balance(*account), "balance of {account}");
+    }
+    for (key, lamports) in &model.lamports {
+        assert_eq!(h.world.lamports(*key), *lamports, "SOL of {key}");
     }
     let mut claims_open = 0;
     for (x, p) in h.parties.iter().enumerate() {
@@ -360,33 +359,10 @@ pub fn assert_matches_model(h: &Harness, seen: &Observed) {
                 continue;
             }
             claims_open += 1;
-            let found = &seen.claims[&address];
-            assert_eq!(
-                (
-                    found.state,
-                    found.amount,
-                    found.expires_at,
-                    found.released_at
-                ),
-                (
-                    claim.state,
-                    claim.amount,
-                    claim.expires_at,
-                    claim.released_at
-                ),
-                "claim {n}"
-            );
-            assert_eq!(h.world.lamports(address), claim.lamports, "claim {n} rent");
+            assert_claim(h, x, n, &seen.claims[&address]);
         }
-        for (n, route) in expected.routes.iter().enumerate() {
-            let found = h
-                .world
-                .route(route_address(p.f.allowance, u8::try_from(n).unwrap()));
-            assert_eq!(
-                (found.destination, found.attester, found.active),
-                (route.destination, route.attester, route.active),
-                "route {n}"
-            );
+        for n in 0..expected.routes.len() {
+            assert_route(h, x, u8::try_from(n).unwrap());
         }
     }
     assert_eq!(
@@ -396,8 +372,182 @@ pub fn assert_matches_model(h: &Harness, seen: &Observed) {
     );
 }
 
+fn assert_config(h: &Harness) {
+    let model = &h.model;
+    let found: Config = h.world.read(config_address());
+    assert_eq!(
+        (
+            found.pause_authority,
+            found.paused_until,
+            found.cooldown_end,
+            found.bump
+        ),
+        (
+            model.pause_authority,
+            model.paused_until,
+            model.cooldown_end,
+            bump(&[b"config"])
+        ),
+        "program pause"
+    );
+}
+
+fn assert_claim(h: &Harness, x: usize, n: usize, found: &Claim) {
+    let allowance = h.parties[x].f.allowance;
+    let expected = &h.model.allowances[x].claims[n];
+    let number = n as u64;
+    let route = route_address(allowance, u8::try_from(expected.route).unwrap());
+    let seeds: [&[u8]; 3] = [b"claim", allowance.as_ref(), &number.to_le_bytes()];
+    assert_eq!(
+        (
+            found.allowance,
+            found.number,
+            found.route,
+            found.requester,
+            found.amount,
+            found.biller_hash,
+            found.period_index,
+            found.rules_version,
+            found.bump,
+        ),
+        (
+            allowance,
+            number,
+            route,
+            expected.requester,
+            expected.amount,
+            expected.biller,
+            expected.period,
+            expected.version,
+            bump(&seeds),
+        ),
+        "claim {n}: terms"
+    );
+    assert_eq!(
+        (
+            found.state,
+            found.requested_at,
+            found.expires_at,
+            found.released_at,
+            found.receipt_hash,
+        ),
+        (
+            expected.state,
+            expected.requested_at,
+            expected.expires_at,
+            expected.released_at,
+            expected.receipt,
+        ),
+        "claim {n}: progress"
+    );
+    let address = claim_address(allowance, number);
+    assert_eq!(
+        h.world.lamports(address),
+        expected.lamports,
+        "claim {n} rent"
+    );
+}
+
+fn assert_route(h: &Harness, x: usize, n: u8) {
+    let allowance = h.parties[x].f.allowance;
+    let expected = &h.model.allowances[x].routes[usize::from(n)];
+    let address = route_address(allowance, n);
+    let found: Route = h.world.route(address);
+    assert_eq!(
+        (
+            found.allowance,
+            found.number,
+            found.kind,
+            found.destination,
+            found.attester,
+            found.active,
+            found.bump,
+        ),
+        (
+            allowance,
+            n,
+            expected.kind,
+            expected.destination,
+            expected.attester,
+            expected.active,
+            bump(&[b"route", allowance.as_ref(), &[n]]),
+        ),
+        "route {n}"
+    );
+    assert_eq!(h.world.lamports(address), h.model.rents.route, "route {n}");
+}
+
+/// What `create_allowance` records and nothing may change.
+fn assert_identity(h: &Harness, x: usize, found: &Allowance) {
+    let f = &h.parties[x].f;
+    let expected = &h.model.allowances[x];
+    assert_eq!(
+        (
+            found.sender,
+            found.id,
+            found.mint,
+            found.period_anchor,
+            found.period_length
+        ),
+        (
+            expected.sender,
+            f.args.id,
+            h.model.mint,
+            expected.anchor,
+            expected.length
+        ),
+        "identity"
+    );
+    let id = f.args.id.to_le_bytes();
+    let of = f.allowance;
+    assert_eq!(
+        (
+            found.bumps.allowance,
+            found.bumps.vault,
+            found.bumps.rent_reserve
+        ),
+        (
+            bump(&[b"allowance", expected.sender.as_ref(), &id]),
+            bump(&[b"vault", of.as_ref()]),
+            bump(&[b"rent", of.as_ref()])
+        ),
+        "bumps"
+    );
+}
+
+/// The change account: its contents and its SOL, or nothing at all.
+fn assert_change(h: &Harness, x: usize) {
+    let allowance = h.parties[x].f.allowance;
+    let address = change_address(allowance);
+    let queued = h.model.allowances[x].queued;
+    let lamports = queued.map_or(0, |q| q.lamports);
+    assert_eq!(h.world.lamports(address), lamports, "change account SOL");
+    let Some(queued) = queued else {
+        return;
+    };
+    let found: PendingChange = h.world.read(address);
+    assert_eq!(
+        (
+            found.allowance,
+            found.change,
+            found.queued_at,
+            found.applies_at,
+            found.bump
+        ),
+        (
+            allowance,
+            queued.change,
+            queued.queued_at,
+            queued.applies_at,
+            bump(&[b"change", allowance.as_ref()])
+        ),
+        "queued change"
+    );
+}
+
 fn assert_allowance(h: &Harness, x: usize, found: &Allowance) {
     let expected = &h.model.allowances[x];
+    assert_identity(h, x, found);
     assert_eq!(
         (
             found.spender,
@@ -443,9 +593,12 @@ fn assert_allowance(h: &Harness, x: usize, found: &Allowance) {
         (expected.routes.len(), expected.claims.len() as u64),
         "counters"
     );
+    let pending = expected
+        .pending
+        .map(|n| (n as u64, expected.claims[n].amount));
     assert_eq!(
-        found.pending_claim.map(|c| c.number),
-        expected.pending.map(|n| n as u64),
+        found.pending_claim.map(|c| (c.number, c.amount)),
+        pending,
         "pending claim"
     );
     assert_eq!(
@@ -453,13 +606,5 @@ fn assert_allowance(h: &Harness, x: usize, found: &Allowance) {
         (expected.queued.map(|q| q.change.kind()), expected.undo),
         "queued and undo"
     );
-    let change = change_address(h.parties[x].f.allowance);
-    if let Some(queued) = expected.queued {
-        let found: PendingChange = h.world.read(change);
-        assert_eq!(
-            (found.change, found.applies_at),
-            (queued.change, queued.applies_at),
-            "queued change"
-        );
-    }
+    assert_change(h, x);
 }
