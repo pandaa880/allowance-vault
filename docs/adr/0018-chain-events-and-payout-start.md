@@ -34,10 +34,34 @@ Until now a fake source started payouts. From slice 3 an approved claim on chain
 1. **Claim id.** The partner knows a claim by its address. The ledger keeps its UUID key: the first 128 bits of `sha256("allowance-vault:claim:" + address)`, marked as UUID version 8. It is always the same for an address, and finding another address with the same id is not practical.
 2. **Scope.** The ledger scope is the allowance address and the claim's period index. The program sets the period; off-chain code only reads it.
 3. **When a payout starts.** The claim has a finalized `ClaimApproved` and no later ending, the allowance is tracked and trusted, and the route is our partner's: its attester key and its settlement account, from configuration. What was already started is asked of the workflow and the ledger, not remembered separately, so a crash between reading and starting loses nothing and starts nothing twice.
-4. **The partner captures, then pays.** The pay call carries the claim's address and the payee's details with the salt. The partner makes its five checks (ADR 0016) against the chain, captures through `land`, waits for `landed`, and only then pays INR. `unknown` is never treated as "not captured".
+4. **The partner captures, then pays.** The pay call carries the claim's address, as its reference, and the payee's details with the salt. The partner makes its five checks (ADR 0016) against the chain, captures through `land`, waits for `landed`, and only then pays INR. `unknown` is never treated as "not captured".
 5. **Who expires a claim.** Our server, some minutes after the expiry, with a key that holds only SOL for fees. Anyone may send it, so it needs no trust, and if our server is down anyone else can.
 6. **Who returns the reserve.** Only a finalized `ClaimRejected`, `ClaimCancelled`, `ClaimExpired` or `ClaimRefunded` returns it. While the payout workflow runs, it does so. If the workflow has ended, the reader's consumer posts the return itself. Both use the same idempotency key, so it happens once. A declined rate therefore no longer returns the reserve at once.
 7. **Capture wins a race.** If the capture lands before a cancel, the claim is released and the payout goes on.
+
+### How the partner works (added for PR 6b)
+
+- **A pay call returns at once.** The partner makes its checks, spends the quote and saves the payout as `pending` in one step. From then on the quote's price holds, so "quote expired" can no longer be answered. The capture runs in the background.
+- **Each next step is decided from two facts only:** the partner's own payout status, and the claim's state at finalized commitment.
+
+| Payout     | Claim on chain                                | Step                             |
+| ---------- | --------------------------------------------- | -------------------------------- |
+| `pending`  | `Approved`                                    | capture                          |
+| `pending`  | `Released`                                    | pay INR once: `paid` or `failed` |
+| `pending`  | `Rejected`, `Cancelled`, `Expired`, or closed | `failed`; nothing was taken      |
+| `paid`     | `Released`                                    | `confirm_payout`                 |
+| `failed`   | `Released`                                    | `fail_payout`                    |
+| `failed`   | `PayoutFailed`                                | `refund_claim`                   |
+| `reversed` | `Released`, `PartnerConfirmed`                | `refund_claim`                   |
+
+- **A timeout or a crash needs no special path.** The partner looks at the claim again. Sending a step twice is safe, because the program accepts each step once. So the landing record may live in memory here; a lost one costs a fee, never money.
+- **Only the partner's key can capture,** so `Released` means that the partner itself has the USDC. If it is `Released` and the partner has no payout for it, the partner has lost its memory and may already have paid: it refuses, and a person decides. This needs one partner process on one node; a real partner would keep its payouts in a database.
+- **A pay call for a claim that is over, or past its expiry,** gives a payout saved as `failed`: nothing was taken and nothing will be.
+- **A reversal after the claim account was closed** cannot use `refund_claim`. The partner reports it. A person first checks on chain whether an earlier refund landed; if not, the USDC goes back as ordinary funding (ADR 0016).
+- **A claim account that is missing** gets "not yet": it can mean that the partner's node is behind. If the claim was closed before the first pay call, our workflow learns it from the chain's events and ends the payout itself.
+- **One payout per claim address, whatever key or mode is used.** A `failed` one is not tried again.
+- **Biller hash:** `sha256("allowance-vault:biller:v1" + 0x00 + salt + details)`, with a random 32-byte salt per claim and the details as UTF-8. The salt has a fixed length, so no two pairs give the same input.
+- **Payee details are personal data.** They go from our database to the partner in the pay call. They are never on chain, in a log, in an error, or in the workflow's history.
 
 ## Consequences
 

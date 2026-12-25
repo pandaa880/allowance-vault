@@ -1,4 +1,8 @@
 export type {
+  ClaimPayout,
+  ClaimRecord,
+  ClaimSender,
+  FinalizedAccounts,
   IdempotencyClaimResult,
   IdempotencyRecord,
   InProgressIdempotencyRecord,
@@ -53,6 +57,7 @@ export {
   canonicalJson,
   type CreatePayoutRequest,
   type NewPayoutOutcome,
+  type Payee,
   type PartnerCapabilities,
   type PartnerMode,
   type Payout,
@@ -101,3 +106,7 @@ export {
   type WebhookSender,
   type WebhookSenderConfig,
 } from './infrastructure/webhook-sender.js';
+export type { ClaimWorker } from './application/claim-worker.js';
+export type { AcceptedClaim, PartnerChainTerms, RefusalReason } from './domain/claim-check.js';
+export type { ChainModeConfig } from './infrastructure/chain-mode.js';
+export { createFinalizedAccounts } from './infrastructure/finalized-accounts.js';

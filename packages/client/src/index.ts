@@ -1,5 +1,6 @@
 // The package's public surface: the generated client, the helpers and transaction landing.
 export * from './addresses.js';
+export { billerHash } from './biller-hash.js';
 export { decodeTransactionFailure, type TransactionFailure } from './errors.js';
 export * from './generated/index.js';
 export { systemClock } from './landing/clock.js';

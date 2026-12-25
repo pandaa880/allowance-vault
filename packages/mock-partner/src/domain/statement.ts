@@ -43,7 +43,7 @@ function payoutLine(payout: Payout): PayoutStatementLine {
     amount: payout.amount,
     currency: payout.currency,
     status: 'paid',
-    at: payout.createdAt,
+    at: payout.paidAt ?? payout.createdAt,
     ...targetLeg(payout),
   };
 }

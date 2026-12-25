@@ -23,7 +23,7 @@ export interface QuoteServiceConfig {
 }
 
 export interface QuoteRefusal {
-  readonly status: 400 | 404 | 409 | 422;
+  readonly status: 400 | 404 | 409 | 422 | 500;
   readonly body: PartnerErrorBody;
 }
 

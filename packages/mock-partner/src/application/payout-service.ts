@@ -1,3 +1,5 @@
+import type { ClaimGate } from './claim-gate.js';
+import { createClaimIntake, hashRequest, type ClaimAccepted } from './claim-intake.js';
 import { parseCreatePayoutRequest, partnerErrorBodySchema } from './schemas.js';
 import type { PartnerHttpStatus, PayoutEventSink, PayoutStore } from './ports.js';
 import {
@@ -40,6 +42,8 @@ export interface PayoutServiceConfig {
   readonly timeout?: TimeoutFault;
   readonly outcome?: NewPayoutOutcome;
   readonly events?: PayoutEventSink;
+  /** Set in chain mode: a payout then starts `pending`, for a claim the gate accepts. */
+  readonly claims?: ClaimGate;
   readonly onExecute?: (ctx: {
     readonly reference: string;
     readonly idempotencyKey: string | undefined;
@@ -88,9 +92,7 @@ function makeErrorBody(code: PartnerErrorCode, message: string): PartnerErrorBod
   return { error: { code, message } };
 }
 
-type ExecutedOutcome =
-  | { readonly status: 201; readonly body: Payout }
-  | { readonly status: 500; readonly body: PartnerErrorBody };
+type ExecutedOutcome = ClaimAccepted | { readonly status: 500; readonly body: PartnerErrorBody };
 
 type ExecuteOutcome =
   | ExecutedOutcome
@@ -99,7 +101,13 @@ type ExecuteOutcome =
 function executedResponse(result: ExecutedOutcome, fault: TimeoutFault): HttpResponseResult {
   return result.status === 500
     ? { kind: 'json_error', status: 500, body: result.body }
-    : { kind: 'json', status: 201, body: result.body, fault };
+    : // The timeout fault belongs to a new payout; 200 is the one the claim already has.
+      {
+        kind: 'json',
+        status: result.status,
+        body: result.body,
+        fault: result.status === 200 ? 'none' : fault,
+      };
 }
 
 function quoteRefusalResponse(refusal: QuoteRefusal): HttpResponseResult {
@@ -128,6 +136,27 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     newQuoteId: config.newQuoteId ?? ((): string => `qt_mock_${crypto.randomUUID()}`),
     fx: config.fx,
   });
+
+  const intake =
+    config.claims &&
+    createClaimIntake({
+      store: config.store,
+      gate: config.claims,
+      quotes,
+      newPayoutId: config.newPayoutId,
+      now,
+      events: config.events,
+      onExecute: config.onExecute,
+    });
+
+  /** Chain mode needs a payee and a quote; the payee comes only with it. */
+  function chainFieldError(request: CreatePayoutRequest): string | undefined {
+    if (intake) {
+      if (!request.payee) return 'payee is required';
+      return request.quoteId === undefined ? 'quoteId is required in chain mode' : undefined;
+    }
+    return request.payee ? 'payee is only accepted in chain mode' : undefined;
+  }
 
   async function reversePayout(
     id: string,
@@ -236,6 +265,9 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
     idempotencyKey: string | undefined,
     registerDedupe: boolean,
   ): Promise<Result<ExecutedOutcome, QuoteRefusal>> {
+    if (intake && request.payee) {
+      return intake.submit({ ...request, payee: request.payee }, idempotencyKey);
+    }
     const redeemed = await quotes.redeem(request);
     if (!redeemed.ok) {
       return redeemed;
@@ -258,7 +290,10 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
         : quoteRefusalResponse(attempt.error);
     }
 
-    const canonicalRequest = canonicalJson(request);
+    const canonicalRequest =
+      intake && request.payee
+        ? await hashRequest({ ...request, payee: request.payee })
+        : canonicalJson(request);
     const startedAt = now();
     const claim = await config.store.claimIdempotencyKey(
       {
@@ -389,6 +424,15 @@ export function createPayoutService(config: PayoutServiceConfig): PayoutService 
           kind: 'json_error',
           status: 400,
           body: makeErrorBody('validation_error', parsed.message),
+        };
+      }
+
+      const wrongField = chainFieldError(parsed.data);
+      if (wrongField !== undefined) {
+        return {
+          kind: 'json_error',
+          status: 400,
+          body: makeErrorBody('validation_error', wrongField),
         };
       }
 
