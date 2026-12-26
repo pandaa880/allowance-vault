@@ -1,0 +1,77 @@
+.navigation {
+  position: fixed;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: var(--space-2) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
+  background: var(--surface);
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.view {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-radius: var(--radius-s);
+  text-decoration: none;
+}
+
+.view:hover {
+  background: var(--surface-strong);
+}
+
+.view[aria-current='page'] {
+  background: var(--surface-current);
+}
+
+.name,
+.detail {
+  display: block;
+}
+
+.name {
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+/* The bar has room for one line under each picture. */
+.detail {
+  display: none;
+}
+
+@media (min-width: 48rem) {
+  .navigation {
+    position: static;
+    margin-top: var(--space-3);
+    padding: 0;
+  }
+
+  .list {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+
+  .view {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2);
+  }
+
+  .name {
+    font-size: var(--text-m);
+    line-height: 1.2;
+  }
+
+  .detail {
+    display: block;
+    color: var(--text-faint);
+    font-size: var(--text-s);
+  }
+}

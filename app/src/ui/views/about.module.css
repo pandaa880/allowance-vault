@@ -1,0 +1,31 @@
+.about {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 32.5rem;
+  color: var(--text-soft);
+}
+
+.about h1 {
+  color: var(--text);
+}
+
+.facts {
+  margin-bottom: var(--space-3);
+}
+
+.facts div {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+}
+
+.facts div + div {
+  border-top: 1px solid var(--line);
+}
+
+.facts dd {
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 500;
+  text-align: right;
+}

@@ -25,6 +25,7 @@ Write it when you decide, not after. Superseded ADRs stay, marked "Superseded by
 | [0018](0018-chain-events-and-payout-start.md) | Reading the chain with a gap check, and starting payouts from finalized approvals | accepted | 2026-12-25 |
 | [0019](0019-three-way-reconciliation.md) | Comparing the chain, the ledger and the partner | accepted | 2026-12-25 |
 | [0020](0020-app-and-hosted-demo.md) | The app and the hosted demo: keys, sponsor, what the screens may say | accepted | 2026-12-26 |
+| [0021](0021-app-structure-and-ui-state.md) | How the app is built: layers, state machines, styles | accepted | 2026-12-26 |
 
 Slice 2 also adds an addendum to 0012 (reversals and the restore entry, 2026-12-09). ADR 0017 covers transaction
 landing and the durable-nonce stance (slice 3). v2+ notes (2026-11-20) are appended as "Update" sections to

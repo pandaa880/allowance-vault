@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "node", "vitest"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "node", "vitest", "react", "jsx-a11y"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -13,11 +13,115 @@
     "typescript/switch-exhaustiveness-check": "error",
     "import/no-default-export": "error",
     "import/no-cycle": "error",
-    "no-console": ["error", { "allow": ["error"] }]
+    "no-console": [
+      "error",
+      {
+        "allow": ["error"]
+      }
+    ],
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["**/*.css"]
+      }
+    ]
   },
   "ignorePatterns": [
     "**/node_modules/**",
     "target/**",
-    "packages/client/src/generated/**"
+    "packages/client/src/generated/**",
+    "app/dist/**",
+    "app/src/routeTree.gen.ts"
+  ],
+  "overrides": [
+    {
+      "files": ["app/vite.config.ts", "app/vitest.config.ts"],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    },
+    {
+      "files": ["app/src/domain/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/application/**",
+                  "**/infrastructure/**",
+                  "**/composition/**",
+                  "**/ui/**",
+                  "react",
+                  "react-dom",
+                  "xstate",
+                  "@xstate/*",
+                  "@tanstack/*"
+                ],
+                "message": "domain depends on nothing"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/application/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/infrastructure/**",
+                  "**/composition/**",
+                  "**/ui/**",
+                  "react",
+                  "react-dom",
+                  "@xstate/react",
+                  "@tanstack/*"
+                ],
+                "message": "application depends on domain only"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/infrastructure/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/composition/**", "**/ui/**", "react", "react-dom", "@xstate/react"],
+                "message": "infrastructure implements application ports"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/ui/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/infrastructure/**", "**/composition/**"],
+                "message": "ui gets its adapters from composition, through a route"
+              }
+            ]
+          }
+        ]
+      }
+    }
   ]
 }

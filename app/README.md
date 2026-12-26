@@ -1,14 +1,14 @@
-# app (planned, slice 4)
+# app
 
-One **TanStack Start** app with four views: **Sender** (fund, set rules, history), **Family** (claim,
-request, receipts), **Guardian** (approve or reject) and **Audit** (events and ledger, readable by
-both sides). Live claim status through TanStack DB + Electric (both pre-1.0: pin versions, fall back
-to TanStack Query if needed).
+The web app of the vault: **TanStack Start**, React and XState. Four views: Sender, Family, Guardian and Audit. What it may do and say is in [ADR 0020](../docs/adr/0020-app-and-hosted-demo.md), how it is built in [ADR 0021](../docs/adr/0021-app-structure-and-ui-state.md).
 
-Hosted demo (wallet route): three demo wallets made in the browser with a role switcher, a "Fund
-demo" button calling a rate-limited serverless function that mints test USDC and pays fees, and
-every screen labelled devnet · test tokens · not a real remittance product. The partner route runs
-locally with a fault panel.
+**So far:** the shell, the look, and demo keys made in the browser. It reads and sends nothing yet.
 
-Not scaffolded yet: it's created in its own PR in slice 4. Ask before installing packages.
-Tooling: TypeScript, `@solana/kit`, pnpm, oxlint + oxfmt, vitest.
+```bash
+pnpm --filter @allowance-vault/app dev       # http://localhost:5173
+pnpm --filter @allowance-vault/app test
+pnpm --filter @allowance-vault/app build     # then, in Chrome:
+python3 app/test/browser/walk.py
+```
+
+The security headers are on built pages only: the dev server needs its own inline scripts.

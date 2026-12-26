@@ -1,0 +1,30 @@
+.skeleton {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.block,
+.line {
+  border-radius: var(--radius-l);
+  background: var(--surface);
+}
+
+.block {
+  height: 12rem;
+}
+
+.line {
+  height: 3rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    animation: appear 200ms ease-out 150ms backwards;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}

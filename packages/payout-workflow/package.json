@@ -23,7 +23,7 @@
   "devDependencies": {
     "@temporalio/testing": "1.26.0",
     "@types/node": "24.19.3",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.1"
   }
 }

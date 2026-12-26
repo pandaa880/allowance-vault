@@ -11,3 +11,6 @@ saveExact: true
 allowBuilds:
   '@swc/core': false
   protobufjs: false
+
+minimumReleaseAgeExclude:
+  - '@fontsource-variable/hanken-grotesk@6.0.0'

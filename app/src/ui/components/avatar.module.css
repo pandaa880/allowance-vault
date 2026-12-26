@@ -1,0 +1,50 @@
+.avatar {
+  display: block;
+  flex: none;
+}
+
+.small {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-s);
+}
+
+.medium {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-m);
+}
+
+.large {
+  width: 4rem;
+  height: 4rem;
+  border-radius: var(--radius-l);
+}
+
+.ground {
+  fill: var(--avatar-ground);
+}
+
+.light {
+  fill: var(--avatar-light);
+}
+
+.sender {
+  --avatar-ground: #1c6b4b;
+  --avatar-light: #a9dcb8;
+}
+
+.family {
+  --avatar-ground: #c2461f;
+  --avatar-light: #ffc766;
+}
+
+.guardian {
+  --avatar-ground: #2c4a8f;
+  --avatar-light: #a8c5f5;
+}
+
+.audit {
+  --avatar-ground: #55534c;
+  --avatar-light: #c9c6bd;
+}

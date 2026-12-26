@@ -122,7 +122,7 @@ as decisions.
 ## Repo map
 ```text
 programs/allowance-vault/   Anchor program (slice 3, built). tests/ = Rust LiteSVM tests.
-app/                        planned, slice 4: TanStack Start app (Sender, Family, Guardian, Audit views).
+app/                        TanStack Start app (slice 4, started): Sender, Family, Guardian, Audit.
 packages/                   ledger, payout-workflow, mock-partner, events (slice 1, built);
                             reconciliation (slice 2, built); agent (slice 2b, built);
                             client, vault-service (slice 3, built); ui (slice 4).
