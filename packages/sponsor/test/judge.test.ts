@@ -94,7 +94,7 @@ describe('what the app sends', () => {
 describe('attack: make the sponsor pay for more than the fee', () => {
   it('refuses the sponsor as the sender, the funder or the payer of a token account', async () => {
     const attacks = [
-      await world.createAllowance(world.sponsor),
+      await world.createAllowance(undefined, world.sponsor),
       await world.fund(world.sponsor),
       await world.openTokenAccount(world.sponsor.address),
     ];
@@ -195,13 +195,13 @@ describe('attack: use the sponsor for something else', () => {
   });
 
   it('refuses an allowance or a token account for another token', async () => {
-    const allowance = await world.createAllowance(world.sender, world.otherMint);
+    const allowance = await world.createAllowance(undefined, world.sender, world.otherMint);
     expect(await judged(inBudget(allowance))).toBe('wrong_mint');
     const account = await world.openTokenAccount(world.sender.address, world.otherMint);
     expect(await judged(inBudget(account))).toBe('instruction_not_allowed');
   });
 
-  it('refuses to pay for somebody else’s token at any step', async () => {
+  it('refuses an instruction that names another token', async () => {
     const fund = await world.fund();
     const accounts = fund.accounts.map((account) =>
       account.address === world.mint ? { ...account, address: world.otherMint } : account,

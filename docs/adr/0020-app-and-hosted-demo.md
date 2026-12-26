@@ -82,7 +82,7 @@ It signs a transaction only if all of these hold, judged on the bytes it signs:
 
 **The sponsor signs and never sends.** The browser stores the message with the role's signature before it asks. It gets the full bytes back, stores them, and only then sends them. If the answer is lost it asks again with the same message, and Ed25519 gives the same signature. So a lost answer never leads to a second `fund` or `withdraw` (ADR 0017).
 
-The starting gift is built by the server alone: fixed amounts, one per address, checked on chain. Addresses are free, so that check stops accidents and not attackers. What limits an attacker:
+The starting gift is built by the server alone: fixed amounts, one per address, checked on chain. It opens the sender's token account in the way that fails when the account exists, so of two gifts asked for at once only one lands. The browser sends it, like everything else. Addresses are free, so that check stops accidents and not attackers. What limits an attacker:
 
 - one rate limit per IP address, counted together for signing, the gift and typed requests. The server keeps no state, so the host's firewall enforces it, and the free plan allows one such rule per project. It slows an attacker and is not a guarantee;
 - **the key itself holds at most about 0.5 SOL,** refilled by hand. Losing all of it stops the demo and harms nobody. The page then says the demo is out of fuel. Each new sender uses some of it for account rent, so it has to be watched.
