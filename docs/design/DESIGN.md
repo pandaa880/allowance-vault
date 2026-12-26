@@ -50,17 +50,17 @@ Sizes are in `rem`, so they follow the browser's text size. Weights: 400, 500 fo
 
 ## Components
 
-| Component              | Use                                                                                    |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| `Button`, `ButtonLink` | `primary` once per screen, `quiet` for the rest. A link if it navigates.               |
-| `Avatar`               | always next to the name; hidden from screen readers                                    |
-| `EmptyState`           | nothing here yet, or it cannot be shown: icon, title, one sentence, at most one action |
-| `Note`                 | one thing to know, placed before the action it is about                                |
-| `Skeleton`             | while something opens; appears after 150ms                                             |
-| `MonthGrid`            | the 40 squares, on `--accent` only; the figures go in text next to it                  |
-| `Narrow`, `ViewHeader` | the reading column; the `h1` with the person it is about                               |
-| `HouseholdGate`        | around anything that needs the demo's keys                                             |
-| `DemoEntry`            | the way into the demo, with the reason if it is blocked                                |
+| Component              | Use                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------ |
+| `Button`, `ButtonLink` | `primary` once per screen, `quiet` for the rest. A link if it navigates.                         |
+| `Avatar`               | always next to the name; hidden from screen readers                                              |
+| `EmptyState`           | nothing here yet, or it cannot be shown: icon, title, one sentence, at most one action           |
+| `Note`                 | one thing to know, placed before the action it is about                                          |
+| `Skeleton`             | while something opens; appears after 150ms                                                       |
+| `MonthGrid`            | the 40 squares, on `--accent` only, with `MonthGridKey` below; the figures go in text next to it |
+| `Narrow`, `ViewHeader` | the reading column; the `h1` with the person it is about                                         |
+| `HouseholdGate`        | around anything that needs the demo's keys                                                       |
+| `DemoEntry`            | the way into the demo, with the reason if it is blocked                                          |
 
 Icons are Phosphor regular, imported one by one from `dist/csr`.
 

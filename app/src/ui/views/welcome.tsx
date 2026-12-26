@@ -1,7 +1,7 @@
 import type { Role } from '../../domain/household';
 import { PERSON_NAMES } from '../../domain/household';
 import { Avatar } from '../components/avatar';
-import { MonthGrid } from '../components/month-grid';
+import { MonthGrid, MonthGridKey } from '../components/month-grid';
 import { DemoEntry } from '../household/demo-entry';
 import styles from './welcome.module.css';
 
@@ -33,7 +33,11 @@ export function WelcomeView() {
             </li>
           ))}
         </ul>
-        <MonthGrid received={14} waiting={7} />
+        <div className={styles.month}>
+          <p>One month’s limit</p>
+          <MonthGrid received={14} waiting={7} />
+          <MonthGridKey />
+        </div>
       </div>
     </div>
   );

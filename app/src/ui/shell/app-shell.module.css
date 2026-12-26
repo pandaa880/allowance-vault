@@ -41,7 +41,7 @@
   clip-path: inset(50%);
 }
 
-@media (min-width: 48rem) {
+@media (width >= 48rem) {
   .shell {
     display: grid;
     grid-template-columns: var(--side-width) minmax(0, 1fr);

@@ -117,6 +117,12 @@ def check_two_tabs(context, problems):
         expect_addresses(tab)
 
 
+def check_squares_key(page):
+    page.goto(URL)
+    for label in ("Received", "Waiting", "Left"):
+        expect(page.locator("main").get_by_text(label, exact=True)).to_be_visible()
+
+
 def check_keyboard(page):
     page.goto(f"{URL}/sender")
     expect(page.get_by_role("heading", name="People")).to_be_visible()
@@ -210,6 +216,8 @@ def check_large_text(browser, page):
         expect(page.get_by_role("navigation")).to_be_visible()
         labels = page.get_by_role("navigation").locator("a > span").all()
         boxes = [label.bounding_box() for label in labels]
+        # The bar is fixed, so what leaves the screen does not count as overflow of the page.
+        assert len(boxes) == 4 and boxes[-1]["x"] + boxes[-1]["width"] <= 390, (path, boxes)
         for left, right in zip(boxes, boxes[1:]):
             assert left["x"] + left["width"] < right["x"], (path, left, right)
 
@@ -305,6 +313,7 @@ def main():
             browser = playwright.chromium.launch(channel="chrome")
             page = check_start_and_reload(browser.new_context(), problems)
             check_two_tabs(browser.new_context(), problems)
+            check_squares_key(page)
             check_keyboard(page)
             check_names(page)
             check_addresses(page)
