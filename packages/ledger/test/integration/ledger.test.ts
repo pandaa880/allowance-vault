@@ -8,6 +8,7 @@ import { createPgLedger, createPgPool, migrate } from '../../src/index.js';
 import { unitOfWork } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl } from '../support/db.js';
 import {
+  ATTACK_TEST_TIMEOUT_MS,
   attackWithTablesLocked,
   countOf,
   holdScopeLock,
@@ -199,7 +200,7 @@ describe('L2: every transaction balances', () => {
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-describe('L2: append-only', () => {
+describe('L2: append-only', { timeout: ATTACK_TEST_TIMEOUT_MS }, () => {
   it('the attack lock covers every ledger table', async () => {
     const { rows } = await pool.query(inspect.ledgerTables);
     const tables = rows.map((row: { table_name: string }) => row.table_name);
