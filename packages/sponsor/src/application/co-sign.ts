@@ -11,7 +11,11 @@ import {
 import { judge, type Refusal, type SponsorRules } from '../domain/judge.js';
 import type { ReadTransaction } from '../domain/read-transaction.js';
 
-/** Runs the transaction without sending it. Rejects when the node gives no answer. */
+/**
+ * Runs the transaction without sending it, on exactly these bytes: the sponsor has not signed yet,
+ * so the node must skip the signatures, and it must not replace the blockhash. Rejects when the
+ * node gives no answer.
+ */
 export type Simulate = (wire: ReadonlyUint8Array, signal?: AbortSignal) => Promise<boolean>;
 
 export interface CoSignInput {
@@ -28,8 +32,13 @@ async function othersHaveSigned({ transaction, signers }: ReadTransaction): Prom
   const checks = signers.slice(1).map(async (signer) => {
     const signature = transaction.signatures[signer];
     if (!signature) return false;
-    const key = await getPublicKeyFromAddress(signer);
-    return verifySignature(key, signature, transaction.messageBytes);
+    try {
+      const key = await getPublicKeyFromAddress(signer);
+      return await verifySignature(key, signature, transaction.messageBytes);
+    } catch {
+      // Not every address is a public key.
+      return false;
+    }
   });
   return (await Promise.all(checks)).every(Boolean);
 }

@@ -25,6 +25,8 @@ export interface ReadTransaction {
 }
 
 const NO_DATA = new Uint8Array();
+/** The most the network carries. */
+const MOST_BYTES = 1232;
 
 const sameBytes = (left: ReadonlyUint8Array, right: ReadonlyUint8Array): boolean =>
   left.length === right.length && left.every((byte, index) => byte === right[index]);
@@ -41,6 +43,7 @@ function at(accounts: ReadonlyArray<Address>, index: number): Address {
  * way to write a length.
  */
 export function readTransaction(wire: ReadonlyUint8Array): ReadTransaction {
+  if (wire.length > MOST_BYTES) throw new Error('the transaction is too large to send');
   const transaction = getTransactionDecoder().decode(wire);
   if (!sameBytes(getTransactionEncoder().encode(transaction), wire)) {
     throw new Error('the transaction is not written in the one normal way');
@@ -54,6 +57,8 @@ export function readTransaction(wire: ReadonlyUint8Array): ReadTransaction {
     throw new Error('the message is not written in the one normal way');
   }
   const accounts = message.staticAccounts;
+  // Listed twice, one address would count as two signatures here and as one in the rules.
+  if (new Set(accounts).size !== accounts.length) throw new Error('an account is listed twice');
   return {
     transaction,
     feePayer: at(accounts, 0),

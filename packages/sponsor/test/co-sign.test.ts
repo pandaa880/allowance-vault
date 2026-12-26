@@ -1,3 +1,4 @@
+import { findEventAuthorityAddress } from '@allowance-vault/client';
 import {
   assertIsFullySignedTransaction,
   getPublicKeyFromAddress,
@@ -65,6 +66,19 @@ describe('the sponsor refuses', () => {
     // The last bytes of the message are the claim's data: another biller hash.
     const changed = bytes.with(bytes.length - 2, 9);
     expect(await asked(changed)).toEqual({ ok: false, reason: 'not_signed' });
+  });
+
+  it('a signer that is not a public key', async () => {
+    // Derived addresses are chosen to lie off the curve, so nobody can sign for them.
+    const nobody = await findEventAuthorityAddress();
+    const claim = await world.requestClaim();
+    const accounts = claim.accounts.map(({ address, role }) => ({
+      address: address === world.family.address ? nobody : address,
+      role,
+    }));
+    const bytes = await wire(world.sponsor.address, [...budget(), { ...claim, accounts }]);
+    const signed = bytes.fill(1, 1 + 64, 1 + 2 * 64);
+    expect(await asked(signed)).toEqual({ ok: false, reason: 'not_signed' });
   });
 
   it('a transaction that breaks a rule, without asking the node', async () => {

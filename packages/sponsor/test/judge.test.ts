@@ -63,6 +63,9 @@ const decoded = (bytes: Uint8Array) => {
   return message;
 };
 
+/** Where an account is after one more was put in at place 2. */
+const shifted = (index: number) => (index > 1 ? index + 1 : index);
+
 const encoded = (message: ReturnType<typeof decoded>) =>
   new Uint8Array(getCompiledTransactionMessageEncoder().encode(message));
 
@@ -198,6 +201,21 @@ describe('attack: use the sponsor for something else', () => {
     expect(await judged(inBudget(account))).toBe('instruction_not_allowed');
   });
 
+  it('refuses to pay for somebody else’s token at any step', async () => {
+    const fund = await world.fund();
+    const accounts = fund.accounts.map((account) =>
+      account.address === world.mint ? { ...account, address: world.otherMint } : account,
+    );
+    expect(await judged(inBudget({ ...fund, accounts }))).toBe('wrong_mint');
+  });
+
+  it('refuses extra bytes behind the arguments: they would be published at our cost', async () => {
+    for (const step of [world.expireClaim(), await world.createAllowance()]) {
+      const attack = { ...step, data: new Uint8Array([...step.data, 7]) };
+      expect(await judged(inBudget(attack))).toBe('instruction_not_allowed');
+    }
+  });
+
   it('refuses every other form of opening a token account', async () => {
     const open = await world.openTokenAccount();
     const other = { address: world.otherMint, role: AccountRole.READONLY };
@@ -209,6 +227,7 @@ describe('attack: use the sponsor for something else', () => {
       { ...open, accounts: open.accounts.with(4, other) },
       { ...open, accounts: open.accounts.with(5, other) },
       withAccount(open, other),
+      { ...open, accounts: open.accounts.slice(0, -1) },
     ];
     for (const attack of attacks) {
       expect(await judged(inBudget(attack))).toBe('instruction_not_allowed');
@@ -294,6 +313,48 @@ describe('attack: bytes that say something else than they seem to', () => {
     const bytes = await honest();
     // 1 as one byte becomes 1 as two bytes: 0x81 0x00.
     expect(reason(new Uint8Array([0x81, 0x00, ...bytes.slice(1)]))).toBe('unreadable');
+  });
+
+  it('refuses a transaction the network would not carry', async () => {
+    const attack = await withMessage((message) => new Uint8Array([...message, ...message, 0]));
+    expect(reason(attack)).toBe('unreadable');
+    const large = { ...world.expireClaim(), data: new Uint8Array(1200) };
+    expect(await judged(inBudget(large))).toBe('unreadable');
+  });
+
+  it('refuses an address listed twice, so one person cannot sign and cost twice', async () => {
+    const step = await world.requestClaim();
+    const { messageBytes } = getTransactionDecoder().decode(
+      await wire(world.sponsor.address, inBudget(step)),
+    );
+    const message = decoded(new Uint8Array(messageBytes));
+    const [sponsor, family, ...others] = message.staticAccounts;
+    if (!sponsor || !family) throw new Error('the test needs two signers');
+    const twice = encoded({
+      ...message,
+      header: { ...message.header, numSignerAccounts: 3 },
+      staticAccounts: [sponsor, family, family, ...others],
+      instructions: message.instructions.map(({ accountIndices = [], ...one }) => ({
+        ...one,
+        programAddressIndex: shifted(one.programAddressIndex),
+        accountIndices: accountIndices.map(shifted),
+      })),
+    });
+    expect(reason(new Uint8Array([3, ...new Uint8Array(3 * 64), ...twice]))).toBe('unreadable');
+  });
+
+  it('refuses an account listed again without a use', async () => {
+    const attack = await withMessage((bytes) => {
+      const message = decoded(bytes);
+      const { header, staticAccounts } = message;
+      const numReadonlyNonSignerAccounts = header.numReadonlyNonSignerAccounts + 1;
+      return encoded({
+        ...message,
+        header: { ...header, numReadonlyNonSignerAccounts },
+        staticAccounts: [...staticAccounts, ...staticAccounts.slice(-1)],
+      });
+    });
+    expect(reason(attack)).toBe('unreadable');
   });
 
   it('refuses an account that no instruction uses', async () => {
