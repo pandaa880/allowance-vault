@@ -31,7 +31,7 @@ READ_KEYS = """async () => {
   const rows = await new Promise((ok) => { all.onsuccess = () => ok(all.result); });
   db.close();
   return rows.map(({ sender, family, guardian }) => ({
-    address: sender.address,
+    addresses: [sender, family, guardian].map((k) => k.address),
     senderFields: Object.keys(sender).sort(),
     extractable: [sender, family, guardian].map((k) => k.keyPair.privateKey.extractable),
   }));
@@ -60,6 +60,12 @@ def fetch(path):
         return response.status, response.headers, response.read().decode()
 
 
+def expect_addresses(page):
+    [row] = page.evaluate(READ_KEYS)
+    assert len(set(row["addresses"])) == 3, row
+    expect(page.locator("code")).to_have_text(row["addresses"])
+
+
 def check_headers():
     nonces = set()
     for path, expected in (("/", 200), ("/", 200), ("/sender", 200), ("/nowhere", 404)):
@@ -85,7 +91,7 @@ def check_start_and_reload(context, problems):
     assert row["senderFields"] == ["address", "keyPair"], row
     assert row["extractable"] == [False] * 3, row
     page.reload()
-    expect(page.locator("code").first).to_have_text(row["address"])
+    expect_addresses(page)
     return page
 
 
@@ -107,9 +113,8 @@ def check_two_tabs(context, problems):
     for tab in tabs:
         expect(tab.get_by_role("heading", name="People")).to_be_visible()
     assert len(tabs[0].evaluate(READ_KEYS)) == 1, "two tabs made two households"
-    [row] = tabs[0].evaluate(READ_KEYS)
     for tab in tabs:
-        expect(tab.locator("code").first).to_have_text(row["address"])
+        expect_addresses(tab)
 
 
 def check_keyboard(page):
@@ -181,6 +186,16 @@ def check_layout(page, shots):
             check_page(page, shots, path.strip("/") or "welcome")
 
 
+def check_short_screens(page):
+    """A phone held sideways, and 400% zoom on a laptop: the bar is part of the page."""
+    for width, height in ((640, 360), (320, 256)):
+        page.set_viewport_size({"width": width, "height": height})
+        for path in VIEWS:
+            page.goto(URL + path)
+            check_page(page, None, path)
+            expect(page.get_by_role("navigation")).to_have_css("position", "static")
+
+
 def check_large_text(browser, page):
     """Text at 200%: nothing leaves the page, and the labels in the bar stay apart."""
     without_keys = browser.new_page()
@@ -188,6 +203,8 @@ def check_large_text(browser, page):
         for visitor in (page, without_keys):
             visitor.set_viewport_size({"width": 390, "height": 844})
             visitor.goto(URL + path)
+            expect(visitor.locator("main").get_by_text("Opening your demo")).to_have_count(0)
+            visitor.wait_for_function("document.fonts.status === 'loaded'")
             visitor.evaluate("document.documentElement.style.fontSize = '200%'")
             assert visitor.evaluate(OVERFLOW) <= 0, path
         expect(page.get_by_role("navigation")).to_be_visible()
@@ -229,10 +246,11 @@ def broken_page(browser, script, path):
     return page
 
 
-def expect_problem(page, shots, title, name):
+def expect_problem(page, shots, problem, name):
     """Said on the page, and read out."""
-    expect(page.locator("main").get_by_text(title)).to_be_visible()
-    expect(page.get_by_role("status")).to_contain_text(title)
+    for words in problem:
+        expect(page.locator("main").get_by_text(words)).to_be_visible()
+        expect(page.get_by_role("status")).to_contain_text(words)
     check_page(page, shots, name)
 
 
@@ -242,14 +260,16 @@ def retry(page):
 
 
 def check_failures(browser, shots):
-    cannot_run = "This browser cannot run the demo"
-    for path, name in (("/", "welcome"), ("/sender", "sender")):
+    unsupported = ("This browser cannot run the demo", "cannot keep the demo’s keys safely")
+    open_failed = ("could not be opened", "Nothing was changed")
+    create_failed = ("could not start", "use another browser")
+    for path, name in (("/", "welcome"), ("/sender", "sender"), ("/about", "about")):
         page = broken_page(browser, BREAK_KEYS, path)
-        expect_problem(page, shots, cannot_run, f"unsupported-{name}")
+        expect_problem(page, shots, unsupported, f"unsupported-{name}")
         expect(page.locator("main").get_by_role("button")).to_have_count(0)
 
         page = broken_page(browser, BREAK_OPEN, path)
-        expect_problem(page, shots, "could not be opened", f"open-failed-{name}")
+        expect_problem(page, shots, open_failed, f"open-failed-{name}")
         retry(page)
         expect(page.get_by_role("button", name=START)).to_be_enabled()
         expect(page.locator("main")).to_be_focused()
@@ -257,11 +277,13 @@ def check_failures(browser, shots):
 
     page = broken_page(browser, BREAK_SAVE, "/sender")
     page.get_by_role("button", name=START).click()
-    expect_problem(page, shots, "could not start", "create-failed-sender")
+    expect_problem(page, shots, create_failed, "create-failed-sender")
     expect(page.locator("main")).to_be_focused()
     page.get_by_role("link", name="Family allowance").click()
-    expect_problem(page, shots, "could not start", "create-failed-welcome")
+    expect_problem(page, shots, create_failed, "create-failed-welcome")
     retry(page)
+    expect(page.locator("main")).to_be_focused()
+    expect(page.get_by_role("status")).to_be_empty()
     page.get_by_role("link", name="Continue the demo").click()
     expect(page.get_by_role("heading", name="People")).to_be_visible()
 
@@ -287,6 +309,7 @@ def main():
             check_names(page)
             check_addresses(page)
             check_layout(page, shots)
+            check_short_screens(page)
             check_large_text(browser, page)
             check_layout_without_keys(browser, shots)
             check_failures(browser, shots)

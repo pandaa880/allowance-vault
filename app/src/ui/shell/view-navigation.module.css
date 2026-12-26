@@ -47,7 +47,11 @@
 @media (max-width: 47.99rem) {
   .wideOnly {
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* The grey alone is too faint to be the only sign of the open view. */

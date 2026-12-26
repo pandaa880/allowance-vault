@@ -21,7 +21,7 @@ The signature is the square: the avatars, the brand mark, and a month's limit as
 | `--received`, `--waiting`               | squares and marks on the green panel                |
 | `--notice`, `--on-notice`               | the demo notice                                     |
 
-Measured contrast: `--text-soft` has 6.7:1 or more on every surface. `--text-faint` has 5.4:1 on the page and 4.9:1 on `--surface`, but only 4.5:1 or less on the two darker greys, so it is not used there. Measure any new pair.
+Measured contrast: `--text-soft` has 6.7:1 or more on every surface. `--text-faint` has 5.4:1 on the page and 4.9:1 on `--surface`, but less than the needed 4.5:1 on the two darker greys, so it is not used there. Measure any new pair.
 
 Colour never carries a meaning alone. The open view is also bold, and squares have their figures in text next to them.
 
@@ -50,17 +50,17 @@ Sizes are in `rem`, so they follow the browser's text size. Weights: 400, 500 fo
 
 ## Components
 
-| Component              | Use                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `Button`, `ButtonLink` | `primary` once per screen, `quiet` for the rest. A link if it navigates.       |
-| `Avatar`               | always next to the name; hidden from screen readers                            |
-| `EmptyState`           | nothing here yet, or it cannot be shown: icon, title, one sentence, one action |
-| `Note`                 | one thing to know, placed before the action it is about                        |
-| `Skeleton`             | while something opens; appears after 150ms                                     |
-| `MonthGrid`            | the 40 squares, on `--accent` only; the figures go in text next to it          |
-| `Narrow`, `ViewHeader` | the reading column; the `h1` with the person it is about                       |
-| `HouseholdGate`        | around anything that needs the demo's keys                                     |
-| `DemoEntry`            | the way into the demo, with the reason if it is blocked                        |
+| Component              | Use                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `Button`, `ButtonLink` | `primary` once per screen, `quiet` for the rest. A link if it navigates.               |
+| `Avatar`               | always next to the name; hidden from screen readers                                    |
+| `EmptyState`           | nothing here yet, or it cannot be shown: icon, title, one sentence, at most one action |
+| `Note`                 | one thing to know, placed before the action it is about                                |
+| `Skeleton`             | while something opens; appears after 150ms                                             |
+| `MonthGrid`            | the 40 squares, on `--accent` only; the figures go in text next to it                  |
+| `Narrow`, `ViewHeader` | the reading column; the `h1` with the person it is about                               |
+| `HouseholdGate`        | around anything that needs the demo's keys                                             |
+| `DemoEntry`            | the way into the demo, with the reason if it is blocked                                |
 
 Icons are Phosphor regular, imported one by one from `dist/csr`.
 
