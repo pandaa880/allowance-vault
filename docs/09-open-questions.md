@@ -295,7 +295,7 @@ detected by websocket push (poll as fallback), so the window is mostly chain fin
 
 
 ## OQ-08 · What does the one-browser demo prove? (R18)
-**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** one browser shows the rules and the flow, not an independent guardian; a second device can join.
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** one browser shows the rules and the flow, not an independent guardian; a second person can join by link, with a key the sender's browser also knows.
 
 **Concept: threat model of a demo.** A trust boundary is a line between parties who don't fully trust
 each other. A demo that holds all roles' keys in one place erases the boundary it's supposed to show.
