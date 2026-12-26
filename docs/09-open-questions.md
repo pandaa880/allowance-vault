@@ -295,6 +295,8 @@ detected by websocket push (poll as fallback), so the window is mostly chain fin
 
 
 ## OQ-08 · What does the one-browser demo prove? (R18)
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** one browser shows the rules and the flow, not an independent guardian; a second device can join.
+
 **Concept: threat model of a demo.** A trust boundary is a line between parties who don't fully trust
 each other. A demo that holds all roles' keys in one place erases the boundary it's supposed to show.
 That isn't wrong for a demo, but the page must say what it shows (the *rules and flow*) and what it
@@ -307,6 +309,8 @@ doesn't (that the guardian is a separate, independent party).
 **Options:** label as a simulation · separate sessions per role · guardian invitation link.
 
 ## OQ-09 · How is the fee-payer and mint endpoint protected? (R18, R7)
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** strict checks on what is signed, a rate limit, and a key that holds little.
+
 **Concept: abuse of public endpoints with a funded key.** Anything that spends on behalf of
 unauthenticated visitors can be drained. Controls: rate limits (per IP, per wallet), spend ceilings
 on the key, allowlisting what the key signs, and a plan for when it runs out. Also a single key is a
@@ -320,6 +324,8 @@ single point of failure: when it is empty, every family claim fails.
 with failover.
 
 ## OQ-10 · Which UI actions may be optimistic? (R19)
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** nothing that touches money or rules.
+
 **Concept: optimistic updates.** The UI assumes success and shows the result at once, then rolls back
 if the server says no. It feels fast but is wrong for anything where "it looked done" matters. Money
 state is the worst case. Rule of thumb: optimistic for reversible local things; honest "pending"
@@ -333,6 +339,8 @@ for anything with a real-world consequence.
 confirm before showing success.
 
 ## OQ-11 · Where is per-role row access enforced? (R19)
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** the hosted data is public; payee details never return to a browser.
+
 **Concept: authorization at the data layer.** If a sync engine streams database rows to clients, the
 rules about *who may see which row* must be enforced **before** the data leaves the server. Doing it
 in the UI is not enforcement; the data is already on the device. Typical placement: a proxy in front
@@ -502,6 +510,8 @@ amounts as strings)?
 *Complete:* answered 2026-11-24.
 
 ## OQ-21 · How do family members onboard and recover keys? (02-constraints)
+**Decided in [ADR 0020](adr/0020-app-and-hosted-demo.md):** browser-made demo keys; recovery for real families stays open.
+
 **Concept: key custody is a usability problem.** Non-crypto users lose phones. Email-login embedded
 wallets and passkeys trade control for recoverability. Whatever you choose changes what the program
 trusts.
