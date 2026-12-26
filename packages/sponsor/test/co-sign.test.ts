@@ -54,6 +54,21 @@ describe('the sponsor signs', () => {
   });
 });
 
+it('simulates exactly the bytes it was given, for whoever asked', async () => {
+  const simulate = works();
+  const bytes = await request(world.family);
+  const { signal } = new AbortController();
+  const rules = { mint: world.mint, maxPriorityFeeLamports: 10_000n };
+  await coSign({ sponsor: world.sponsor, rules, simulate }, bytes, signal);
+  expect(simulate).toHaveBeenCalledExactlyOnceWith(bytes, signal);
+});
+
+it('writes over whatever a stranger put in the place of its signature', async () => {
+  const bytes = await request(world.family);
+  const garbage = new Uint8Array(bytes).fill(9, 1, 1 + 64);
+  expect(await asked(garbage)).toEqual(await asked(bytes));
+});
+
 describe('the sponsor refuses', () => {
   it('a missing signature, without asking the node', async () => {
     const simulate = works();

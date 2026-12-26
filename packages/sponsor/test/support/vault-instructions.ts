@@ -29,7 +29,7 @@ export async function createWorld() {
   const allowance = await vault.findAllowanceAddress(sender.address, 1n);
   const eventAuthority = await vault.findEventAuthorityAddress();
   const familyAccount = await vault.findTokenAccountAddress(family.address, mint.address);
-  const claim = await vault.findClaimAddress(allowance, 1n);
+  const claim = await vault.findClaimAddress(allowance, 0n);
   const route = await vault.findRouteAddress(allowance, 0);
   const shared = { allowance, eventAuthority, program };
 
@@ -39,9 +39,14 @@ export async function createWorld() {
     family,
     guardian,
     mint: mint.address,
+    mintSigner: mint,
     otherMint: otherMint.address,
 
-    createAllowance: (owner: TransactionSigner = sender, token: Address = mint.address) =>
+    createAllowance: (
+      periodLength = 600n,
+      owner: TransactionSigner = sender,
+      token: Address = mint.address,
+    ) =>
       vault.getCreateAllowanceInstructionAsync({
         ...shared,
         sender: owner,
@@ -53,7 +58,7 @@ export async function createWorld() {
         cap: 400n * USDC,
         threshold: 100n * USDC,
         periodAnchor: 0n,
-        periodLength: 600n,
+        periodLength,
         rentLamports: 10_000_000n,
       }),
 
@@ -83,7 +88,7 @@ export async function createWorld() {
         claim,
         mint: mint.address,
         destination: familyAccount,
-        number: 1n,
+        number: 0n,
         amount: 50n * USDC,
         billerHash: new Uint8Array(32),
       }),

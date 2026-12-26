@@ -7,11 +7,13 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test:validator": "vitest run --config vitest.validator.config.ts"
   },
   "dependencies": {
     "@allowance-vault/client": "workspace:*",
-    "@solana/kit": "8.7.0"
+    "@solana/kit": "8.7.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.3",
