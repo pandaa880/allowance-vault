@@ -9,6 +9,7 @@
 
   --text: #121211;
   --text-soft: #4b4a46;
+  /* Reaches 4.5:1 on --page and --surface only. */
   --text-faint: #6c6a64;
 
   --accent: #0f4a34;
@@ -45,4 +46,7 @@
   /* The smallest size a finger hits reliably. */
   --target: 2.75rem;
   --side-width: 14.5rem;
+  /* The navigation bar at the bottom of a phone. */
+  --view-bar: 5.25rem;
+  --narrow: 32.5rem;
 }

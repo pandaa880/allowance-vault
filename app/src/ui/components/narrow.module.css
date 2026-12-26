@@ -1,0 +1,4 @@
+.narrow {
+  max-width: var(--narrow);
+  margin: 0 auto;
+}

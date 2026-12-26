@@ -23,14 +23,32 @@
 }
 
 .role,
-.address,
-.note {
+.note,
+.summary,
+.addresses {
   color: var(--text-soft);
   font-size: var(--text-s);
 }
 
+.note {
+  text-wrap: balance;
+}
+
+.summary {
+  min-height: var(--target);
+  border-radius: var(--radius-s);
+  font-weight: 500;
+  line-height: var(--target);
+  cursor: pointer;
+}
+
+.addresses {
+  display: grid;
+  gap: var(--space-3);
+}
+
 .address {
-  margin-left: auto;
+  color: var(--text);
   font-family: inherit;
-  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }

@@ -8,6 +8,10 @@
   font-size: var(--text-s);
 }
 
+.text {
+  padding: var(--space-2) 0;
+}
+
 .icon {
   flex: none;
   width: 1.125rem;

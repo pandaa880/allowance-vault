@@ -8,6 +8,13 @@
   min-width: 0;
 }
 
+/* What gets the focus must not end up behind the bar at the bottom. Short screens have no bar. */
+@media (max-width: 47.99rem) and (min-height: 24.01rem) {
+  html {
+    scroll-padding-bottom: calc(var(--view-bar) + var(--space-4));
+  }
+}
+
 body {
   margin: 0;
   background: var(--page);
@@ -31,6 +38,10 @@ dd {
 ul {
   padding: 0;
   list-style: none;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 h1 {

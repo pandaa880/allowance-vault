@@ -50,9 +50,13 @@
             "patterns": [
               {
                 "group": [
+                  "**/application",
                   "**/application/**",
+                  "**/infrastructure",
                   "**/infrastructure/**",
+                  "**/composition",
                   "**/composition/**",
+                  "**/ui",
                   "**/ui/**",
                   "react",
                   "react-dom",
@@ -76,8 +80,11 @@
             "patterns": [
               {
                 "group": [
+                  "**/infrastructure",
                   "**/infrastructure/**",
+                  "**/composition",
                   "**/composition/**",
+                  "**/ui",
                   "**/ui/**",
                   "react",
                   "react-dom",
@@ -99,7 +106,15 @@
           {
             "patterns": [
               {
-                "group": ["**/composition/**", "**/ui/**", "react", "react-dom", "@xstate/react"],
+                "group": [
+                  "**/composition",
+                  "**/composition/**",
+                  "**/ui",
+                  "**/ui/**",
+                  "react",
+                  "react-dom",
+                  "@xstate/react"
+                ],
                 "message": "infrastructure implements application ports"
               }
             ]
@@ -115,7 +130,12 @@
           {
             "patterns": [
               {
-                "group": ["**/infrastructure/**", "**/composition/**"],
+                "group": [
+                  "**/infrastructure",
+                  "**/infrastructure/**",
+                  "**/composition",
+                  "**/composition/**"
+                ],
                 "message": "ui gets its adapters from composition, through a route"
               }
             ]
@@ -131,7 +151,7 @@
           {
             "patterns": [
               {
-                "group": ["**/ui/**", "**/routes/**"],
+                "group": ["**/ui", "**/ui/**", "**/routes", "**/routes/**"],
                 "message": "composition only picks adapters"
               }
             ]
@@ -147,7 +167,7 @@
           {
             "patterns": [
               {
-                "group": ["**/infrastructure/**"],
+                "group": ["**/infrastructure", "**/infrastructure/**"],
                 "message": "routes get adapters from composition"
               }
             ]

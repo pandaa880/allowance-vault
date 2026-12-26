@@ -4,12 +4,13 @@
   justify-content: center;
   gap: var(--space-2);
   min-height: var(--target);
-  padding: 0 var(--space-5);
-  border: 0;
+  padding: var(--space-2) var(--space-5);
+  /* Drawn only in high-contrast modes, which drop the background. */
+  border: 1px solid transparent;
   border-radius: var(--radius-m);
   font-weight: 500;
   text-decoration: none;
-  white-space: nowrap;
+  text-align: center;
   cursor: pointer;
 }
 
@@ -23,17 +24,20 @@
   color: var(--on-accent);
 }
 
-.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-}
-
 .quiet {
   background: var(--surface);
   color: var(--text);
 }
 
-.quiet:hover:not(:disabled) {
-  background: var(--surface-strong);
+/* Touch screens keep a hover after the tap. */
+@media (hover: hover) {
+  .primary:hover:not(:disabled) {
+    background: var(--accent-strong);
+  }
+
+  .quiet:hover:not(:disabled) {
+    background: var(--surface-strong);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
