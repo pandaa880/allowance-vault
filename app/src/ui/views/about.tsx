@@ -1,3 +1,5 @@
+import { Narrow } from '../components/narrow';
+import { DemoEntry } from '../household/demo-entry';
 import styles from './about.module.css';
 import { ViewHeader } from './view-header';
 
@@ -10,20 +12,25 @@ const FACTS = [
 
 export function AboutView() {
   return (
-    <div className={styles.about}>
+    <Narrow>
       <ViewHeader title="About this demo" />
-      <dl className={styles.facts}>
-        {FACTS.map(({ term, detail }) => (
-          <div key={term}>
-            <dt>{term}</dt>
-            <dd>{detail}</dd>
-          </div>
-        ))}
-      </dl>
-      <p>This is not a real way to send money.</p>
-      <p>If you clear this browser’s data, the keys and the test money are gone.</p>
-      <p>If you play every person yourself, the guardian is not somebody else.</p>
-      <p>Anyone can read what happens on this network.</p>
-    </div>
+      <div className={styles.about}>
+        <dl className={styles.facts}>
+          {FACTS.map(({ term, detail }) => (
+            <div key={term}>
+              <dt>{term}</dt>
+              <dd>{detail}</dd>
+            </div>
+          ))}
+        </dl>
+        <p>This is not a real way to send money.</p>
+        <p>If you clear this browser’s data, the keys and the test money are gone.</p>
+        <p>If you play every person yourself, the guardian is not somebody else.</p>
+        <p>Anyone can read what happens on this network.</p>
+        <div className={styles.entry}>
+          <DemoEntry />
+        </div>
+      </div>
+    </Narrow>
   );
 }

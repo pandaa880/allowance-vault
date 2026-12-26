@@ -98,7 +98,9 @@ describe('household machine', () => {
     const store = storeWith({ open, create });
     const actor = createActor(householdMachine, { input: { store }, clock }).start();
 
-    clock.increment(STEP_TIMEOUT_MS);
+    clock.increment(STEP_TIMEOUT_MS - 1);
+    expect(actor.getSnapshot().value).toBe('opening');
+    clock.increment(1);
     expect(actor.getSnapshot().value).toBe('openFailed');
     actor.send({ type: 'retry' });
     await reaches(actor, 'absent');

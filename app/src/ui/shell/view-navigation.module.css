@@ -10,20 +10,26 @@
 
 .list {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* Equal, until large text needs more room for one of them. */
+  grid-template-columns: repeat(4, minmax(min-content, 1fr));
+  gap: var(--space-1);
 }
 
 .view {
-  display: grid;
-  justify-items: center;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: var(--space-1);
   padding: var(--space-2) 0;
   border-radius: var(--radius-s);
   text-decoration: none;
 }
 
-.view:hover {
-  background: var(--surface-strong);
+@media (hover: hover) {
+  .view:hover {
+    background: var(--surface-strong);
+  }
 }
 
 .view[aria-current='page'] {
@@ -33,33 +39,44 @@
 .name,
 .detail {
   display: block;
-}
-
-.name {
   font-size: var(--text-s);
   font-weight: 500;
 }
 
-/* The bar has room for one line under each picture. */
-.detail {
-  display: none;
+/* The bar has room for one line: the role, which explains itself. Screen readers get both. */
+@media (max-width: 47.99rem) {
+  .wideOnly {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  /* The grey alone is too faint to be the only sign of the open view. */
+  .view[aria-current='page'] :is(.name, .detail) {
+    font-weight: 700;
+  }
+}
+
+/* On a phone held sideways, or at high zoom, a fixed bar would cover too much. */
+@media (max-height: 24rem) {
+  .navigation {
+    position: static;
+    margin: 0 calc(-1 * var(--space-2));
+  }
 }
 
 @media (min-width: 48rem) {
   .navigation {
     position: static;
-    margin-top: var(--space-3);
+    margin: var(--space-3) 0 0;
     padding: 0;
   }
 
   .list {
     grid-template-columns: 1fr;
-    gap: var(--space-1);
   }
 
   .view {
-    display: flex;
-    align-items: center;
+    flex-direction: row;
     gap: var(--space-3);
     padding: var(--space-2);
   }
@@ -70,8 +87,11 @@
   }
 
   .detail {
-    display: block;
-    color: var(--text-faint);
-    font-size: var(--text-s);
+    color: var(--text-soft);
+    font-weight: 400;
+  }
+
+  .view[aria-current='page'] .name {
+    font-weight: 700;
   }
 }

@@ -1,16 +1,18 @@
 import type { ReactNode } from 'react';
 
+import { HouseholdAnnouncement } from '../household/household-announcement';
 import styles from './app-shell.module.css';
 import { BrandMark } from './brand-mark';
 import { DemoNotice } from './demo-notice';
+import { MAIN_CONTENT_ID } from './main-content';
 import { useFocusAfterNavigation } from './use-focus-after-navigation';
 import { ViewNavigation } from './view-navigation';
 
 export function AppShell({ children }: { readonly children: ReactNode }) {
-  const main = useFocusAfterNavigation<HTMLElement>();
+  useFocusAfterNavigation();
   return (
     <div className={styles.shell}>
-      <a className={styles.skip} href="#main">
+      <a className={styles.skip} href={`#${MAIN_CONTENT_ID}`}>
         Skip to content
       </a>
       <header className={styles.side}>
@@ -19,7 +21,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
       </header>
       <div className={styles.page}>
         <DemoNotice />
-        <main id="main" ref={main} tabIndex={-1} className={styles.main}>
+        <HouseholdAnnouncement />
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className={styles.main}>
           {children}
         </main>
       </div>

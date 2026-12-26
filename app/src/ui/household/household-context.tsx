@@ -1,5 +1,6 @@
 import { createActorContext } from '@xstate/react';
 import type { ReactNode } from 'react';
+import type { StateValueFrom } from 'xstate';
 
 import { householdMachine } from '../../application/household-machine';
 import type { HouseholdStore } from '../../application/ports';
@@ -14,7 +15,10 @@ export function HouseholdProvider({ store, children }: HouseholdProviderProps) {
   );
 }
 
-export const useHouseholdStatus = () => HouseholdActor.useSelector((state) => state.value);
+export type HouseholdStatus = StateValueFrom<typeof householdMachine>;
+
+export const useHouseholdStatus = (): HouseholdStatus =>
+  HouseholdActor.useSelector((state) => state.value);
 
 /** The three addresses, once this browser holds their keys. */
 export const useHousehold = () => HouseholdActor.useSelector((state) => state.context.household);

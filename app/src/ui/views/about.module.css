@@ -1,15 +1,12 @@
 .about {
   display: grid;
   gap: var(--space-3);
-  max-width: 32.5rem;
+  justify-items: start;
   color: var(--text-soft);
 }
 
-.about h1 {
-  color: var(--text);
-}
-
 .facts {
+  width: 100%;
   margin-bottom: var(--space-3);
 }
 
@@ -28,4 +25,11 @@
   color: var(--text);
   font-weight: 500;
   text-align: right;
+}
+
+.entry {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
 }

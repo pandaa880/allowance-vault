@@ -46,19 +46,26 @@ def watched(context, problems):
     return page
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
 def fetch(path):
     try:
-        with urllib.request.urlopen(URL + path) as response:
-            return response.headers, response.read().decode()
+        response = urllib.request.build_opener(NoRedirect).open(URL + path)
     except urllib.error.HTTPError as error:
-        return error.headers, error.read().decode()
+        response = error
+    with response:
+        return response.status, response.headers, response.read().decode()
 
 
 def check_headers():
     nonces = set()
-    for path in ("/", "/", "/sender", "/nowhere"):
-        headers, page = fetch(path)
-        policy = headers["Content-Security-Policy"]
+    for path, expected in (("/", 200), ("/", 200), ("/sender", 200), ("/nowhere", 404)):
+        status, headers, page = fetch(path)
+        assert status == expected, (path, status)
+        [policy] = headers.get_all("Content-Security-Policy")
         [nonce] = re.findall(r"'nonce-([^']+)'", policy)
         inline = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>", page)
         assert inline and all(f'nonce="{nonce}"' in script for script in inline), (path, inline)
@@ -78,7 +85,7 @@ def check_start_and_reload(context, problems):
     assert row["senderFields"] == ["address", "keyPair"], row
     assert row["extractable"] == [False] * 3, row
     page.reload()
-    expect(page.locator("code").first).to_have_attribute("title", row["address"])
+    expect(page.locator("code").first).to_have_text(row["address"])
     return page
 
 
@@ -100,8 +107,9 @@ def check_two_tabs(context, problems):
     for tab in tabs:
         expect(tab.get_by_role("heading", name="People")).to_be_visible()
     assert len(tabs[0].evaluate(READ_KEYS)) == 1, "two tabs made two households"
-    shown = {tab.locator("code").first.get_attribute("title") for tab in tabs}
-    assert len(shown) == 1, shown
+    [row] = tabs[0].evaluate(READ_KEYS)
+    for tab in tabs:
+        expect(tab.locator("code").first).to_have_text(row["address"])
 
 
 def check_keyboard(page):
@@ -120,42 +128,142 @@ def check_keyboard(page):
     expect(page.locator("main")).to_be_focused()
 
 
+def check_names(page):
+    """The same names on a phone, where the bar has room for one line only."""
+    names = ("Rohan Sender", "Meera Family", "Kavita Guardian", "Audit The full record")
+    for width in (390, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.goto(f"{URL}/sender")
+        links = page.get_by_role("navigation", name="Views").get_by_role("link")
+        expect(links).to_have_count(len(names))
+        for link, name in zip(links.all(), names):
+            expect(link).to_have_accessible_name(name)
+
+
+def check_addresses(page):
+    page.set_viewport_size({"width": 320, "height": 640})
+    page.goto(f"{URL}/sender")
+    summary = page.locator("summary")
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("code").last).to_be_visible()
+    bar = page.get_by_role("navigation").bounding_box()
+    box = summary.bounding_box()
+    assert box["y"] + box["height"] <= bar["y"], "the bar covers what has the focus"
+    assert page.evaluate(OVERFLOW) <= 0, "addresses"
+
+
+OVERFLOW = "document.documentElement.scrollWidth - innerWidth"
+CLIPPED = """() => [...document.querySelectorAll('a, button, p, dd, h1, h2')]
+  .filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).clipPath === 'none'
+    && getComputedStyle(e).display !== 'inline').map((e) => e.textContent)"""
+SMALL = """() => [...document.querySelectorAll('main button, main a, main summary, header a, aside a')]
+  .filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent)"""
+
+
+def check_page(page, shots, name):
+    width = page.viewport_size["width"]
+    expect(page.locator("h1")).to_have_count(1)
+    page.wait_for_function("document.fonts.status === 'loaded'")
+    page.wait_for_timeout(200)
+    assert page.evaluate(OVERFLOW) <= 0, (width, name)
+    assert page.evaluate(CLIPPED) == [], (width, name)
+    assert page.evaluate(SMALL) == [], (width, name)
+    if shots:
+        page.screenshot(path=shots / f"{width}-{name}.png")
+
+
 def check_layout(page, shots):
     for width, height in ((320, 640), (390, 844), (768, 1024), (1440, 900)):
         page.set_viewport_size({"width": width, "height": height})
         for path in (*VIEWS, "/nowhere"):
             page.goto(URL + path)
-            expect(page.locator("h1")).to_have_count(1)
-            page.wait_for_function("document.fonts.status === 'loaded'")
-            page.wait_for_timeout(200)
-            overflow = "document.documentElement.scrollWidth - innerWidth"
-            assert page.evaluate(overflow) <= 0, (width, path)
-            clipped = """() => [...document.querySelectorAll('a, button, p, dd, h1, h2')]
-              .filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).clipPath === 'none'
-                && getComputedStyle(e).display !== 'inline').map((e) => e.textContent)"""
-            assert page.evaluate(clipped) == [], (width, path)
-            small = """() => [...document.querySelectorAll('main button, main a, nav a')]
-              .filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent)"""
-            assert page.evaluate(small) == [], (width, path)
-            if shots:
-                page.screenshot(path=shots / f"{width}{path.replace('/', '-')}.png")
+            check_page(page, shots, path.strip("/") or "welcome")
 
 
-def check_failures(browser):
-    broken = {
-        "This browser cannot keep": "crypto.subtle.generateKey = () => Promise.reject(new Error())",
-        "could not be opened": "IDBFactory.prototype.open = () => { throw new Error('blocked') }",
-        "could not start": "IDBObjectStore.prototype.add = () => { throw new Error('full') }",
-    }
-    for message, script in broken.items():
-        context = browser.new_context()
-        context.add_init_script(script)
-        page = context.new_page()
-        page.goto(f"{URL}/sender")
-        if message == "could not start":
-            page.get_by_role("button", name=START).click()
-        expect(page.get_by_text(message)).to_be_visible()
-        context.close()
+def check_large_text(browser, page):
+    """Text at 200%: nothing leaves the page, and the labels in the bar stay apart."""
+    without_keys = browser.new_page()
+    for path in VIEWS:
+        for visitor in (page, without_keys):
+            visitor.set_viewport_size({"width": 390, "height": 844})
+            visitor.goto(URL + path)
+            visitor.evaluate("document.documentElement.style.fontSize = '200%'")
+            assert visitor.evaluate(OVERFLOW) <= 0, path
+        expect(page.get_by_role("navigation")).to_be_visible()
+        labels = page.get_by_role("navigation").locator("a > span").all()
+        boxes = [label.bounding_box() for label in labels]
+        for left, right in zip(boxes, boxes[1:]):
+            assert left["x"] + left["width"] < right["x"], (path, left, right)
+
+
+def check_layout_without_keys(browser, shots):
+    page = browser.new_page(viewport={"width": 320, "height": 640})
+    for path in VIEWS:
+        page.goto(URL + path)
+        expect(page.get_by_role("button", name=START)).to_be_enabled()
+        check_page(page, shots, f"no-keys-{path.strip('/') or 'welcome'}")
+
+
+def breaking(method, error):
+    """Makes a browser method fail until the page sets `healed`."""
+    return f"""(() => {{
+      const original = {method};
+      {method} = function (...given) {{
+        if (!window.healed) throw new Error('{error}');
+        return original.apply(this, given);
+      }};
+    }})()"""
+
+
+BREAK_OPEN = breaking("IDBFactory.prototype.open", "blocked")
+BREAK_SAVE = breaking("IDBObjectStore.prototype.add", "full")
+BREAK_KEYS = "crypto.subtle.generateKey = () => Promise.reject(new Error())"
+
+
+def broken_page(browser, script, path):
+    context = browser.new_context(viewport={"width": 320, "height": 640})
+    context.add_init_script(script)
+    page = context.new_page()
+    page.goto(URL + path)
+    return page
+
+
+def expect_problem(page, shots, title, name):
+    """Said on the page, and read out."""
+    expect(page.locator("main").get_by_text(title)).to_be_visible()
+    expect(page.get_by_role("status")).to_contain_text(title)
+    check_page(page, shots, name)
+
+
+def retry(page):
+    page.evaluate("() => { window.healed = true; }")
+    page.get_by_role("button", name="Try again").click()
+
+
+def check_failures(browser, shots):
+    cannot_run = "This browser cannot run the demo"
+    for path, name in (("/", "welcome"), ("/sender", "sender")):
+        page = broken_page(browser, BREAK_KEYS, path)
+        expect_problem(page, shots, cannot_run, f"unsupported-{name}")
+        expect(page.locator("main").get_by_role("button")).to_have_count(0)
+
+        page = broken_page(browser, BREAK_OPEN, path)
+        expect_problem(page, shots, "could not be opened", f"open-failed-{name}")
+        retry(page)
+        expect(page.get_by_role("button", name=START)).to_be_enabled()
+        expect(page.locator("main")).to_be_focused()
+        expect(page.get_by_role("status")).to_be_empty()
+
+    page = broken_page(browser, BREAK_SAVE, "/sender")
+    page.get_by_role("button", name=START).click()
+    expect_problem(page, shots, "could not start", "create-failed-sender")
+    expect(page.locator("main")).to_be_focused()
+    page.get_by_role("link", name="Family allowance").click()
+    expect_problem(page, shots, "could not start", "create-failed-welcome")
+    retry(page)
+    page.get_by_role("link", name="Continue the demo").click()
+    expect(page.get_by_role("heading", name="People")).to_be_visible()
 
 
 def main():
@@ -176,11 +284,15 @@ def main():
             page = check_start_and_reload(browser.new_context(), problems)
             check_two_tabs(browser.new_context(), problems)
             check_keyboard(page)
+            check_names(page)
+            check_addresses(page)
             check_layout(page, shots)
-            check_failures(browser)
+            check_large_text(browser, page)
+            check_layout_without_keys(browser, shots)
+            check_failures(browser, shots)
             browser.close()
         # The one expected error: the unknown page answers 404.
-        missing = re.compile(rf"Failed to load resource: .* 404 .*{URL}/nowhere")
+        missing = re.compile(rf"Failed to load resource: .* 404 .*{re.escape(URL)}/nowhere")
         unexpected = [p for p in problems if not missing.fullmatch(p)]
         assert not unexpected, unexpected
         print("walk passed")

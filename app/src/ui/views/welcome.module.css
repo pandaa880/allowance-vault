@@ -17,7 +17,7 @@
   text-wrap: balance;
 }
 
-.pitch p {
+.pitch > p {
   max-width: 42ch;
   color: var(--text-soft);
   font-size: var(--text-l);
@@ -33,8 +33,14 @@
 }
 
 .people {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+}
+
+/* On one line the three captions would touch on a phone. */
+.does {
+  display: block;
 }
 
 .people li {
@@ -48,6 +54,15 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-12);
     min-height: min(45rem, calc(100dvh - 8rem));
+  }
+
+  .people {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .does {
+    display: inline;
   }
 
   .picture {

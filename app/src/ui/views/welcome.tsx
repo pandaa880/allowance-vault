@@ -2,7 +2,7 @@ import type { Role } from '../../domain/household';
 import { PERSON_NAMES } from '../../domain/household';
 import { Avatar } from '../components/avatar';
 import { MonthGrid } from '../components/month-grid';
-import { StartDemo } from '../household/start-demo';
+import { DemoEntry } from '../household/demo-entry';
 import styles from './welcome.module.css';
 
 const PARTS: readonly { readonly role: Role; readonly does: string }[] = [
@@ -20,14 +20,16 @@ export function WelcomeView() {
           Set a monthly limit. Family asks when they need money. Someone you trust approves the
           large requests.
         </p>
-        <StartDemo />
+        <DemoEntry />
       </div>
       <div className={styles.picture}>
         <ul className={styles.people}>
           {PARTS.map(({ role, does }) => (
             <li key={role}>
               <Avatar of={role} size="large" />
-              {PERSON_NAMES[role]} {does}
+              <span>
+                {PERSON_NAMES[role]} <span className={styles.does}>{does}</span>
+              </span>
             </li>
           ))}
         </ul>
