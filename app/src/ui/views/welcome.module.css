@@ -1,0 +1,56 @@
+.welcome {
+  display: grid;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.pitch {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-5);
+}
+
+.pitch h1 {
+  font-size: var(--text-display);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.pitch p {
+  max-width: 42ch;
+  color: var(--text-soft);
+  font-size: var(--text-l);
+}
+
+.picture {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.people {
+  display: flex;
+  justify-content: space-between;
+}
+
+.people li {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+}
+
+@media (min-width: 64rem) {
+  .welcome {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-12);
+    min-height: min(45rem, calc(100dvh - 8rem));
+  }
+
+  .picture {
+    padding: var(--space-12);
+  }
+}

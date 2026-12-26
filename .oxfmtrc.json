@@ -3,5 +3,10 @@
   "printWidth": 100,
   "singleQuote": true,
   "trailingComma": "all",
-  "ignorePatterns": ["packages/client/src/generated/**", "packages/client/idl/**"]
+  "ignorePatterns": [
+    "packages/client/src/generated/**",
+    "packages/client/idl/**",
+    "app/dist/**",
+    "app/src/routeTree.gen.ts"
+  ]
 }

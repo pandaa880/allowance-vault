@@ -1,0 +1,19 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: var(--space-1);
+}
+
+.cell {
+  aspect-ratio: 1;
+  border-radius: var(--radius-xs);
+  background: var(--on-accent-faint);
+}
+
+.received {
+  background: var(--received);
+}
+
+.waiting {
+  background: var(--waiting);
+}

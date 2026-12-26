@@ -1,0 +1,36 @@
+.card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.name,
+.role {
+  display: block;
+}
+
+.name {
+  font-weight: 500;
+}
+
+.role,
+.address,
+.note {
+  color: var(--text-soft);
+  font-size: var(--text-s);
+}
+
+.address {
+  margin-left: auto;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}

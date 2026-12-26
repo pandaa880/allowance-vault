@@ -1,0 +1,38 @@
+import type { Role } from '../../domain/household';
+import { PERSON_NAMES } from '../../domain/household';
+import { Avatar } from '../components/avatar';
+import { MonthGrid } from '../components/month-grid';
+import { StartDemo } from '../household/start-demo';
+import styles from './welcome.module.css';
+
+const PARTS: readonly { readonly role: Role; readonly does: string }[] = [
+  { role: 'sender', does: 'sends' },
+  { role: 'guardian', does: 'approves' },
+  { role: 'family', does: 'receives' },
+];
+
+export function WelcomeView() {
+  return (
+    <div className={styles.welcome}>
+      <div className={styles.pitch}>
+        <h1>An allowance for family, with rules you both can see</h1>
+        <p>
+          Set a monthly limit. Family asks when they need money. Someone you trust approves the
+          large requests.
+        </p>
+        <StartDemo />
+      </div>
+      <div className={styles.picture}>
+        <ul className={styles.people}>
+          {PARTS.map(({ role, does }) => (
+            <li key={role}>
+              <Avatar of={role} size="large" />
+              {PERSON_NAMES[role]} {does}
+            </li>
+          ))}
+        </ul>
+        <MonthGrid received={14} waiting={7} />
+      </div>
+    </div>
+  );
+}

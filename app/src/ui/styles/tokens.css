@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light;
+
+  --page: #ffffff;
+  --surface: #f5f4f1;
+  --surface-strong: #ebe9e4;
+  --surface-current: #e2dfd8;
+  --line: #e8e6e1;
+
+  --text: #121211;
+  --text-soft: #4b4a46;
+  --text-faint: #6c6a64;
+
+  --accent: #0f4a34;
+  --accent-strong: #0b3a29;
+  --on-accent: #ffffff;
+  --on-accent-faint: #ffffff24;
+
+  --received: #cfe9d6;
+  --waiting: #f2b63d;
+  --notice: #fdf0d0;
+  --on-notice: #6d4700;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  --radius-xs: 0.3125rem;
+  --radius-s: 0.5625rem;
+  --radius-m: 0.75rem;
+  --radius-l: 1rem;
+  --radius-xl: 1.75rem;
+
+  --text-s: 0.8125rem;
+  --text-m: 0.9375rem;
+  --text-l: 1.125rem;
+  --text-title: clamp(1.4375rem, 1.2rem + 0.8vw, 1.625rem);
+  --text-display: clamp(2.25rem, 1.6rem + 2.4vw, 2.875rem);
+
+  /* The smallest size a finger hits reliably. */
+  --target: 2.75rem;
+  --side-width: 14.5rem;
+}

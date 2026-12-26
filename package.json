@@ -9,8 +9,8 @@
     "gates": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "oxlint --type-aware packages",
-    "format:check": "oxfmt --check packages"
+    "lint": "oxlint --type-aware packages app",
+    "format:check": "oxfmt --check packages app"
   },
   "devDependencies": {
     "oxfmt": "0.79.0",
