@@ -11,7 +11,7 @@ import {
 } from '@solana/kit';
 
 import { giftInstructions } from '../domain/gift.js';
-import type { SponsorLimits } from '../domain/limits.js';
+import { sponsorLimits, type SponsorLimits } from '../domain/limits.js';
 
 /** Rejects when the node gives no answer. */
 export type AccountExists = (account: Address, signal?: AbortSignal) => Promise<boolean>;
@@ -41,7 +41,9 @@ export async function give(
   receiver: Address,
   signal?: AbortSignal,
 ): Promise<GiveResult> {
-  const isOurs = receiver === sponsor.address || receiver === mintAuthority.address;
+  // Checked here too, because this is where the money leaves.
+  const { gift, maxPriorityFeeLamports } = sponsorLimits.parse(limits);
+  const isOurs = [sponsor.address, mintAuthority.address, mint].includes(receiver);
   // Nobody holds a key for an address off the curve, so a gift there would be lost.
   if (isOurs || isOffCurveAddress(receiver)) return { ok: false, reason: 'not_a_wallet' };
   const tokenAccount = await findTokenAccountAddress(receiver, mint);
@@ -56,9 +58,10 @@ export async function give(
       mint,
       receiver,
       tokenAccount,
-      ...limits.gift,
+      lamports: gift.lamports,
+      tokens: gift.tokens,
     }),
-    maxPriorityFeeLamports: limits.maxPriorityFeeLamports,
+    maxPriorityFeeLamports,
     ...(signal && { signal }),
   });
   if (!prepared.ok) return { ok: false, reason: 'would_fail' };

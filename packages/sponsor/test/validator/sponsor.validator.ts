@@ -65,8 +65,8 @@ const tokens = async (owner: Address): Promise<bigint> => {
   return BigInt(value.amount);
 };
 
-/** Sends as a browser would and waits. Returns the fee, or `undefined` if it failed on chain. */
-async function send(wire: ReadonlyUint8Array, skipPreflight = false): Promise<bigint | undefined> {
+/** Sends as a browser would and waits until the transaction is on chain, failed or not. */
+async function send(wire: ReadonlyUint8Array, skipPreflight = false) {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the brand says base64
   const encoded = getBase64Decoder().decode(wire) as Base64EncodedWireTransaction;
   await rpc
@@ -85,7 +85,7 @@ async function send(wire: ReadonlyUint8Array, skipPreflight = false): Promise<bi
         maxSupportedTransactionVersion: 0,
       })
       .send();
-    if (found?.meta) return found.meta.err === null ? found.meta.fee : undefined;
+    if (found?.meta) return { ok: found.meta.err === null, fee: found.meta.fee };
     await sleep(250);
   }
   throw new Error('the transaction was not seen');
@@ -139,7 +139,7 @@ async function sponsored(signer: KeyPairSigner, instructions: ReadonlyArray<Inst
   const { message, priorityFeeLamports } = await prepared(instructions);
   const answer = await askSponsor(await signedBy(message, signer));
   if (!answer.ok) throw new Error(answer.reason);
-  return { fee: await send(answer.wire), expected: 2n * SIGNATURE_FEE + priorityFeeLamports };
+  return { sent: await send(answer.wire), expected: 2n * SIGNATURE_FEE + priorityFeeLamports };
 }
 
 beforeAll(async () => {
@@ -179,8 +179,8 @@ beforeAll(async () => {
   const signed = await signTransactionMessageWithSigners(
     addSignersToTransactionMessage(signers, setUp.message),
   );
-  const fee = await send(getTransactionEncoder().encode(signed));
-  if (fee === undefined) throw new Error('setting up the mint failed');
+  const { ok } = await send(getTransactionEncoder().encode(signed));
+  if (!ok) throw new Error('setting up the mint failed');
 });
 
 afterAll(async () => {
@@ -188,23 +188,24 @@ afterAll(async () => {
 });
 
 describe('the gift', () => {
-  it('asked for twice at once lands once', async () => {
+  it('signed twice, as two different transactions, lands once', async () => {
     const before = await balance(world.sponsor.address);
-    const gifts = await Promise.all([giveTo(world.sender.address), giveTo(world.sender.address)]);
-    const [first, second] = gifts.map((gift) => (gift.ok ? gift.wire : undefined));
-    if (!first || !second) throw new Error('both should be signed');
-    const fee = await send(first);
-    if (fee === undefined) throw new Error('the first gift failed');
+    const first = await giveTo(world.sender.address);
+    const { value: old } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
+    await expect
+      .poll(async () => (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value)
+      .not.toEqual(old);
+    const second = await giveTo(world.sender.address);
+    if (!first.ok || !second.ok) throw new Error('both should be signed');
+    expect(second.wire).not.toEqual(first.wire);
 
-    // The two may be the same bytes, if the node gave the same blockhash.
-    const repeated = await send(second, true).catch(() => undefined);
-    expect([undefined, fee]).toContain(repeated);
+    const landed = await send(first.wire);
+    const refused = await send(second.wire, true);
+    expect([landed.ok, refused.ok]).toEqual([true, false]);
     expect(await balance(world.sender.address)).toBe(limits.gift.lamports);
     expect(await tokens(world.sender.address)).toBe(limits.gift.tokens);
-
     const spent = before - (await balance(world.sponsor.address));
-    const once = limits.gift.lamports + (await rent(165n)) + fee;
-    expect([once, once + fee]).toContain(spent);
+    expect(spent).toBe(limits.gift.lamports + (await rent(165n)) + landed.fee + refused.fee);
   });
 
   it('is refused once it is there', async () => {
@@ -215,13 +216,13 @@ describe('the gift', () => {
 describe('the sponsor pays the fee and nothing else', () => {
   it('for a whole allowance, from a key that had nothing before the gift', async () => {
     const before = await balance(world.sponsor.address);
-    const { fee, expected } = await sponsored(world.sender, [
+    const { sent, expected } = await sponsored(world.sender, [
       await world.openTokenAccount(),
       await world.createAllowance(30n * 24n * 3600n),
       ...(await Promise.all([0, 1, 2, 3].map((number) => world.addRoute(number)))),
       await world.fund(),
     ]);
-    expect(fee).toBe(expected);
+    expect(sent).toEqual({ ok: true, fee: expected });
     expect(before - (await balance(world.sponsor.address))).toBe(expected);
 
     // A queued change needs at most the rent of 200 bytes, and the wallet its own minimum.
@@ -231,8 +232,10 @@ describe('the sponsor pays the fee and nothing else', () => {
 
   it('for a request by a family member who has no SOL', async () => {
     expect(await balance(world.family.address)).toBe(0n);
-    const { fee, expected } = await sponsored(world.family, [await world.requestClaim()]);
-    expect(fee).toBe(expected);
+    const before = await balance(world.sponsor.address);
+    const { sent, expected } = await sponsored(world.family, [await world.requestClaim()]);
+    expect(sent).toEqual({ ok: true, fee: expected });
+    expect(before - (await balance(world.sponsor.address))).toBe(expected);
     expect(await tokens(world.family.address)).toBe(50_000_000n);
   });
 });
@@ -241,7 +244,10 @@ describe('the node says no', () => {
   it('to a transaction that would fail on chain', async () => {
     // The claim exists already.
     const again = await vault.prepare({
-      rpc: { ...cluster, simulate: async () => ({ unitsConsumed: 1n, error: null, logs: [] }) },
+      rpc: {
+        ...cluster,
+        simulate: async () => ({ unitsConsumed: 200_000n, error: null, logs: [] }),
+      },
       feePayer: world.sponsor.address,
       instructions: [await world.requestClaim()],
       maxPriorityFeeLamports: 0n,

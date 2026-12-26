@@ -1,4 +1,9 @@
-import { findTokenAccountAddress, type PrepareRpc } from '@allowance-vault/client';
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+  findTokenAccountAddress,
+  TOKEN_PROGRAM_ADDRESS,
+  type PrepareRpc,
+} from '@allowance-vault/client';
 import {
   assertIsFullySignedTransaction,
   blockhash,
@@ -8,8 +13,9 @@ import {
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { give, sponsorLimits, type AccountExists } from '../src/index.js';
+import { priorityFeeLamports } from '../src/domain/priority-fee.js';
 import { readTransaction } from '../src/domain/read-transaction.js';
-import { createWorld, type World } from './support/vault-instructions.js';
+import { createWorld, SYSTEM_PROGRAM, type World } from './support/vault-instructions.js';
 
 const limits = { maxPriorityFeeLamports: 1_000n, gift: { lamports: 5n, tokens: 7n } };
 
@@ -59,11 +65,46 @@ describe('the gift', () => {
     );
   });
 
-  it('opens the token account in the way that fails when it exists', async () => {
+  it('opens the account so that a second time fails, and sends the set amounts there', async () => {
     const gift = await ask(world.sender.address);
     if (!gift.ok) throw new Error(gift.reason);
     const { instructions } = readTransaction(gift.wire);
-    expect(instructions[2]?.data).toEqual(new Uint8Array([0]));
+    const { sponsor, sender, guardian: mintAuthority, mint } = world;
+    const account = await findTokenAccountAddress(sender.address, mint);
+    // After the two for the compute budget.
+    expect(instructions.slice(2)).toEqual([
+      {
+        program: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        accounts: [
+          sponsor.address,
+          account,
+          sender.address,
+          mint,
+          SYSTEM_PROGRAM,
+          TOKEN_PROGRAM_ADDRESS,
+        ],
+        data: new Uint8Array([0]),
+      },
+      {
+        program: SYSTEM_PROGRAM,
+        accounts: [sponsor.address, sender.address],
+        data: new Uint8Array([2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]),
+      },
+      {
+        program: TOKEN_PROGRAM_ADDRESS,
+        accounts: [mint, account, mintAuthority.address],
+        data: new Uint8Array([7, 7, 0, 0, 0, 0, 0, 0, 0]),
+      },
+    ]);
+  });
+
+  it('keeps the priority fee under the cap when the network is busy', async () => {
+    const busy = { ...node(), getRecentPriorityFees: async () => [10n ** 12n] };
+    const gift = await ask(world.sender.address, busy);
+    if (!gift.ok) throw new Error(gift.reason);
+    const fee = priorityFeeLamports(readTransaction(gift.wire).instructions);
+    expect(fee).toBeGreaterThan(0n);
+    expect(fee).toBeLessThanOrEqual(limits.maxPriorityFeeLamports);
   });
 });
 
@@ -71,7 +112,7 @@ describe('no gift', () => {
   it('for an address without a key, or for ourselves', async () => {
     const offCurve = await findTokenAccountAddress(world.sender.address, world.mint);
     const rpc = node();
-    for (const receiver of [offCurve, world.sponsor.address, world.guardian.address]) {
+    for (const receiver of [offCurve, world.sponsor.address, world.guardian.address, world.mint]) {
       expect(await ask(receiver, rpc)).toEqual({ ok: false, reason: 'not_a_wallet' });
     }
     expect(rpc.simulate).not.toHaveBeenCalled();
@@ -93,6 +134,14 @@ describe('no gift', () => {
 });
 
 describe('the limits', () => {
+  it('are checked again where the money leaves', async () => {
+    const lamports = 5_000_000_000n;
+    const wrong = { ...limits, gift: { ...limits.gift, lamports } };
+    const { sponsor, guardian: mintAuthority, mint, sender } = world;
+    const input = { sponsor, mintAuthority, mint, rpc: node(), accountExists: async () => false };
+    await expect(give({ ...input, limits: wrong }, sender.address)).rejects.toThrow('Too big');
+  });
+
   it('refuse a typing mistake that could empty the key', () => {
     const wrong = [
       { ...limits, maxPriorityFeeLamports: 100_001n },

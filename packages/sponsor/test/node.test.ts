@@ -56,7 +56,8 @@ describe('looking for an account', () => {
     const ask = (result: unknown) => createAccountExists(answering(result).rpc)(sender.address);
     expect(await ask(at({ lamports: 1 }))).toBe(true);
     expect(await ask(at(null))).toBe(false);
-    await expect(ask({ context: { slot: 1 } })).rejects.toThrow('a field is missing');
+    await expect(ask({ context: { slot: 1 } })).rejects.toThrow('expected object');
+    await expect(ask(at(false))).rejects.toThrow('expected object');
   });
 });
 

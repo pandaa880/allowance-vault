@@ -21,7 +21,7 @@ const TIMEOUT_MS = 10_000;
 // kit does not check answers.
 const present = z.unknown().refine((value) => value !== undefined, 'a field is missing');
 const simulation = z.object({ value: z.object({ err: present }) });
-const accountInfo = z.object({ value: present });
+const accountInfo = z.object({ value: z.object({ lamports: z.unknown() }).nullable() });
 
 const limited = (signal?: AbortSignal) => {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
