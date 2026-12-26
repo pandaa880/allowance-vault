@@ -25,8 +25,8 @@ Slice 4 puts four views on top of the program and lets a stranger try it in a br
 
 ### Keys
 
-1. Each role has its own key, made in the sender's browser. No key ever reaches a server. Browsers sign with **non-extractable** WebCrypto keys; one without support for that gets a message, never another way of signing.
-2. **The sender's key is never copyable** and never in a link. The family's and the guardian's keys are: the sender's browser also keeps their seeds, because links need them.
+1. Each role has its own key, made in the sender's browser (the sender may use a wallet instead, see 4). No key ever reaches a server of ours. Browsers sign with **non-extractable** WebCrypto keys; one without support for that gets a message, never another way of signing.
+2. **The sender's key is never copyable** and never in a link. The family's and the guardian's keys are: the sender's browser also keeps their seeds, because links need them. So **every page of the app,** not only the one that opens a link, loads no script, font, image or analytics from another origin, and a content security policy enforces that. QR codes are drawn in the browser.
 3. A role switcher lets one person play all roles.
 4. The sender may connect a wallet of their own instead. The other roles use demo keys.
 5. Clearing the browser loses the keys, and the test tokens with them. The page says so. Recovery for real families is not solved here.
@@ -36,34 +36,38 @@ Slice 4 puts four views on top of the program and lets a stranger try it in a br
 The sender can send the family member and the guardian a link, or show it as a QR code. It opens on any device with that person already chosen.
 
 - **The link carries that person's key.** After the `#` it holds a format version, the role, the allowance address and the seed. Browsers do not send that part to a server. The allowance must exist first.
-- **On opening,** the page reads the link and at once removes that part from the address bar, before anything else runs. It then checks on chain that the allowance exists, is for the demo's mint and names this key in this role. Only then, and after the person presses Continue, does it store the key as non-extractable, under that allowance. It never replaces a key already there for another allowance.
-- **Whoever has the link is that person,** and two devices may hold the same key. Chat apps and browser history may keep the link. The page says so before sending it.
-- The page with a link in it loads no script, font or analytics from another origin, and a content security policy enforces that. An error report never contains the address.
+- **On opening,** the page reads the link and at once replaces the address without that part, so Back does not bring it back, before the app starts. A link with the role "sender" or an unknown version is refused. The page then checks on chain that the allowance belongs to our program, is for the demo's mint and names this key in this role. If a check fails or cannot be done, nothing is stored.
+- **Before Continue** it names the role and the allowance's address, and warns if another allowance is open on this device. Every screen shows which one is open, with a way back to the others.
+- **Continue stores the key** as non-extractable, under allowance, role and public key. Nothing stored is ever overwritten.
+- **Whoever has the link is that person,** and two devices may hold the same key. Chat apps, clipboards, screenshots of the QR code, browser history and browser extensions may keep or read it. The page says so before sending it, and says to send the two links in separate chats. An error report never contains the address.
 
-What a leaked link can do is what ADR 0016 lets a stolen key do, and no more:
+What somebody with a leaked link can do:
 
-| Link     | Can                                                                    | Cannot                                             |
-| -------- | ---------------------------------------------------------------------- | -------------------------------------------------- |
-| Family   | ask up to the monthly limit; use test USDC that arrived in that wallet | pay a new destination, or pass the threshold alone |
-| Guardian | approve or reject, cancel loosenings, undo a tightening, resign        | take money, or change where it goes                |
+| Link     | Can                                                                                                                                            | Cannot                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Family   | ask up to the limit in every period, below the threshold without anyone else; cancel a waiting claim; send test USDC from that wallet anywhere | make the vault pay a new destination, or pass the threshold alone |
+| Guardian | approve or reject, cancel a queued loosening or a new withdrawal account, undo a tightening, resign                                            | take money, or change where it goes                               |
+| Both     | ask and approve up to the limit in every period                                                                                                | pass the limit                                                    |
 
-The sender ends a family link at once by revoking the spender. Ending a guardian link means replacing the guardian, which waits (minutes in the `demo` build).
+**Ending a family link takes two steps.** Revoking the spender stops new requests from it at once. But the same key owns the wallet that all routes pay, so the wallet stays with whoever has the link, and so does everything sent there later. A new spender does not change that, because a route's destination never changes. So the page's "End this link" revokes the spender, then has the sender withdraw and start a new allowance with new keys. From the moment the spender is revoked or differs from the owner of that wallet, the app does not offer to send on those routes.
 
-**What this gives up:** the sender's browser knows the guardian's key. So in this demo the guardian does not protect against a sender's device that was taken over. The page says so. In a real product each person makes their key on their own device and only the address travels.
+**Ending a guardian link** means replacing the guardian, which waits (minutes in the `demo` build). Until then that key can still undo a tightening once. The sender can withdraw at any time, and that is the quick way out.
+
+**What this gives up:** the sender's browser knows the guardian's and the family's keys. So in this demo the guardian does not protect against a sender's device that was taken over, even when the sender uses a wallet of their own: the two keys together can ask and approve up to the limit, every period. The page says so. In a real product each person makes their key on their own device and only the address travels.
 
 ### Purposes are routes
 
-A claim does not record what the money is for, and the hosted demo has no database, so a guardian on another device could not see it. A new hosted allowance therefore gets four wallet routes in a fixed order, all to the family member's wallet: groceries, school, medicine, home (ADR 0003). The app reads the purpose from the route number and says "chosen by" whoever asked. It proves the choice, not what was bought. Purposes are public on chain like the amounts, and the setup page says so.
+A claim does not record what the money is for, and the hosted demo has no database, so a guardian on another device could not see it. A new hosted allowance therefore gets four wallet routes in a fixed order, all to the family member's wallet: groceries, school, medicine, home (ADR 0003). The app reads the purpose from the route number and says "chosen by" whoever asked. It does so only if routes 0 to 3 all exist, are wallet routes and pay the family member's token account. For any other layout, and for later routes, it says "no purpose recorded", because anyone can create an allowance outside the app. The guardian always sees where the money goes too. It proves the choice, not what was bought. Purposes are public on chain like the amounts, and the setup page says so.
 
 ### Plain-words requests on the hosted demo
 
 The sender types a message, a model reads it, and the page fills in a form. ADR 0015 asks for a login, rate limits and a spend limit before hosting. The login was for two things that are not here: payouts without a person (`auto`) and approvals on our server.
 
 1. **Nothing is automatic.** Every answer becomes a form that the sender completes and signs. The amount is always typed by the sender; the model never returns one. The program then applies the limit and the guardian threshold.
-2. The server function takes only the message, at most 500 characters. The demo's names are fixed on the server. It answers with the closed schema of ADR 0015 plus a purpose from the four above or `none`, checked by the same name check. Anything unclear gives an empty form and a reason, never a guess.
-3. The form shows the message next to the recipient. If the message contains a number that differs from the typed amount, code points that out and asks once more.
-4. **Spending:** DeepSeek is prepaid and refuses calls when the balance is used up, so the balance is the hard limit. It has no documented limit per key. So the hosted demo uses its own DeepSeek account with a small balance and no automatic top-up; if a separate account is not possible, the feature stays off there. Input and output length are capped, there is one attempt per message, a rate limit per IP address, and a switch that turns it off.
-5. When it is off, over its limit, slow or failing, the page offers the empty form. Nothing else depends on it, and it shares no key with the sponsor.
+2. The server function takes only the message, at most 500 characters. The demo's names are fixed on the server. It accepts JSON from our own page only, limits the size of the request before reading it, and refuses any other field. It answers with the closed schema of ADR 0015 plus a purpose from the four above or `none`. Code runs the name check of ADR 0015 on the recipient. An intent other than a payout, a failed name check, any risk or a confidence below high gives an empty form and the reason, never a guess. If the purpose is `none`, none is selected and the sender must pick one before signing.
+3. The form shows the message next to the recipient, with hidden characters made visible. If the message contains a number that differs from the typed amount, code points that out and asks once more.
+4. **Spending:** DeepSeek is prepaid and refuses calls when the balance is used up, so the balance is the hard limit. It has no documented limit per key. So the hosted demo uses its own DeepSeek account with a small balance and no automatic top-up; if a separate account is not possible, the feature stays off there. Input and output length are capped, there is one attempt per message (ADR 0015 allows a second), a time limit, a rate limit per IP address, and a switch that turns it off. Before it is turned on, two things must be shown: that calls are refused at zero balance, also when several run at once, and that the evals cover the purpose.
+5. When it is off, over its limit, slow or failing, the page offers the empty form. It shares no key and no rate limit with the sponsor, reading or landing.
 6. The page says before sending that the text goes to DeepSeek and asks for no private details. The message, the names and the answer are not stored or logged by us. ADR 0015's receipts exist only in the local demo.
 
 ### The sponsor: one public endpoint with a funded key
@@ -87,7 +91,7 @@ The key is made for this purpose. It is not the deployer and holds no role in th
 
 ### Reading
 
-- Every open device asks again every few seconds while it is visible, so one device sees what another did. Answers may be cached for about two seconds per allowance. Reading and landing have a rate limit per IP address too.
+- Every open device asks again every few seconds while it is visible, so one device sees what another did. Answers may be cached for about two seconds per allowance. Reading and landing have rate limits per IP address too, each its own and wide enough for several people on one network. The host's firewall keeps all these counts. Expiry checks are never answered from a cache.
 - The hosted views read the chain through a server function that hides the RPC key. It takes an allowance address and returns that allowance with its vault balance, rent reserve, routes, claims, queued change and events, the program's pause state, and the chain's clock. Countdowns use that clock and not the browser's.
 - A second function serves landing (ADR 0017): a recent blockhash, sending bytes that carry the sponsor's signature or are for our program only, and the expiry check. All of it goes to one node that keeps history. Neither function is a general RPC proxy.
 - Everything it returns is public anyway: on chain, anyone can read any allowance. So the hosted demo has no per-role access, and the page does not pretend otherwise.
@@ -111,8 +115,8 @@ On devnet one key can update the program. This is a recorded exception to ADR 00
 
 ## Consequences
 
-- **If the server is taken over,** it can spend the sponsor's SOL, mint test USDC and show false data. It can also serve a page that misuses the browser's keys, or copies the ones in links, as any web app can. With a wallet of their own, the sender sees what they sign.
-- Somebody can use up the DeepSeek balance. Then typed requests stop and the form remains.
+- **If the server is taken over,** it can spend the sponsor's SOL, mint test USDC and show false data. It can also serve a page that misuses the browser's keys, or copies the ones in links, as any web app can. With a wallet of their own, the sender sees what they sign, but not what the other two keys sign.
+- Somebody can use up the DeepSeek balance. Then typed requests stop and the form remains. Somebody can also use up the host's free quota, which all our functions share. Then the whole demo stops.
 - If the RPC node lies, the hosted views lie. There is no second source.
 - The hosted demo shows the program's rules and the flow. It does not show the ledger, the payout workflow or the reconciliation. Those are in the local demo and the video.
 

@@ -113,9 +113,9 @@ merchant-category enforcement, Kora, SF Subscriptions, Seeker (backlog).
 | FR-46 | A queued change of guardian or withdrawal account, and a guardian's resignation, MUST be shown prominently on every view, with the time left. | S4 | ADR 0016, 0020 |
 | FR-47 | The sponsor MUST sign only transactions that pass the checks of ADR 0020, and its key MUST hold only a small, refilled amount. | S4 | ADR 0020 |
 | FR-48 | Payee details MUST be encrypted at rest and deleted once the claim is over and its reversal can no longer be booked. | S4 | ADR 0020, OQ-17 |
-| FR-49 | A person link MUST carry only that person's demo key, after the `#`; the page MUST remove it from the address bar, check it against the chain and ask before storing it. The sender's key MUST never be in a link. | S4 | ADR 0020 |
+| FR-49 | A person link MUST carry no key but that person's demo key, after the `#`; the page MUST remove it from the address bar, check it against the chain and ask before storing it. The sender's key MUST never be in a link, and stored keys MUST never be overwritten. Ending a family link MUST also stop payments to its wallet. | S4 | ADR 0020 |
 | FR-50 | On the hosted demo a plain-words request MUST only fill in a form: the sender types the amount and signs. Spending MUST have a hard limit, and the form MUST work without the model. | S4 | ADR 0015, 0020 |
-| FR-51 | The hosted demo MUST show a claim's purpose from its route, on every device, as chosen and not proven. | S4 | ADR 0003, 0020 |
+| FR-51 | The hosted demo MUST show a claim's purpose from its route, on every device, as chosen and not proven, and MUST show none if the routes are not the app's own layout. | S4 | ADR 0003, 0020 |
 
 ## 4. Invariants (must hold at all times)
 On-chain invariants I1–I13 are in [AGENTS.md](../AGENTS.md) and [05-invariants](05-invariants.md).
