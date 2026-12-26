@@ -122,6 +122,38 @@
           }
         ]
       }
+    },
+    {
+      "files": ["app/src/composition/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/ui/**", "**/routes/**"],
+                "message": "composition only picks adapters"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/routes/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/infrastructure/**"],
+                "message": "routes get adapters from composition"
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

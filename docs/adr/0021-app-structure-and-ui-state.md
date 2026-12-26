@@ -9,7 +9,7 @@ The app holds keys, sends transactions that can fail halfway, and waits for othe
 
 ## Decision
 
-Four layers. Imports point one way, and the linter enforces it.
+Four layers. Imports point one way, and the linter enforces it. One exception: `start.ts`, the server's entry, sets the response headers itself.
 
 ```mermaid
 flowchart LR

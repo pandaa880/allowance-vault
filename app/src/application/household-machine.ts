@@ -15,6 +15,9 @@ const openHousehold = fromPromise<OpenResult, StoreInput>(async ({ input: { stor
   return household ? { kind: 'found', household } : { kind: 'absent' };
 });
 
+/** A browser database can hang without an error, for example behind another tab. */
+export const STEP_TIMEOUT_MS = 10_000;
+
 const createHousehold = fromPromise<Household, StoreInput>(({ input }) => input.store.create());
 
 /**
@@ -55,6 +58,7 @@ export const householdMachine = setup({
         ],
         onError: 'openFailed',
       },
+      after: { [STEP_TIMEOUT_MS]: 'openFailed' },
     },
     absent: { on: { create: 'creating' } },
     creating: {
@@ -67,6 +71,8 @@ export const householdMachine = setup({
         },
         onError: 'createFailed',
       },
+      // A create that finishes late is harmless: the next one returns the same keys.
+      after: { [STEP_TIMEOUT_MS]: 'createFailed' },
     },
     openFailed: { on: { retry: 'opening' } },
     createFailed: { on: { retry: 'creating' } },

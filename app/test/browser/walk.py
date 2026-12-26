@@ -8,10 +8,12 @@ Runs locally, not in CI. Needs Python's Playwright and an installed Chrome.
 
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
@@ -44,12 +46,26 @@ def watched(context, problems):
     return page
 
 
+def fetch(path):
+    try:
+        with urllib.request.urlopen(URL + path) as response:
+            return response.headers, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.headers, error.read().decode()
+
+
 def check_headers():
-    policies = set()
-    for _ in range(2):
-        with urllib.request.urlopen(URL) as response:
-            policies.add(response.headers["Content-Security-Policy"])
-    assert None not in policies and len(policies) == 2, policies
+    nonces = set()
+    for path in ("/", "/", "/sender", "/nowhere"):
+        headers, page = fetch(path)
+        policy = headers["Content-Security-Policy"]
+        [nonce] = re.findall(r"'nonce-([^']+)'", policy)
+        inline = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>", page)
+        assert inline and all(f'nonce="{nonce}"' in script for script in inline), (path, inline)
+        assert "unsafe" not in policy, policy
+        assert headers["Cache-Control"] == "no-store", path
+        nonces.add(nonce)
+    assert len(nonces) == 4, nonces
 
 
 def check_start_and_reload(context, problems):
@@ -67,6 +83,14 @@ def check_start_and_reload(context, problems):
 
 
 def check_two_tabs(context, problems):
+    # Slow keys: both tabs have looked for a household before either one saves its own.
+    context.add_init_script("""{
+      const make = crypto.subtle.generateKey.bind(crypto.subtle);
+      crypto.subtle.generateKey = async (...args) => {
+        await new Promise((done) => setTimeout(done, 700));
+        return make(...args);
+      };
+    }""")
     tabs = [watched(context, problems) for _ in range(2)]
     for tab in tabs:
         tab.goto(URL)
@@ -155,8 +179,9 @@ def main():
             check_layout(page, shots)
             check_failures(browser)
             browser.close()
-        # The unknown page answers 404, which Chrome reports as an error.
-        unexpected = [p for p in problems if not p.endswith("/nowhere")]
+        # The one expected error: the unknown page answers 404.
+        missing = re.compile(rf"Failed to load resource: .* 404 .*{URL}/nowhere")
+        unexpected = [p for p in problems if not missing.fullmatch(p)]
         assert not unexpected, unexpected
         print("walk passed")
     finally:

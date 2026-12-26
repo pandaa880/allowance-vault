@@ -5,7 +5,7 @@ import {
   type Address,
 } from '@solana/kit';
 
-const SEED_BYTES = 32;
+export const SEED_BYTES = 32;
 
 type DemoKey = { readonly address: Address; readonly keyPair: CryptoKeyPair };
 type LinkableDemoKey = DemoKey & { readonly seed: Uint8Array<ArrayBuffer> };
@@ -31,7 +31,7 @@ export async function createLinkableKey(): Promise<LinkableDemoKey> {
 export async function supportsDemoKeys(): Promise<boolean> {
   if (!globalThis.isSecureContext || !globalThis.indexedDB) return false;
   try {
-    await generateKeyPair(false);
+    await Promise.all([createSenderKey(), createLinkableKey()]);
     return true;
   } catch {
     return false;

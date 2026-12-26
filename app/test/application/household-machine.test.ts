@@ -1,8 +1,8 @@
 import { address } from '@solana/kit';
 import { describe, expect, it, vi } from 'vitest';
-import { createActor, waitFor } from 'xstate';
+import { createActor, SimulatedClock, waitFor } from 'xstate';
 
-import { householdMachine } from '../../src/application/household-machine';
+import { householdMachine, STEP_TIMEOUT_MS } from '../../src/application/household-machine';
 import type { HouseholdStore } from '../../src/application/ports';
 import type { Household } from '../../src/domain/household';
 
@@ -24,6 +24,8 @@ const started = (store: HouseholdStore) =>
 
 const reaches = (actor: ReturnType<typeof started>, state: string) =>
   waitFor(actor, ({ value }) => value === state, { timeout: 1_000 });
+
+const never = <T>() => Promise.withResolvers<T>().promise;
 
 describe('household machine', () => {
   it('opens the household that is already on this device', async () => {
@@ -84,5 +86,25 @@ describe('household machine', () => {
     expect((await reaches(actor, 'createFailed')).context.household).toBeUndefined();
     actor.send({ type: 'retry' });
     await reaches(actor, 'ready');
+  });
+
+  it('gives up on a database that never answers, and can try again', async () => {
+    const clock = new SimulatedClock();
+    const open = vi
+      .fn<HouseholdStore['open']>()
+      .mockImplementationOnce(() => never())
+      .mockResolvedValue(undefined);
+    const create = vi.fn<HouseholdStore['create']>(() => never());
+    const store = storeWith({ open, create });
+    const actor = createActor(householdMachine, { input: { store }, clock }).start();
+
+    clock.increment(STEP_TIMEOUT_MS);
+    expect(actor.getSnapshot().value).toBe('openFailed');
+    actor.send({ type: 'retry' });
+    await reaches(actor, 'absent');
+
+    actor.send({ type: 'create' });
+    clock.increment(STEP_TIMEOUT_MS);
+    expect(actor.getSnapshot().value).toBe('createFailed');
   });
 });
