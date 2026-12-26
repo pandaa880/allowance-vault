@@ -106,13 +106,16 @@ merchant-category enforcement, Kora, SF Subscriptions, Seeker (backlog).
 | FR-39 | One TanStack Start app with four views: Sender, Family, Guardian, Audit. | S4 | plan §3 |
 | FR-40 | Live claim status in TanStack DB, read from the chain through a server function. Payee details MUST NOT be returned to a browser. Electric for the ledger's side MAY be added in the local demo. | S4 | ADR 0020, R19 |
 | FR-41 | Pending states MUST be honest on both routes: submitted → confirmed → finalized; sent to partner → partner confirmed. No action on money or rules MAY be shown optimistically. | S4 | ADR 0020, R19 |
-| FR-42 | Hosted wallet-route demo: demo keys made in the browser with a role switcher, and a guardian who may join from another device. "Fund demo" calls a rate-limited server function that mints test USDC, gives the sender the SOL for its accounts, and pays fees. What the single-browser demo does and does not prove MUST be stated on the page. | S4 | ADR 0020, R18 |
+| FR-42 | Hosted wallet-route demo: demo keys made in the browser with a role switcher, and links that open as the family member or the guardian on any device. "Fund demo" calls a rate-limited server function that mints test USDC, gives the sender the SOL for its accounts, and pays fees. What the single-browser demo does and does not prove MUST be stated on the page. | S4 | ADR 0020, R18 |
 | FR-43 | Local partner-route demo from one command (Docker, Solana CLI, Temporal CLI), a fault panel (partner times out after paying, duplicate webhook, reverse after success, kill worker), CI badge, video. | S4 | ADR 0020 |
 | FR-44 | Wallet connect, token-based design system, accessibility (keyboard, contrast, focus). | S4 | plan §3 |
 | FR-45 | Scenario B clip (elder guardian blocks a scam payment) MAY be shown. | S4 | plan §3 |
 | FR-46 | A queued change of guardian or withdrawal account, and a guardian's resignation, MUST be shown prominently on every view, with the time left. | S4 | ADR 0016, 0020 |
 | FR-47 | The sponsor MUST sign only transactions that pass the checks of ADR 0020, and its key MUST hold only a small, refilled amount. | S4 | ADR 0020 |
 | FR-48 | Payee details MUST be encrypted at rest and deleted once the claim is over and its reversal can no longer be booked. | S4 | ADR 0020, OQ-17 |
+| FR-49 | A person link MUST carry no key but that person's demo key, after the `#`; the page MUST remove it from the address bar, check it against the chain and ask before storing it. The sender's key MUST never be in a link, and stored keys MUST never be overwritten. Ending a family link MUST also stop payments to its wallet. | S4 | ADR 0020 |
+| FR-50 | On the hosted demo a plain-words request MUST only fill in a form: the sender types the amount and signs. Spending MUST have a hard limit, and the form MUST work without the model. | S4 | ADR 0015, 0020 |
+| FR-51 | The hosted demo MUST show a claim's purpose from its route, on every device, as chosen and not proven, and MUST show none if the routes are not the app's own layout. | S4 | ADR 0003, 0020 |
 
 ## 4. Invariants (must hold at all times)
 On-chain invariants I1–I13 are in [AGENTS.md](../AGENTS.md) and [05-invariants](05-invariants.md).
@@ -171,7 +174,7 @@ Off-chain invariants L1–L6 are in `05-invariants.md`. Summary:
 | Exit and pause | FR-17–19 | 0008 | R8 |
 | Events and indexer | FR-36–38 | architecture page | R6, R14 |
 | FX and reversals | FR-24, FR-25 | 0006 (update), 0012 (addendum 2026-12-09), 0014 | R11, R16, R17 |
-| App and demo | FR-39–45 | plan §3 | R7, R18, R19 |
+| App and demo | FR-39–51 | plan §3 | R7, R18, R19 |
 | Operations | NFR-3, NFR-5 | — | R20, R21 |
 
 ## 9. Not yet specified (gaps)

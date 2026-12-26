@@ -11,7 +11,12 @@ import { createPgLedger, createPgPool, migrate, PgLedgerRepository } from '../..
 import { ledgerQueries } from '../../src/infrastructure/pg/queries.js';
 import { databaseUrl, databaseUrlFor } from '../support/db.js';
 import { DelegatingTx, wrapRepository } from '../support/delegating-tx.js';
-import { attackWithTablesLocked, holdClaimLock, inRawTransaction } from '../support/raw.js';
+import {
+  ATTACK_TEST_TIMEOUT_MS,
+  attackWithTablesLocked,
+  holdClaimLock,
+  inRawTransaction,
+} from '../support/raw.js';
 import { reversalFixtures, valueOf, type ClaimFixture } from '../support/reversal-fixtures.js';
 import {
   admin,
@@ -486,7 +491,7 @@ const quoteRow = (
   };
 };
 
-describe('database guards on the FX tables', () => {
+describe('database guards on the FX tables', { timeout: ATTACK_TEST_TIMEOUT_MS }, () => {
   const fxAttacks = attacks.mutations.filter((statement) =>
     /ledger\.claim_(fx_terms|confirmed_rates|quotes)/.test(statement),
   );

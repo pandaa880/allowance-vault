@@ -52,8 +52,10 @@ export async function dbAccepts(pool: Pool, sql: string, params: unknown[]): Pro
   }
 }
 
-const LOCK_ATTEMPTS = 200;
-const LOCK_RETRY_MS = 25;
+const LOCK_RETRY_MS = 5;
+const LOCK_WAIT_MS = 30_000;
+/** For tests that call `attackWithTablesLocked`: longer than its wait, so its own error is seen. */
+export const ATTACK_TEST_TIMEOUT_MS = LOCK_WAIT_MS + 10_000;
 
 /**
  * Runs a mutation attack with every ledger table already locked, then always rolls back.
@@ -66,18 +68,18 @@ const LOCK_RETRY_MS = 25;
  * that regressed fails the test without emptying the shared test database.
  */
 export async function attackWithTablesLocked(client: PoolClient, statement: string): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
     await client.query(unitOfWork.begin);
     try {
       await client.query(attacks.lockLedgerTablesNowait);
     } catch (error) {
       await client.query(unitOfWork.rollback);
       if (pgErrorCode(error) !== LOCK_NOT_AVAILABLE) throw error;
-      if (attempt >= LOCK_ATTEMPTS) {
+      if (Date.now() >= deadline) {
         // Contention, not a guard failure: say so instead of surfacing a bare 55P03.
-        const seconds = (LOCK_ATTEMPTS * LOCK_RETRY_MS) / 1000;
         throw new Error(
-          `could not lock every ledger table within ${seconds} s; the attack never ran`,
+          `could not lock every ledger table within ${LOCK_WAIT_MS / 1000} s; the attack never ran`,
           {
             cause: error,
           },
