@@ -35,10 +35,10 @@
 }
 
 .summary {
-  min-height: var(--target);
+  /* As tall as a tap target on one line, with normal spacing on two. */
+  padding: calc((var(--target) - 1lh) / 2) 0;
   border-radius: var(--radius-s);
   font-weight: 500;
-  line-height: var(--target);
   cursor: pointer;
 }
 

@@ -44,7 +44,7 @@
 }
 
 /* The bar has room for one line: the role, which explains itself. Screen readers get both. */
-@media (max-width: 47.99rem) {
+@media (width < 48rem) {
   .wideOnly {
     position: absolute;
     width: 1px;
@@ -61,14 +61,14 @@
 }
 
 /* On a phone held sideways, or at high zoom, a fixed bar would cover too much. */
-@media (max-height: 24rem) {
+@media (height <= 24rem) {
   .navigation {
     position: static;
     margin: 0 calc(-1 * var(--space-2));
   }
 }
 
-@media (min-width: 48rem) {
+@media (width >= 48rem) {
   .navigation {
     position: static;
     margin: var(--space-3) 0 0;
