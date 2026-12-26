@@ -58,4 +58,20 @@ describe('household record', () => {
   it('refuses a record of a version it does not know', async () => {
     expect(householdRecord.safeParse({ ...(await validRecord()), version: 2 }).success).toBe(false);
   });
+
+  it('refuses a seed hidden next to the key pair, a short seed and a bad address', async () => {
+    const record = await validRecord();
+    const { sender, family } = record;
+    const hidden = { ...sender, keyPair: { ...sender.keyPair, seed: new Uint8Array(32) } };
+    const broken = [
+      { ...record, sender: hidden },
+      { ...record, family: { ...family, seed: new Uint8Array(31) } },
+      { ...record, sender: { ...sender, address: 'not-an-address' } },
+    ];
+    expect(broken.map((value) => householdRecord.safeParse(value).success)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
 });

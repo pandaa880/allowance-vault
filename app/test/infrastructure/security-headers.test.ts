@@ -10,7 +10,7 @@ const directives = (nonce: string): ReadonlyMap<string, string> =>
     }),
   );
 
-describe('content security policy', () => {
+describe('security headers', () => {
   it('allows this origin only, and inline scripts only with the nonce', () => {
     const policy = directives('abc');
     expect(policy.get('default-src')).toBe("'none'");
@@ -23,8 +23,19 @@ describe('content security policy', () => {
     expect(valuesOf('base-uri', 'frame-ancestors')).toEqual(["'none'", "'none'"]);
   });
 
-  it('never repeats a nonce', () => {
+  it('keeps pages out of caches and leaks no address', () => {
+    expect(securityHeaders('abc')).toMatchObject({
+      'Cache-Control': 'no-store',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
+  });
+
+  it('makes a new nonce of 128 bits each time', () => {
     const nonces = Array.from({ length: 100 }, createNonce);
     expect(new Set(nonces).size).toBe(nonces.length);
+    expect(new Set(nonces.map((nonce) => atob(nonce).length))).toEqual(new Set([16]));
   });
 });
