@@ -1,18 +1,8 @@
 # 04 — Accounts and signers
 
-> Status: diagram v1.1 draft (2026-11-11). Diagrams follow the proposed ADRs 0001–0010
-> (`adr/README.md`), which are **not accepted yet**. v1.1 adds the payout adapter boundary (0001),
-> route registry, rent reserve (0009) and withdrawal account (0008). D1: on the partner route family
-> members never hold USDC; the vault pays only an allowlisted offshore partner. Fill the tables after
-> the options ADRs. Post diagram v1 publicly, then each revision.
->
-> **v2+ (2026-11-20), diagrams not redrawn yet:** (1) a second route kind, `WALLET`, pays USDC straight
-> to the family wallet and is final at `Released`; (2) "Kora relayer" in the diagrams means the fee
-> payer, a rate-limited serverless function in the hosted demo; (3) the payout worker is a Temporal
-> workflow and the Postgres side is a double-entry ledger. Redraw in slice 3 with the program.
->
-> **Slice 3 (2026-12-25):** ADR 0016 decides the program. The tables below follow it; the older diagrams still
-> show Squads top-ups, a hash-based approval and release before the rate check, and are wrong on those points.
+> Status: matches the program as built in slice 3 ([ADR 0016](adr/0016-on-chain-vault-and-claims.md)) and the app
+> decided for slice 4 ([ADR 0020](adr/0020-app-and-hosted-demo.md)). Earlier versions with Squads and
+> Kora are in the git history.
 
 ## Accounts
 Seeds, payers and closing (ADR 0016). Sizes so far, in bytes with the discriminator: `Allowance` 310, `Route` 109, `Vault` 165, `Claim` 228,
@@ -56,115 +46,92 @@ The fee payer also signs every transaction and has no rights in the program.
 | finish a resignation | anyone, after the delay | no |
 | set or lift the level-2 pause | the pause authority in `Config` (a multisig) | no |
 
-## Diagram v1 — architecture
+## Architecture
 
-Trusted: Squads program, this program's rules, the guardian's key. Untrusted: every client, the
-Kora relayer, the indexer, the payout-partner mock, RPC.
+Trusted: this program's rules and whoever can update it, the sender's key, the guardian's key.
+Untrusted: every page and server of ours, the sponsor, the chain reader, the RPC node. The partner is
+trusted to pay the INR, and holds no power over other claims.
 
 ```mermaid
 flowchart LR
-  subgraph Clients["Clients (untrusted)"]
-    S[Sender app<br/>NRI, Squads member]
-    F[Family app<br/>Phantom Connect email login]
-    G[Guardian app]
-    A[Audit view]
+  subgraph Browser["Browser: one key per role"]
+    S[Sender]
+    F[Family]
+    G[Guardian]
+    A[Audit, no key]
   end
-  subgraph Infra["Infra (untrusted, free tier)"]
-    K[Kora relayer<br/>pays fees only]
-    I[Indexer<br/>Helius poll to Postgres]
-    subgraph Adapter["Payout adapter boundary (0001)"]
-      P[India adapter MOCK<br/>offshore licensed partner,<br/>attester key]
-      US[US adapter<br/>scenario B, later]
-    end
+  subgraph Server["Our server: no key the program accepts"]
+    SP[Sponsor: pays fees only]
+    RD[Read function]
   end
-  subgraph Chain["Solana devnet (trusted rules)"]
-    SQ[Squads v4 treasury<br/>spending limit]
-    subgraph AV["allowance_vault program"]
-      POL[(Policy PDA<br/>cap, period, guardian,<br/>routes, version)]
-      VLT[(Vault USDC account<br/>PDA owned)]
-      CLM[(Claim PDAs<br/>state machine)]
-      RT[(Route registry<br/>settlement account,<br/>attester key, kind)]
-      RR[(Rent reserve PDA<br/>owner-funded SOL)]
-    end
-    PS[(Partner settlement<br/>USDC account, allowlisted)]
+  subgraph Program["allowance_vault on Solana"]
+    AL[(Allowance: rules)]
+    CL[(Claim)]
+    V[(Vault: USDC)]
   end
-  BANK[Licensed INR rail<br/>AD bank or RDA, simulated]
-  FAM[Family bank account or biller]
-
-  S -->|propose and approve| SQ
-  SQ -->|set_policy, Squads signs| POL
-  SQ -->|capped USDC top-up| VLT
-  F -->|request_claim| K
-  G -->|approve_claim| K
-  K -->|sponsored tx| CLM
-  CLM -->|release| VLT
-  VLT -->|USDC only to a registered route| PS
-  VLT -->|withdraw, registered account only| SQ
-  RT -.->|fixes destination| PS
-  RR -.->|claim rent| CLM
-  CLM -.->|Released event| P
-  P -->|INR payout| BANK --> FAM
-  P -->|confirm_payout with receipt_hash| CLM
-  AV -.->|events| I --> A
+  W[(Family wallet)]
+  subgraph Partner["Partner route, local demo"]
+    CR[Chain reader] --> WF[PayoutWorkflow and ledger]
+    WF --> P[Partner, mock]
+  end
+  S -- signed --> SP
+  F -- signed --> SP
+  G -- signed --> SP
+  SP --> AL
+  SP --> CL
+  CL -- wallet route --> V --> W
+  P -- captures an approved claim --> CL
+  V -- partner route --> P
+  CL -. finalized events .-> CR
+  CL -. events .-> RD --> A
 ```
 
-## Diagram v1 — end-to-end sequence
+## A claim's life
 
-Example numbers only: cap 300 USDC per 30-day period, guardian needed above 100 USDC.
+```mermaid
+stateDiagram-v2
+  [*] --> Requested: above the threshold
+  [*] --> Approved: partner route, up to the threshold
+  [*] --> Released: wallet route, up to the threshold
+  Requested --> Approved: guardian approves, partner route
+  Requested --> Released: guardian approves, wallet route
+  Requested --> Rejected: guardian rejects
+  Requested --> Cancelled
+  Requested --> Expired
+  Approved --> Released: partner captures the USDC
+  Approved --> Cancelled
+  Approved --> Expired
+  Released --> PartnerConfirmed: INR paid
+  Released --> PayoutFailed: INR not paid
+  Released --> Refunded: partner returns the USDC
+  PayoutFailed --> Refunded: partner returns the USDC
+  PartnerConfirmed --> Refunded: a later reversal
+```
+
+`Cancelled` is by the sender or the spender, or by anyone after a rules change. `Expired` is 24 hours after
+the request, or after the approval. A wallet claim is final at `Released`.
+
+## A large claim on the partner route
 
 ```mermaid
 sequenceDiagram
   autonumber
-  actor S as Sender (NRI)
-  participant SQ as Squads treasury
-  participant V as allowance_vault program
-  actor F as Family member
-  participant K as Kora relayer
+  actor F as Family
   actor G as Guardian
-  participant P as Payout partner (mock)
-  participant I as Indexer and audit view
-
-  Note over S,V: Setup, once
-  S->>SQ: Propose create_policy (cap 300 USDC per 30 days, guardian above 100, routes)
-  SQ->>V: Execute create_policy, Squads vault signs
-  V-->>I: PolicyCreated event
-
-  Note over S,V: Each period
-  S->>SQ: Approve top-up
-  SQ->>V: USDC into vault PDA, within Squads spending limit
-  V-->>I: VaultFunded
-
-  Note over F,P: Small claim, no guardian needed
-  F->>K: Sign request_claim (school_fees, 80 USDC, biller ref hash)
-  K->>V: Relay tx, Kora pays fee only
-  V->>V: Check period index, cap, route, claim counter
-  V->>P: Release 80 USDC to allowlisted partner settlement account
-  V-->>I: ClaimReleased
-  P->>P: Pay INR via licensed rail (simulated)
-  P->>V: confirm_payout (claim id, receipt_hash), partner attester signs
-  V-->>I: PayoutConfirmed
-  I-->>S: Receipt with remittance ref
-  I-->>F: Same receipt
-
-  Note over F,G: Large claim, guardian co-sign
-  F->>K: Sign request_claim (150 USDC, above threshold)
-  K->>V: Relay
-  V-->>I: ClaimRequested, needs guardian
-  G->>K: Sign approve_claim (claim hash)
-  K->>V: Relay
-  V->>V: Hash binds amount, route, mint, policy version, expiry
-  V->>P: Release 150 USDC
-  V-->>I: ClaimReleased
-
-  Note over F,V: Over the cap
-  F->>K: request_claim 200 USDC (period total would be 430, cap is 300)
-  K->>V: Relay
-  V--xK: Error CapExceeded, no funds move
+  participant V as Program
+  participant W as PayoutWorkflow
+  participant P as Partner (mock)
+  F->>V: request_claim (240 USDC, biller hash)
+  V-->>G: waits for approval
+  G->>V: approve_claim (same amount, route, biller hash)
+  V-->>W: ClaimApproved, once finalized
+  W->>W: reserve the amount, check the rate
+  W->>P: pay this claim
+  P->>V: capture_claim
+  V->>P: 240 USDC to the partner's recorded account
+  P->>P: wait until final, then pay the INR (simulated)
+  P->>V: confirm_payout (receipt hash)
 ```
-
-Not shown yet: `Rejected`, `Expired`, `Cancelled`, sender revoke and withdraw (invariant 11),
-guardian rotation timelock (D3), policy version bump (D6). Next: claim lifecycle as
-`stateDiagram-v2`.
 
 ## Scenario B (second demo) — US elder money guardian
 
@@ -173,53 +140,16 @@ Same program, different role mapping. Design rule: the program knows **owner**, 
 
 | Role | Scenario A, India (primary) | Scenario B, US elder |
 |---|---|---|
-| Funds owner | Sender (NRI) via Squads | Parent, own vault (single key or Squads) |
+| Funds owner | Sender (NRI) | Parent, own vault |
 | Spender | Family member files claims | Parent pays own bills |
 | Guardian | Independent co-signer above threshold | Adult child: approve, reject or delay; never moves funds or edits payees alone |
 | Payout adapter (mock) | Offshore partner → licensed INR rail | US card issuer or ACH bill-pay partner |
-| Spender holds USDC? | No (D1, proposed) | Yes, adult in the US, hidden behind the app |
+| Spender holds USDC? | Not on the partner route | Yes, adult in the US, hidden behind the app |
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor M as Parent (owner)
-  actor C as Adult child (guardian)
-  actor X as Scammer
-  participant K as Kora relayer
-  participant V as allowance_vault program
-  participant P as Bill-pay partner (mock)
-  participant I as Indexer and alerts
-
-  Note over M,V: Setup, once
-  M->>V: create_policy (daily cap 300, guardian above 500, new-payee delay 72h, rule-change timelock 48h)
-  C->>V: accept_guardian
-  M->>V: add_payee (electric utility, pharmacy), active after delay
-  V-->>I: PolicyCreated, PayeeAdded
-
-  Note over M,P: Normal bill, allowlisted and under the cap
-  M->>K: pay 120 USDC to electric utility
-  K->>V: Relay tx
-  V->>P: Release 120 USDC to the utility route
-  P->>V: confirm_payout (receipt_hash)
-  V-->>I: PayoutConfirmed
-  I-->>C: Receipt (no action needed)
-
-  Note over X,C: Scam attempt
-  X->>M: Urgent call, "move 5,000 to a safe account now"
-  M->>K: add_payee (unknown account) and pay 5,000 USDC
-  K->>V: Relay
-  V->>V: New payee pending 72h, amount above guardian threshold
-  V-->>I: PaymentHeld (new payee, needs guardian)
-  I-->>C: Alert
-  C->>K: reject_payment (payment hash)
-  K->>V: Relay
-  V-->>I: PaymentRejected, no funds moved
-
-  Note over X,V: Scammer pushes to remove the guardian
-  M->>V: remove_guardian
-  V-->>I: RuleChangeQueued, effective after 48h
-  I-->>C: Alert, time to call the parent
-```
+With the rules as built: a new payee waits 1 day, removing the guardian waits 7 days, and a payment
+above the threshold needs the guardian. So "move 5,000 to a safe account now" cannot leave the vault
+at once. Two parts are not built: a guardian's "no" that expires (OQ-15), and alerts that reach
+someone who does not have the app open.
 
 **Open design tensions (ADRs needed, security reasoning):**
 1. **Invariant 11 vs scams.** "Owner can always withdraw" is exactly the scam path. Proposal:
