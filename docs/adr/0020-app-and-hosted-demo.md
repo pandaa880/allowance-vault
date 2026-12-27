@@ -82,6 +82,8 @@ It signs a transaction only if all of these hold, judged on the bytes it signs:
 
 **The sponsor signs and never sends.** The browser stores the message with the role's signature before it asks. It gets the full bytes back, stores them, and only then sends them. If the answer is lost it asks again with the same message, and Ed25519 gives the same signature. So a lost answer never leads to a second `fund` or `withdraw` (ADR 0017).
 
+**When the sponsor has no SOL,** the sender's own key pays the fee for taking money back, demo keys included (FR-17). The gift leaves the sender enough SOL for that. The page offers this only for a withdrawal.
+
 The starting gift is built by the server alone: fixed amounts, one per address, checked on chain. It opens the sender's token account in the way that fails when the account exists, so of two gifts asked for at once only one lands. The browser sends it, like everything else. Addresses are free, so that check stops accidents and not attackers. What limits an attacker:
 
 - one rate limit per IP address, counted together for signing, the gift and typed requests. The server keeps no state, so the host's firewall enforces it, and the free plan allows one such rule per project. It slows an attacker and is not a guarantee;
@@ -112,6 +114,15 @@ Encrypted with a key that is not in the database, and deleted once the claim is 
 ### Program updates
 
 On devnet one key can update the program. This is a recorded exception to ADR 0008 and 0016, which ask for a multisig, and holds only while there is nothing of value in it.
+
+## Addendum 2026-12-27: choices from the design review
+
+The review and the flows are in [docs/design](../design/REVIEW.md).
+
+- A demo month lasts 10 minutes, so a request cannot outlive its month by much.
+- Only the sender can ask in plain words. The family member uses the form.
+- The app has no form to change the withdrawal wallet. The warning about such a change stays, because the program allows it.
+- An expired request blocks the next one until it is closed. The app closes it in the same transaction as the next request, so the sponsor accepts both together.
 
 ## Consequences
 

@@ -4,15 +4,19 @@
 - **Date:** 2026-11-11
 
 ## Context
+
 Money moves only through claim transitions. Scenario A's spender is a family member; scenario B's
 spender is the owner. One state machine should serve both.
 
 ## Options
+
 1. Separate instructions per scenario. Duplicated checks.
 2. **One `spender` role and one claim state machine.**
 
 ## Decision
+
 Option 2.
+
 - **States:** `Requested → Approved (only if above threshold) → Released → PartnerConfirmed`.
   Terminal: `Rejected`, `Expired`, `Cancelled`, `PayoutFailed`.
 - **One handler per transition**; each checks the current state, the signer and the recorded
@@ -24,10 +28,12 @@ Option 2.
   needs a partner-signed return.
 
 ## Consequences
+
 - The diagram in `../04-accounts.md` needs a `stateDiagram-v2` from this list.
 - Released and PartnerConfirmed stay separate so the UI never shows "paid" on our word alone.
 
 ## Update 2026-11-20 (v2+, proposed)
+
 - **Wallet route claims** go `Requested → Approved (if above threshold) → Released` and stop there:
   no attester, so no `PartnerConfirmed`. Released is final.
 - **PayoutFailed refund question:** slice 2 answers it with partner reversals. A reversal after
@@ -37,4 +43,5 @@ Option 2.
   lands in slice 3.
 
 ## What would change this
+
 Scenario B needs a transition A can't share (for example scheduled recurring bills).

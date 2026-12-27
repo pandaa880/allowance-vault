@@ -7,6 +7,7 @@
 > `../09-open-questions.md` (2026-11-24); you accepted this text on 2026-11-24. Items marked `[YOU]` or "proposed" inside stay open.
 
 ## Context
+
 The partner route pays INR through a licensed partner. Paying involves two systems that cannot
 change together: our database and the partner. A crash between "partner debited" and "ledger
 settled" leaves them disagreeing, and Temporal retries by design, so after a restart the workflow
@@ -19,6 +20,7 @@ hosting; invariants L1 (booked at most once, reworded 2026-12-07), L2 (balanced,
 different request is rejected) in `../05-invariants.md`.
 
 ## Options
+
 1. **Intent first, then ask the partner before any retry.** The ledger records the intent before
    acting; after an unknown outcome the workflow enquires, waits out a consistency window, and only
    then retries with the same reference. Cost: needs a status endpoint and a wait window.
@@ -35,6 +37,7 @@ after a debit on demand. Sources: Stripe idempotent requests (`docs.stripe.com/a
 Stripe cross-border payouts and India pages. India support for Stripe, Deel and Skydo is unconfirmed.
 
 ## Decision
+
 **Option 1**, with partner idempotency as a second layer and reconciliation (slice 2) as the
 backstop.
 
@@ -62,6 +65,7 @@ sequenceDiagram
 ```
 
 **Rules**
+
 - **Block until asked.** After an unknown outcome the workflow does not retry the pay call until
   the partner has answered an enquiry. The ledger shows `payout_unknown`, never failed or settled,
   and funds stay reserved.
@@ -76,7 +80,7 @@ sequenceDiagram
 on the natural key `(vault, recipient, currency, amount, period)` while the intent is open (a
 partial unique index), so a re-tap or a retry after a crash returns the same intent. The route is
 not in the key: a failed partner route retried through the wallet route stays one intent.
-*Accepted 2026-11-24, implemented in slice 3 (backlog):* because of that, an intent switches route
+_Accepted 2026-11-24, implemented in slice 3 (backlog):_ because of that, an intent switches route
 only after the first route's payout is definitely failed (the partner has answered and the "not
 found" window has passed), otherwise a double payout across routes is possible. Ids from a client are untrusted: unique on `(user, id)`, ownership checks on every call, and the id never grants authority. The cap is enforced atomically with the reserve
 as the backstop. Fields excluded from the key because they change on a retry: time, request id,
@@ -90,6 +94,7 @@ and ignored. Slice 1 proves a dropped event causes no payout and a later redeliv
 noticing a lost event is slice 2 reconciliation.
 
 **Mock partner contract (OQ-20).** Own mock, Stripe-convention API, with two modes in slice 1.
+
 - Stripe-convention fields: `Idempotency-Key`, a `metadata` object (carries `claimId`), `payout.*`
   event names.
 - Endpoints: `POST /payouts`, `GET /payouts/{id}`, `GET /payouts?reference=<claimId>`.
@@ -138,6 +143,7 @@ exposure. Both defaults above are placeholders, not industry standards.
 ```
 
 ## Consequences
+
 - **Easier:** the "timeout after debit, retry, one payout" test (FR-22) is a direct consequence of
   the rules; every partner is compared against one capability list; policy changes do not touch the
   workflow.
@@ -152,11 +158,13 @@ exposure. Both defaults above are placeholders, not industry standards.
   flight are an open problem (OQ-06, before slice 2).
 
 ## What would change this
+
 - A real partner whose enquiry is never consistent, or that offers no way to look up by reference.
 - Temporal history growth or cost becoming a problem at the volumes we test.
 - A decision to use a real partner sandbox (then the capability descriptor is revisited).
 
 ## Addendum 2026-11-29: webhook signature format (PR 2b)
+
 - The mock partner signs webhooks with the [Standard Webhooks](https://www.standardwebhooks.com/)
   `v1` scheme through the `standardwebhooks` package (pinned 1.3.0). This fixes the "timestamp
   header" left open above: headers `webhook-id`, `webhook-timestamp`, `webhook-signature`;
@@ -170,6 +178,7 @@ exposure. Both defaults above are placeholders, not industry standards.
   response. Every non-2xx answer is retried (5 s, 5 min, 30 min, 2 h, 5 h, then 10 h) for up to 72 h.
 
 ## Addendum 2026-12-07: partner behaviour is a fixed assumption
+
 - **Decision (user):** we don't control the partner, so its behaviour is a stated assumption, not
   something we keep testing against: it honours idempotency keys, ends each payout as `paid` or
   `failed`, and signs its webhooks (strong mode). The weak mode stays as built in slice 1 and gets
@@ -184,7 +193,9 @@ exposure. Both defaults above are placeholders, not industry standards.
   outcome (unit-tested mapping), the path the integration tests cover with dropped replies.
 
 ## Addendum 2026-12-22: quote order and expiry, as built in slice 2
+
 This replaces "Order" and the expired-quote part of "FX risk" above.
+
 - **Order:** reserve, quote, check the band, bind the quote, pay. The ledger binds a quote only to a
   reserved claim.
 - **Expired quote:** it is replaced with a new one; it does not by itself hold the claim.

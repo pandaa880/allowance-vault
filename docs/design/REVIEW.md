@@ -55,6 +55,8 @@ The approved look stays: deep green, warm grey, 40 squares. Two small changes to
 
 ## Questions for the owner
 
+The owner accepted all recommendations on 2026-12-27 ([ADR 0020](../adr/0020-app-and-hosted-demo.md), addendum).
+
 1. **How long is a demo month?** The mockup used 5 minutes, but a request stays open for 10, so it can outlive its month and the squares then look wrong. The app may choose any length from 2 minutes. _Recommended: 10 minutes. The wireframes use it._
 2. **May Meera also ask in her own words?** ADR 0020 gives the message box to the sender only, and its name check needs a name in the message. The wireframes show Meera's version, marked as a proposal. _Recommended: no. The family form has two fields, and a yes needs a change to the ADR and new evals._
 3. **Keep the form for another "take money back" wallet out of the app?** Few visitors need it and a typing mistake is costly. The warning stays, because the program allows the change. _Recommended: leave it out._

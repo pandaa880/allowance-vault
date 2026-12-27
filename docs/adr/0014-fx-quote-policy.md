@@ -7,12 +7,14 @@
 > partner here is a mock. Not legal advice.
 
 ## Context
+
 On the partner route a claim in USDC becomes INR at the partner. Between "the family asks" and "the
 partner pays" a rate can move. Someone carries that move: the sender, the family or us. OQ-07 asked
 when the rate is locked and who pays. ADR 0011 gave a default and left it open; FR-24 and L5 name it.
 The ledger (ADR 0012) counts in USDC base units and must stay conserved whatever the policy decides.
 
 ## Options
+
 1. **Quote before release and bind it.** The partner quotes USDC→INR with an expiry. The quote is
    bound to the claim before the payout starts. Cost: a claim can wait on an expired quote.
 2. **Re-quote after release, sender absorbs.** Pay first, price later. Cost: the family cannot know
@@ -36,7 +38,9 @@ The ledger (ADR 0012) counts in USDC base units and must stay conserved whatever
    allowance; we hold no funds and must not take open FX risk (invariant 1, legal guardrail).
 
 ## Decision
+
 Options 1 and 3b together; after the payout starts, the partner honours the bound quote.
+
 - **Two clocks.** The partner's quote has a lifetime (**60 s** in the mock). The family confirms a
   rate, which anchors a **one-sided consent band**: a new rate may be at most **1 % worse for the
   family** (fewer INR per USDC). A better rate goes ahead; a two-sided band would hold the family's
@@ -108,6 +112,7 @@ debited for that quote, and the workflow then pays again with a new one. A partn
 promise this cannot be integrated without changing the re-quote step.
 
 ## Consequences
+
 - **Easier:** the family sees a price before money leaves; the sender's risk is bounded by the quote
   band plus the time to pay; holds happen only when the price really moves, not because our pipeline
   is slow; L5 is testable: no payout starts on an expired quote or outside the band.
@@ -120,6 +125,7 @@ promise this cannot be integrated without changing the re-quote step.
 - L5 in `../05-invariants.md` reads as: "a payout starts only on an unexpired quote no more than 1 % worse than the rate the family confirmed; otherwise it is held until re-confirmed, declined or expired; after it starts the partner honours the quote and any USDC difference is charged to the sender".
 
 ## What would change this
+
 - A real partner that cannot quote with an expiry, or that settles a different USDC amount often
   (then `fx_adjustment` becomes the normal path).
 - Rail times that make a 60 s lifetime or a 1 % tolerance clearly wrong in the demo.

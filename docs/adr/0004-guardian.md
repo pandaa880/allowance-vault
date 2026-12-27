@@ -4,16 +4,20 @@
 - **Date:** 2026-11-11
 
 ## Context
+
 Large claims need a second person (I4). The guardian protects the owner's money, but a guardian
 key can be phished, and in scenario B a relative guardian can be the abuser.
 
 ## Options
+
 1. Guardian signs every claim. Safe, unusable.
 2. **Guardian signs only above a per-spender threshold, over a hash that binds the claim.**
 3. Guardian as a full co-owner. Too much power; they could move funds.
 
 ## Decision
+
 Option 2.
+
 - **Hash binds:** spender, route, amount, mint, period index, policy version, claim id, expiry.
   Change any field and the approval is invalid.
 - **Powers:** approve or reject only. The guardian can never move funds, add routes, change
@@ -27,9 +31,11 @@ Option 2.
   resign after a delay but never names their own replacement.
 
 ## Consequences
+
 - Guardian plus spender collusion can still take up to the cap → bounded by caps and routes;
   stated as a trust assumption.
 - Tests: mutate each bound field, replay, expire, guardian = spender.
 
 ## What would change this
+
 Demo users find the threshold confusing, or a real partner offers its own approval step.

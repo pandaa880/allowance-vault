@@ -7,6 +7,7 @@
 > `../09-open-questions.md` (2026-11-24); you accepted this text on 2026-11-24. Items marked `[YOU]` or "proposed" inside stay open.
 
 ## Context
+
 The payout workflow (ADR 0011) needs a record of what we owe, what is in flight and what has
 left, that survives crashes and retries and can be checked against the partner and the chain. The
 old conservation rule, `funded = held + released + refunded` (L4), depends on an undecided design
@@ -20,6 +21,7 @@ append-only but people may ask for their data to be deleted (OQ-17); rule change
 over time (OQ-14).
 
 ## Options
+
 1. **Balances per account, updated in place.** Simple reads. Cost: no audit trail, and a crash or
    a bug silently changes history.
 2. **Double-entry, append-only journal in Postgres.** Every entry moves value from one account to
@@ -28,19 +30,20 @@ over time (OQ-14).
    needs; YAGNI.
 
 ## Decision
+
 **Option 2**: a double-entry, append-only journal in Postgres. Integer base units only (USDC 6
 decimals, INR 2 decimals, `bigint`), never floats.
 
 **Accounts (flow-based, location-free)**
 
-| Account | Meaning |
-|---|---|
-| `authorized` | Amount the sender's rules allow in a period (set by the `AllowanceFunded` event) |
-| `reserved` | Set aside for a claim, outcome not final (includes `payout_unknown`) |
-| `released` | Paid out to a route |
-| `refunded` | Returned to the sender; its own account, not folded into unused |
-| `fx_adjustment` | Explicit difference when a rate moves and someone carries it |
-| `unused` | Derived: `authorized` minus the other accounts. Not stored, computed per period |
+| Account         | Meaning                                                                          |
+| --------------- | -------------------------------------------------------------------------------- |
+| `authorized`    | Amount the sender's rules allow in a period (set by the `AllowanceFunded` event) |
+| `reserved`      | Set aside for a claim, outcome not final (includes `payout_unknown`)             |
+| `released`      | Paid out to a route                                                              |
+| `refunded`      | Returned to the sender; its own account, not folded into unused                  |
+| `fx_adjustment` | Explicit difference when a rate moves and someone carries it                     |
+| `unused`        | Derived: `authorized` minus the other accounts. Not stored, computed per period  |
 
 "Funded" is an event, `AllowanceFunded(amount)`, that references the on-chain limit. It is not a
 balance. Under the lean in ADR 0002 (sender-owned Squads smart account with limits) we never hold
@@ -50,6 +53,7 @@ slice 3, it is used with devnet test tokens only, and the same accounts still ap
 **Conservation (replaces L4)**
 (The wording below is superseded by the 2026-12-09 addendum: its "Per claim" paragraph, the `restored` term in
 the period equation (written out in L4 as `− restored`), and the `fx_adjustment` exception to `unused >= 0`.)
+
 - **Per claim:** each claim's reserved amount ends in exactly one of `released` or `refunded`
   (plus an `fx_adjustment` entry when a move is carried).
 - **Per period:** `authorized = unused + reserved + released + refunded + fx_adjustment`. Because
@@ -73,13 +77,13 @@ partner's signed receipt has arrived; `settled` means statement reconciliation h
 (slice 2; the slice 1 mock uses a short fixed window). The user sees "partner confirmed" at the
 receipt; the ledger waits for the statement before calling it final.
 
-| FR-12 state (on-chain, user-facing) | Off-chain sub-states |
-|---|---|
-| `Requested`, `Approved` | none: the payout has not started |
-| `Released` | `reserved`, `payout_unknown`, `paid` (until the signed receipt arrives) |
-| `PartnerConfirmed` | `paid` plus signed receipt; becomes `settled` after reconciliation |
-| `PayoutFailed` | `failed` |
-| after `PartnerConfirmed` | `reversed` and post-settlement adjustments, shown as events, not new FR-12 states |
+| FR-12 state (on-chain, user-facing) | Off-chain sub-states                                                              |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| `Requested`, `Approved`             | none: the payout has not started                                                  |
+| `Released`                          | `reserved`, `payout_unknown`, `paid` (until the signed receipt arrives)           |
+| `PartnerConfirmed`                  | `paid` plus signed receipt; becomes `settled` after reconciliation                |
+| `PayoutFailed`                      | `failed`                                                                          |
+| after `PartnerConfirmed`            | `reversed` and post-settlement adjustments, shown as events, not new FR-12 states |
 
 **Post-settlement adjustments (decided 2026-11-23).** A return after `settled` is a new linked
 `post_settlement_adjustment` record; `settled` stays final. Reason codes: `bank_return`,
@@ -126,11 +130,11 @@ keep a partner-side token. Deleting a person erases the mutable row (pseudonymiz
 entries stay. Retention (project default set 2026-11-24, **not legal advice**; a CA or lawyer must confirm
 before any real deployment):
 
-| Record | Kept | Why |
-|---|---|---|
-| Ledger entries, receipts, partner events (opaque ids, amounts, states) | 8 years after the claim's final state | Secondary sources cite 8 years under the Companies Act and 5 to 10 under bank and RBI rules; we take the longest commonly cited |
-| Personal-data store (name, phone, partner token) | Erased on request; otherwise removed 12 months after the vault closes | Keep only while the purpose lasts; statutory records stay in the ledger under opaque ids |
-| Application logs | 90 days | Logs carry no personal data (tested) and are not records of account |
+| Record                                                                 | Kept                                                                  | Why                                                                                                                             |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger entries, receipts, partner events (opaque ids, amounts, states) | 8 years after the claim's final state                                 | Secondary sources cite 8 years under the Companies Act and 5 to 10 under bank and RBI rules; we take the longest commonly cited |
+| Personal-data store (name, phone, partner token)                       | Erased on request; otherwise removed 12 months after the vault closes | Keep only while the purpose lasts; statutory records stay in the ledger under opaque ids                                        |
+| Application logs                                                       | 90 days                                                               | Logs carry no personal data (tested) and are not records of account                                                             |
 
 Where a legal retention period applies to a record, it overrides an erasure request for that record,
 which is why the ledger holds only opaque ids and erasure targets the personal-data store. A test
@@ -140,6 +144,7 @@ asserts that no ledger row, receipt or log line contains a name, phone or bank r
 loosening after one day. The ledger only records which rule version was active for each claim.
 
 ## Consequences
+
 - **Easier:** the rule holds whether funds sit with the sender or in a vault; every unit is in one
   state, so tests can assert it with fast-check (L2, L4) after every step of a random fault
   sequence; an unknown outcome has an honest place (`reserved` / `payout_unknown`).
@@ -150,15 +155,18 @@ loosening after one day. The ledger only records which rule version was active f
   slice 3; sender exposure on slow rails.
 
 ## What would change this
+
 - Choosing a vault PDA in slice 3, which changes where `authorized` is verified but not the
   accounts.
 - A partner that reports only net balances, so per-claim reconciliation (L6) is impossible.
 - A legal requirement to erase ledger rows, not only the personal data behind them.
 
 ## Addendum 2026-11-24: Postgres client
+
 The TypeScript packages use `pg` (node-postgres) with hand-written SQL migrations. Reasons: the ledger invariants (append-only, balanced entries, idempotency-key uniqueness) live in the database as SQL, and a raw-SQL client keeps `FOR UPDATE`, `ON CONFLICT` and SQLSTATE `23505` handling visible and testable. Alternatives considered: `postgres` (porsager), Kysely, Drizzle. `int8` columns are parsed to `BigInt` in one place, so base units never pass through a float.
 
 ## Addendum 2026-11-24: as built in PR 1, and what is deferred
+
 - **Idempotency table:** a global `key` primary key with `request_hash` and `txn_id`. No `(scope, key)` pair, no stored response and no expiry yet; those belong to the partner request keys in slice 2.
 - **One posting path:** every posting takes the touched scopes locks in sorted order, claims the key, writes, then re-derives `unused` per scope and rolls back with `OverCommitted` if one went negative. This holds for generic postings too, so lowering `authorized` below what is reserved is refused.
 - **Isolation:** each unit of work starts `READ COMMITTED` explicitly. Under REPEATABLE READ the snapshot is taken before the lock wait and two reserves could both pass the cap check (test 6e runs with that as the server default).
@@ -166,7 +174,9 @@ The TypeScript packages use `pg` (node-postgres) with hand-written SQL migration
 - **Deferred (slice 1 risk accepted):** the application connects as a superuser and table owner, so it could disable triggers (`session_replication_role`) or alter tables. The text "the application role has no such grant" is not yet true. Before any hosted deploy: migrate as the owner, run the app as a non-owner role with only SELECT and INSERT. Tracked in the private BACKLOG.
 
 ## Addendum 2026-11-25: changes after the database and TypeScript audits
+
 Two independent audits (a Postgres expert review and a TypeScript-guidelines review) changed the schema before PR 1 merged, so `0001_init.sql` was edited in place.
+
 - **`ledger` schema, pinned search_path.** Every table is `ledger.<name>`; every PL/pgSQL function sets `search_path = pg_catalog, pg_temp` and names its tables with the schema. Before, a session could shadow `transactions` with a temporary table and slip entries into a closed transaction (replayed on a weakened copy of the function: the attack worked; with the pin it is blocked). `REVOKE TEMPORARY ... FROM PUBLIC` is part of the migration.
 - **Currency belongs to the scope.** A new `scopes(scope, currency)` table, and `accounts` has a composite foreign key to it, so one scope can never mix USDC micro-units with paise even if a script skips the application check. This goes beyond the data model drawn above; the app-side check stays so callers get `CurrencyMismatch` instead of a foreign-key error.
 - **Account id stays a text `scope/kind` on purpose** (not a bigint surrogate): simpler and readable in audits, at about 52 bytes per entry. Changing it later means rewriting the append-only tables, so this is a deliberate choice. Scopes may not contain "/", so the id is unambiguous.
@@ -179,7 +189,9 @@ Two independent audits (a Postgres expert review and a TypeScript-guidelines rev
 - **Still deferred:** database roles (the app runs as a superuser: add `ledger_owner` and a non-owner `ledger_app` with SELECT and INSERT only), `Result` unions for expected failures and branded types for ids and amounts (a follow-up PR before `payout-workflow` depends on the API), a CI job with a Postgres service, and enforcing "no inline SQL" in lint.
 
 ## Addendum 2026-11-30: claim lifecycle as a transition table
+
 The claim states above are enforced by one pure function, `transition(status, event)` in `packages/payout-workflow/src/domain/claim-lifecycle.ts`, built from two plain tables: the events that move each state, and the events each state has already absorbed. It returns `Result<{ status, changed }, TransitionRejection>`, the same shape the ledger uses.
+
 - **No state-machine library in the backend.** XState was considered and kept for the slice 4 frontend only. Temporal already runs the process (timers, retries, history); the backend only needs "is this event allowed here", which a table answers and a test can enumerate. The full status × event matrix (56 cells: `paid` and `failed` each split in two) is written out in the test as the spec.
 - **Slice 1 states only:** `reversed` and post-settlement adjustments arrive in slice 2 with their own rows.
 - **Repeats are values, conflicts are refusals.** Partner events are at-least-once and unordered, so a repeated or stale event returns `ok` with `changed: false`, and the caller posts nothing (L3). An event that contradicts the state returns `IllegalTransition { from, event }`. The two that matter most: `partner_paid` after `failed` (money may have moved after the reserve was released) and `partner_paid` from `requested` (money moved without a reserve). Both stop the workflow and alert.
@@ -204,6 +216,7 @@ stateDiagram-v2
 ```
 
 ## Addendum 2026-12-01: claim records and the L1 guard (plan 04a)
+
 - **Two append-only tables** (`0002_claims.sql`): `claims` (one row per claim: scope, currency, amount; the primary key is the second de-duplication guard after the workflow id) and `claim_transitions` (`claim_id, seq, from_state, event, to_state`, plus `receipt_verified` for `paid` and `failure_reason` for `failed`). Current status = the highest `seq`; no rows = `requested`. Same append-only triggers as 0001; CHECK lists tied to the TypeScript lists by the schema-agreement test.
 - **Status is written only through `transition()`.** `Ledger.applyClaimEvent` takes a per-claim advisory lock (a two-int keyspace of its own, so no scope name can share its key), reads the latest row, applies `transition()`, and stores a row only when the status changed. The lifecycle module moved from `payout-workflow` into the ledger domain so this is one database transaction; `payout-workflow` re-exports it. SQL backstops: the detail CHECK, `failure_reason = event`, and the `(claim_id, seq)` key; the full transition table is not repeated in SQL.
 - **L1 in the ledger, not only in the workflow.** Every posting with a claim id that touches `reserved` takes the claim lock (order: scopes, then claim) and needs the opened claim (`UnknownClaim` otherwise). It must move exactly the claim's amount, in its currency and scope (`ClaimMismatch`), and the claim's **cumulative** totals must stay within bounds: ever set aside ≤ amount (`ClaimOverReserved`), ever left ≤ ever set aside (`ClaimNotReserved`). So one reserve and one exit per claim: a second settle, a release after a settle, a settle without a reserve, a second reserve, and reserve → settle → reserve → settle are all refused and rolled back. Checking the net balance alone was not enough (it resets after an exit; found in review).
@@ -211,6 +224,7 @@ stateDiagram-v2
 - **Settle and release postings.** Settle: `reserved → released` (`unused` unchanged). Release: `reserved → source` (`unused` back up, the cap is restored).
 
 ## Addendum 2026-12-09: reversals and the restore entry (slice 2)
+
 Decided 2026-12-09. This answers OQ-05 (does a refund restore the cap) and the
 `reversed` row left open in the 2026-11-30 addendum.
 
@@ -220,12 +234,12 @@ reversal. Workflow id `reversal-<partnerPayoutId>`; a duplicate start is rejecte
 de-duplicates while the id is in its retention window, so the ledger keys below stay the real guard. `PayoutWorkflow` stays short and ends at `paid` or
 `settled`; it never waits days for a reversal (OQ-06).
 
-| Claim state when the reversal arrives | What the `ReversalWorkflow` does |
-|---|---|
-| `paid` | Transition the claim to `reversed`, post `released → refunded`, then post the restore entry. |
-| `settled` | Write a linked `post_settlement_adjustment` (existing reason codes, e.g. `bank_return` or `partner_recall`), then the same refund and restore postings. The claim stays `settled`. |
-| `reserved`, `payout_unknown` (not yet booked as `paid`) | The transition is refused. The workflow keeps retrying with exponential backoff (capped at 1 hour by default) and, once the window (default: the not-found window) has passed, raises one reconciliation alert and carries on. The partner got a 2xx and will not resend, so giving up loses the refund (decided 2026-12-22). |
-| `failed`, `reversed` (terminal, no payout booked or already reversed) | No retry. `reversed` is a no-op; `failed` raises a reconciliation mismatch alert (the partner reversed a payout we never booked) and stops. |
+| Claim state when the reversal arrives                                 | What the `ReversalWorkflow` does                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paid`                                                                | Transition the claim to `reversed`, post `released → refunded`, then post the restore entry.                                                                                                                                                                                                                                  |
+| `settled`                                                             | Write a linked `post_settlement_adjustment` (existing reason codes, e.g. `bank_return` or `partner_recall`), then the same refund and restore postings. The claim stays `settled`.                                                                                                                                            |
+| `reserved`, `payout_unknown` (not yet booked as `paid`)               | The transition is refused. The workflow keeps retrying with exponential backoff (capped at 1 hour by default) and, once the window (default: the not-found window) has passed, raises one reconciliation alert and carries on. The partner got a 2xx and will not resend, so giving up loses the refund (decided 2026-12-22). |
+| `failed`, `reversed` (terminal, no payout booked or already reversed) | No retry. `reversed` is a no-op; `failed` raises a reconciliation mismatch alert (the partner reversed a payout we never booked) and stops.                                                                                                                                                                                   |
 
 ```mermaid
 stateDiagram-v2
@@ -247,6 +261,7 @@ This keeps the rule from 2026-11-24 ("restore the cap only after the refund sett
 and says what "settles" means.
 
 **The restore entry gets its own account kind.** New kind `restored`.
+
 - Problem: `summarize` in `packages/ledger/src/domain/journal.ts` reads `refunded` as debit-normal.
   A credit to `refunded` would lower the cumulative refund figure and erase the audit trail.
 - Fix: the restore posts to `restored` (it adds back to `unused`). `refunded` only ever goes up.
@@ -270,6 +285,7 @@ Both postings move the claim's full amount in USDC base units. A partial reversa
 for slice 2 (the mock reverses in full).
 
 **Consequences**
+
 - **Property to test:** `refunded` is monotonic: after any sequence of postings, in any order,
   `refunded` per scope never decreases. Added next to L2 and L4 in the fast-check suite.
 - **Also test:** a duplicate `payout.reversed`, and the webhook followed by the statement line (or the
@@ -288,6 +304,7 @@ for slice 2 (the mock reverses in full).
 - **Backlog, not slice 2:** `continueAsNew` for `PayoutWorkflow` and the Temporal server-restart test.
 
 ## Addendum 2026-12-22: acting on the reconciliation report
+
 `pnpm reconcile` in `packages/reconciliation` changes nothing unless run with `--apply`. With it,
 a run records `reconciled` for a claim whose only finding is `ready_to_settle`, and starts
 `reversal-<payoutId>` for a claim whose only findings are `reversal_not_booked` and `not_booked`.
@@ -300,8 +317,8 @@ An unverified receipt and a payout we never booked are only reported.
   Such a claim is reported with all its problems, so a mismatch still blocks an action on it.
 - A reversal line alone counts as proof of payment for `paid_but_failed`.
 
-
 ## Addendum 2026-12-22: FX terms and quotes per claim
+
 `0004_fx_terms.sql` adds three append-only tables for ADR 0014: `claim_fx_terms` (policy snapshot,
 once per claim), `claim_confirmed_rates` (the first with the terms, one per re-confirm; the highest
 `seq` is the band anchor) and `claim_quotes` (a quote id is unique across claims). Writes take the

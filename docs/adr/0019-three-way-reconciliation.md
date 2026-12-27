@@ -15,18 +15,18 @@ Slice 2 compares the ledger with the partner's statement (ADR 0012). Since slice
 4. **One key.** A statement line that names a claim by its address is matched under the ledger's id for that address.
 5. **What is reported,** for claims on our partner's routes:
 
-| Finding                    | Meaning                                                                            |
-| -------------------------- | ---------------------------------------------------------------------------------- |
-| `chain_behind`             | The stored events are not proven up to the end of the window                       |
-| `released_not_booked`      | The USDC left the vault, and the ledger shows neither a payout nor its return      |
-| `booked_not_released`      | The ledger shows a payout, and the USDC never left the vault                       |
-| `captured_not_at_partner`  | The partner took the USDC and has no payout for the claim                          |
-| `confirmed_not_at_partner` | The partner confirmed on chain a payout that its statement does not have           |
-| `chain_amount_mismatch`    | The amounts differ                                                                 |
-| `refund_not_booked`        | The USDC came back, and the ledger still counts it as spent or set aside           |
-| `refund_not_on_chain`      | The ledger booked a return, and the USDC did not come back                         |
-| `reserve_after_ending`     | The claim ended with nothing taken, and the ledger still holds its reserve         |
-| `payout_failed_on_chain`   | The partner declared the payout failed on chain, and it shows as paid elsewhere    |
+| Finding                    | Meaning                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `chain_behind`             | The stored events are not proven up to the end of the window                    |
+| `released_not_booked`      | The USDC left the vault, and the ledger shows neither a payout nor its return   |
+| `booked_not_released`      | The ledger shows a payout, and the USDC never left the vault                    |
+| `captured_not_at_partner`  | The partner took the USDC and has no payout for the claim                       |
+| `confirmed_not_at_partner` | The partner confirmed on chain a payout that its statement does not have        |
+| `chain_amount_mismatch`    | The amounts differ                                                              |
+| `refund_not_booked`        | The USDC came back, and the ledger still counts it as spent or set aside        |
+| `refund_not_on_chain`      | The ledger booked a return, and the USDC did not come back                      |
+| `reserve_after_ending`     | The claim ended with nothing taken, and the ledger still holds its reserve      |
+| `payout_failed_on_chain`   | The partner declared the payout failed on chain, and it shows as paid elsewhere |
 
 6. **The report still moves no money.** It settles a claim only when all three agree, and starts a reversal only with the claim's address, so that the reversal waits for the refund on chain. Every finding above is for a person, with one exception: `refund_not_booked` beside a reversal line of the same payout. The partner's statement and the chain then tell the same story, a lost webhook, and the reversal is started.
 7. **Wallet-route claims are not booked in the ledger.** Their whole life is one program instruction: there is no partner, no INR and nothing to wait for, so a booking would only copy the event. The sweep proves them. The report counts them. The ledger's cap is therefore looser than the chain's for an allowance that uses both routes; the chain's is the one that binds.
