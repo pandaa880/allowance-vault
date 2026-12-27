@@ -25,7 +25,7 @@ Every process logs in as the Postgres superuser. One bug could switch off every 
 - Only `av_service` can read payee details.
 - The worker that pays claims has one pool per login, so a bug in reading a typed message cannot post to the ledger.
 - A process refuses to start when its login is a superuser, can bypass row security, or owns one of our schemas. Migrations refuse a superuser too.
-- The grants cover every write there is today: only `chain.allowances` is ever updated, every other table is insert only, and an insert that meets an existing key does nothing.
+- The grants cover every write there is today: only `chain.allowances` is ever updated, rows are deleted only from `vault.claim_details`, every other table is insert only, and an insert that meets an existing key does nothing.
 - Passwords come from the environment. The local ones are throwaway, and Postgres listens on 127.0.0.1 only.
 - No row level security: no person logs in to this database, and each process needs every row of its tables.
 

@@ -64,9 +64,9 @@ Every state has a name. In the table, amounts, names and times are samples, **bo
 ## Rules
 
 - **Set up** checks what the program checks: limit above $0 and at most $1,000,000, approval line from $0 up to the limit. $0 is allowed and means that Kavita approves everything.
-- A request that expired, or that a rule change made invalid, is not "waiting for Kavita". The card says "Meera's last request can no longer be approved", and "Send money" is there: the app closes the old request in the same transaction (ADR 0020). The same goes for the family view.
+- A request that expired, or that a rule change made invalid, is not "waiting for Kavita". The card says "Meera's last request can no longer be approved", and "Send money" is there: the app closes the old request in the same transaction (ADR 0020). In the family view the same thing is called "Ask again".
 - `sender-reserve` has no top-up. It says that this allowance cannot take more requests until an old one is closed, and offers "Take money back" and "Start a new demo".
-- One request can be open at a time (ADR 0016). So "Send money" is gone while one is open, and a note says why.
+- One request can be open at a time (ADR 0016). So "Send money" is gone while one can still be approved, and a note says why.
 - **"The allowance is empty" and "the limit is used up" are two different notes.** A new month helps only the second.
 - **In words** (ADR 0020): the amount field is always empty. If the model answers `none`, no purpose is selected. If its answer is not certain, nothing at all is filled in and the page says why. The person's message stays visible next to the form, with hidden characters written out.
 - If the message holds another number, the first press shows the difference and the button changes to "Send $200 anyway". Editing the amount resets this.
