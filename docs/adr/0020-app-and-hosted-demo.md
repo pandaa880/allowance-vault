@@ -82,6 +82,8 @@ It signs a transaction only if all of these hold, judged on the bytes it signs:
 
 **The sponsor signs and never sends.** The browser stores the message with the role's signature before it asks. It gets the full bytes back, stores them, and only then sends them. If the answer is lost it asks again with the same message, and Ed25519 gives the same signature. So a lost answer never leads to a second `fund` or `withdraw` (ADR 0017).
 
+**When the sponsor has no SOL,** the sender's own key pays the fee for taking money back, demo keys included (FR-17). The gift leaves the sender enough SOL for that, including the rent of a closed token account. The page offers this only for a withdrawal.
+
 The starting gift is built by the server alone: fixed amounts, one per address, checked on chain. It opens the sender's token account in the way that fails when the account exists, so of two gifts asked for at once only one lands. The browser sends it, like everything else. Addresses are free, so that check stops accidents and not attackers. What limits an attacker:
 
 - one rate limit per IP address, counted together for signing, the gift and typed requests. The server keeps no state, so the host's firewall enforces it, and the free plan allows one such rule per project. It slows an attacker and is not a guarantee;
@@ -93,9 +95,9 @@ The key is made for this purpose. It is not the deployer and holds no role in th
 
 - Every open device asks again every few seconds while it is visible, so one device sees what another did. Answers may be cached for about two seconds per allowance. Reading and landing have no rate limit of their own: they spend nothing, and the host's quota bounds them. Expiry checks are never answered from a cache.
 - The hosted views read the chain through a server function that hides the RPC key. It takes an allowance address and returns that allowance with its vault balance, rent reserve, routes and who owns the token account they pay, claims, queued change and events, the program's pause state, and the chain's clock. Countdowns use that clock and not the browser's.
-- A second function serves landing (ADR 0017): a recent blockhash, sending bytes that carry the sponsor's signature or are for our program only, and the expiry check. All of it goes to one node that keeps history. Neither function is a general RPC proxy.
+- A second function serves landing (ADR 0017): a recent blockhash, sending bytes that carry the sponsor's signature or are for our program only, and the expiry check. For a withdrawal that the sender pays for, it also accepts the idempotent creation of the withdrawal wallet's token account. All of it goes to one node that keeps history. Neither function is a general RPC proxy.
 - Everything it returns is public anyway: on chain, anyone can read any allowance. So the hosted demo has no per-role access, and the page does not pretend otherwise.
-- In the browser TanStack DB holds the rows. In the local demo Electric may feed the ledger's side, through a proxy with a fixed list of tables and columns. It is the first thing to drop.
+- In the browser TanStack DB holds the rows. The local demo reads the ledger's side from our own server.
 - **Payee details never come back to a browser.** The family enters them, and afterwards every view shows only a masked form.
 
 ### Saying only what is true
@@ -112,6 +114,17 @@ Encrypted with a key that is not in the database, and deleted once the claim is 
 ### Program updates
 
 On devnet one key can update the program. This is a recorded exception to ADR 0008 and 0016, which ask for a multisig, and holds only while there is nothing of value in it.
+
+## Addendum 2026-12-27: choices from the design review
+
+The review and the flows are in [docs/design](../design/REVIEW.md).
+
+- A demo month lasts 10 minutes, so a request cannot outlive its month by much.
+- Only the sender can ask in plain words. The family member uses the form.
+- The app has no form to change the withdrawal wallet. The warning about such a change stays, because the program allows it.
+- An expired request, or one from before a rule change, blocks the next one until it is closed (`expire_claim` or `cancel_claim`). The app closes it in the same transaction as the next request, so the sponsor accepts both together. The form counts the closed request's amount as free again if it belongs to the current month.
+- Nobody can top up the rent reserve from the app: the sponsor refuses plain transfers. Closing a request returns its rent, so the reserve rarely runs out.
+- Electric is dropped from the local demo (ADR 0022).
 
 ## Consequences
 
