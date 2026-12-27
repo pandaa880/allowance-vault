@@ -79,7 +79,6 @@ note: slice 2b has no login, so the receipt cannot prove who approved.
 ```
 
 ## 4. The worker is killed in the middle of the payment
-
 The mock partner has paid, but its reply was lost, and then the worker got `SIGKILL`.
 Our side does not know whether the money left:
 
@@ -95,12 +94,12 @@ $ cli claims --sender demo-parent
 past    paid            age 0m  amount 25000000  proposal 169ce904-bc0d-4e78-8697-964e4563ba9c  claim 973d5752-6426-4256-bf42-af99b1df8810  to Aarav
 ```
 
+
 ```text
 $ cli approve --sender demo-parent --proposal 169ce904-bc0d-4e78-8697-964e4563ba9c --decision 93690341-29cc-4862-98fe-646562eb833f
 refused: NotWaiting
 ```
 
 ## Result
-
 - The mock partner made **one** payout, for the approved claim and amount.
 - Books, in USDC base units: released 25000000, reserved 0, left 75000000.

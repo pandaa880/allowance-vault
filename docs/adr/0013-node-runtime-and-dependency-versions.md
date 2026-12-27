@@ -4,7 +4,6 @@
 - **Date:** 2026-11-26
 
 ## Context
-
 The off-chain packages run on Node. The skeleton (2026-10-31) picked Node 24 without a recorded
 decision, three days after Node 26 became Active LTS. Separately, every dependency was declared
 with `^`, and `@types/node` had been installed at 26 while the runtime was 24, which lets code that
@@ -16,7 +15,6 @@ Release status on 2026-11-26 ([Node.js releases](https://nodejs.org/about/releas
 since 2026-10-20 (security fixes only), end of life April 2028. From Node 27 every major goes LTS.
 
 ## Options
-
 1. **Node 26 now.** Newest LTS, longest support. Cost: the Temporal TypeScript SDK lists Node
    20, 22 and 24 as supported, not 26; the slice 4 host's Node 26 support is unchecked.
 2. **Node 24 now, move to 26 later.** Officially supported by every planned package, including
@@ -30,14 +28,12 @@ Planned packages (npm registry, 2026-11-26) need at most Node 22.15 (`@opentelem
 TanStack Start and Vite need 22.12. None excludes 24 or 26.
 
 ## Decision
-
 **Node 24** for all off-chain packages (`.nvmrc` 24, `engines` `>=24 <25`, `@types/node` 24.x), and
 **exact dependency versions**: no `^` or `~` in any `package.json`, `saveExact: true` in
 `pnpm-workspace.yaml`, the lockfile committed and installs run `--frozen-lockfile`. Dependency
 install scripts stay off (`allowBuilds: false` for `@swc/core` and `protobufjs`).
 
 ## Consequences
-
 - **Easier:** every planned package officially supports the runtime; an install can never move a
   version; a version change is always a visible diff in review (helps against supply-chain risk).
 - **Harder:** upgrades are manual; Temporal's packages must be bumped together (they must share one
@@ -50,7 +46,6 @@ install scripts stay off (`allowBuilds: false` for `@swc/core` and `protobufjs`)
   (`@temporalio/*`), the workflow engine used here.
 
 ## What would change this
-
 Move to Node 26 when both hold: the Temporal TypeScript SDK lists Node 26 as supported, and the
 chosen host supports Node 26 (check before slice 4). On the way, run CI on 24 and 26 for one cycle.
 Upgrade earlier if Node 24 security support becomes a problem; it ends April 2028.

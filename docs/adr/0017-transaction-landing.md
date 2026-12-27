@@ -15,13 +15,13 @@ A transaction we sent can land, fail on chain, or disappear. An RPC timeout tell
 3. **Money counts at `finalized`.** A transaction seen at a lower commitment is still pending.
 4. **Five outcomes:**
 
-| Outcome    | Meaning                                                                                          | May the caller sign a new one?        |
-| ---------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
-| `landed`   | finalized without an error                                                                       | no, it is done                        |
-| `failed`   | finalized with an error, decoded to the program's error where possible                           | yes, after fixing the cause           |
-| `rejected` | the node refused the very first send, and the record was closed before anyone else could send it | yes, after fixing the cause           |
-| `expired`  | it can never land                                                                                | yes                                   |
-| `unknown`  | we stopped watching, the RPC did not answer, or its history no longer reaches back far enough    | **no**, resume with the stored record |
+| Outcome | Meaning | May the caller sign a new one? |
+|---|---|---|
+| `landed` | finalized without an error | no, it is done |
+| `failed` | finalized with an error, decoded to the program's error where possible | yes, after fixing the cause |
+| `rejected` | the node refused the very first send, and the record was closed before anyone else could send it | yes, after fixing the cause |
+| `expired` | it can never land | yes |
+| `unknown` | we stopped watching, the RPC did not answer, or its history no longer reaches back far enough | **no**, resume with the stored record |
 
 5. **What proves `expired`.** Three answers, asked in this order:
    1. The block height at `finalized` commitment is above the last valid block height.
@@ -29,7 +29,6 @@ A transaction we sent can land, fail on chain, or disappear. An RPC timeout tell
    3. The node's oldest available block is not newer than the slot the blockhash was read at.
 
    Asking in another order, or at a lower commitment, could miss a transaction in one of the last valid blocks. Without the third answer, a node that has pruned its history would make an old, landed transaction look expired. In that case the outcome is `unknown`, and another node has to be asked.
-
 6. **A refusal closes the record.** A refused transaction was not broadcast, but it is signed and still valid. If a recovery run sent it after the caller had signed a replacement, both could land. So a record is taken by one side only, with an atomic step in the store:
    - `land` returns `rejected` only after it has closed the record. If it cannot close it, it keeps watching.
    - `resume` first marks the record as resumed. A closed record is never sent. Once a record is marked, it can no longer be closed.

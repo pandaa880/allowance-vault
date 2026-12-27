@@ -4,20 +4,16 @@
 - **Date:** 2026-11-11
 
 ## Context
-
 Rule changes can front-run pending claims, and in scenario B a scammer can coerce the owner into
 removing protections. I5: only the owner changes rules.
 
 ## Options
-
 1. Instant changes. Front-running and coercion are one transaction away.
 2. **Queue with `effective_at = max(next period start, now + 48h)`**, versioned policy.
 3. Guardian must approve every rule change. Gives the guardian control over the owner.
 
 ## Decision
-
 Option 2.
-
 - Every policy has a `policy_version`; claims and guardian approvals commit to it.
 - Changes are queued, emit an event (the guardian gets an alert), and apply only at
   `effective_at`. The owner can cancel a queued change.
@@ -26,15 +22,12 @@ Option 2.
 - Pause is separate (0008): it can stop releases immediately but never redirects funds.
 
 ## Consequences
-
 - Rules can't be loosened quickly, even legitimately. Tightening (lower cap) also waits; accept
-  for v1. _Superseded by the 2026-11-23 update below._
+  for v1. *Superseded by the 2026-11-23 update below.*
 - Tests: claim with stale version fails; change applies exactly at `effective_at`.
 
 ## Update 2026-11-23 (OQ-14, proposed)
-
 Answers the open question above: **tightening is instant, loosening is delayed.**
-
 - **Tightening** takes effect at once: lower cap, shorter period, remove payee, revoke key, pause.
   An emergency needs speed, and nothing here helps an attacker.
 - **Loosening** is queued and applies after **1 day**, configurable per environment (minutes in the
@@ -58,5 +51,4 @@ Answers the open question above: **tightening is instant, loosening is delayed.*
   either party stops it; the guardian undo restores only the version before the first tightening of the lockout.
 
 ## What would change this
-
 Demo or user feedback that 48h blocks a real emergency; then allow instant tightening only.

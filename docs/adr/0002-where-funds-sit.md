@@ -4,12 +4,10 @@
 - **Date:** 2026-11-11
 
 ## Context
-
 Feasibility review D1. Holding USDC in India is the main legal exposure (VDA tax, FEMA). The
 sender must stay in control; we must hold no key that moves funds (I1).
 
 ## Options
-
 1. Family wallets receive USDC. Simple; puts a VDA in an India resident's hands.
 2. Squads spending limit pays family directly. Same problem; Squads has no claim workflow.
 3. **Squads treasury → capped top-up → program-owned vault PDA → only allowlisted route
@@ -25,7 +23,6 @@ sender must stay in control; we must hold no key that moves funds (I1).
    binding check, more transactions on the guardian path.
 
 ## Decision
-
 Option 3 (ADR 0016).
 
 Draft as written before the spike — option 3. The sender's Squads account tops up the vault (within a Squads spending limit or by
@@ -37,7 +34,6 @@ Squads product (v4 multisig `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` vs the
 program) is pinned after falsification test 1.
 
 ## Consequences
-
 - Funds sit in program custody between top-up and release → upgrade authority in a named multisig
   and a pause that never redirects (0007, 0008).
 - Track funded and released amounts in program state, not the vault balance (a direct transfer
@@ -46,7 +42,6 @@ program) is pinned after falsification test 1.
   mint, vault or destination.
 
 ## Update 2026-11-20 (v2+, proposed)
-
 - **D1 is decided in slice 3**, after the Squads devnet tests. It doesn't block slices 1–2: the ledger
   models funded → released → partner-confirmed the same way under option 3 or 5.
 - "The spender never holds USDC" now applies to the **partner route** (and any real India
@@ -57,6 +52,5 @@ program) is pinned after falsification test 1.
 - SF Subscriptions stays out (backlog).
 
 ## What would change this
-
 Legal advice that a family member authorising (not holding) is no better than holding; or test 3
 fails; or Squads can't express a capped top-up.

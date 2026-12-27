@@ -4,20 +4,16 @@
 - **Date:** 2026-11-11
 
 ## Context
-
 The INR leg happens off-chain at a (mock) licensed partner. Both sides want a receipt, but the
 chain can't see a bank transfer. Overclaiming "paid" would be misleading.
 
 ## Options
-
 1. Our backend marks claims paid. Trusts us; breaks the trust model.
 2. **Partner attester key, registered per route, signs a receipt hash on-chain.**
 3. Receipt NFTs. Extra cost, no stronger evidence.
 
 ## Decision
-
 Option 2.
-
 - The partner acts only on `ClaimReleased` at finalized commitment.
 - `confirm_payout(claim_id, state, receipt_hash)` requires the route's attester signature; it
   moves `Released → PartnerConfirmed` or `PayoutFailed`, once (idempotent; replays fail).
@@ -30,12 +26,10 @@ Option 2.
 - Mock: its own devnet attester key; every screen and receipt says **SIMULATED**.
 
 ## Consequences
-
 - The chain proves the partner signed, not that INR arrived. Copy says exactly that.
 - Attester key rotation is a queued rule change (0007).
 
 ## Update 2026-11-20 (v2+, proposed)
-
 - Applies to **partner routes only**. A `WALLET` route has no receipt step (ADR 0003 update).
 - The off-chain mock partner signs its webhooks with HMAC (slice 1) and returns FX quotes with an
   expiry (slice 2). The attester key and `confirm_payout` land with the program in slice 3.
@@ -43,5 +37,4 @@ Option 2.
   decided in slice 3.
 
 ## What would change this
-
 A real partner with its own signed webhook or on-chain attestation format (then adapt to it).

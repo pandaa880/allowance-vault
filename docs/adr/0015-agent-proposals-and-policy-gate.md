@@ -7,13 +7,11 @@
 > this text.
 
 ## Context
-
 A parent asks in words to send money to a family member. A language model reads the message. It can
 be wrong, and the message can carry instructions aimed at it, so its answer cannot be trusted with
 money. Payouts must still run once and obey the same caps (L1, L4).
 
 ## Options
-
 - **The model calls a payout tool.** Least code. A wrong or manipulated answer moves money.
 - **The model proposes, code decides (chosen).** The model answers small closed questions; a pure
   function decides; the existing workflow pays. More code and more approvals to click.
@@ -21,18 +19,17 @@ money. Payouts must still run once and obey the same caps (L1, L4).
   the evals compare against.
 
 ## Decision
-
 The model returns a typed answer and never an amount, a route, an address or a transaction. Code
 decides `auto`, `needs_approval` or `deny`, and only code starts a payout.
 
 ### What the parent and the model each provide
 
-| Parent (confirmed input)                                   | Model (closed answer)                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------- |
-| message, at most 500 characters                            | intent: `payout_request \| change_limit \| question \| other`             |
-| amount: a digit string, more than zero, in USDC base units | recipient: an id from this sender's active members, or `none`             |
-| route: `WALLET \| PARTNER`                                 | risk: `none \| duplicate \| unusual_amount \| unusual_recipient \| other` |
-|                                                            | confidence: `low \| medium \| high`                                       |
+| Parent (confirmed input) | Model (closed answer) |
+|---|---|
+| message, at most 500 characters | intent: `payout_request \| change_limit \| question \| other` |
+| amount: a digit string, more than zero, in USDC base units | recipient: an id from this sender's active members, or `none` |
+| route: `WALLET \| PARTNER` | risk: `none \| duplicate \| unusual_amount \| unusual_recipient \| other` |
+| | confidence: `low \| medium \| high` |
 
 The answer is validated against a strict schema that rejects extra fields. A refusal, a cut-off
 answer or a timeout is a failure and is not retried, so the model adapter never retries by itself. A
@@ -48,10 +45,9 @@ request fields before the model is called. Only the caller that stored it calls 
 id with the same content returns the stored proposal; with other content it is an error.
 
 ### The gate
-
 A pure function of the answer, the request, facts from our own records, the current time and a
 versioned policy. The policy hash covers the gate and name-check version, the limits, the time
-windows, the enabled routes and the confirmed rate with the time it was set. It collects every reason; `deny` wins over `needs_approval`.
+windows, the enabled routes and the confirmed rate with the time it was set. It collects every reason; `deny` wins over `needs_approval`. 
 **Writing a decision** is one `READ COMMITTED` transaction. It takes the sender's lock first, and
 only then reads. One statement reads the agent's rows (policy and settings, every member with old names,
 a copied payment, the proposals) and one value of `clock_timestamp()`, used for every time and period in that decision; then
@@ -94,7 +90,6 @@ ledger does (ADR 0012), still counts towards the automatic totals and the duplic
 not count as an earlier paid payout.
 
 ### Repeat a past payment
-
 The parent may pick an earlier paid, unreversed payment of their own instead of writing a message.
 The request carries only that payment's id and the amount, confirmed again; recipient and route are
 copied from our record, and any recipient, route or message sent with it is an error. No model is called, so the name
@@ -103,7 +98,6 @@ checked again at approval; if it is no longer paid and unreversed, or is not thi
 is `deny`.
 
 ### The exchange rate (L5)
-
 The parent sets one confirmed rate in settings. It is part of the policy, stored on the proposal when
 it becomes `permitted`, and given to the payout workflow. A quote more than 1% worse holds the claim
 and the existing reconfirm step handles it (ADR 0014); reconfirming changes that claim, not the
@@ -171,7 +165,6 @@ stateDiagram-v2
 The cap in the gate is an early answer only. The ledger reserve stays the authority.
 
 ## Consequences
-
 - A message that names only the wrong member, or says "do not send to" one, can still pay that member
   within the automatic limits if the model reads it wrongly. The name check catches a model that
   drifts from the names, and pasted text that adds a second one.
@@ -193,7 +186,6 @@ The cap in the gate is an early answer only. The ledger reserve stays the author
   same machine are not stopped.
 
 ## What would change this
-
 - The evals show wrong recipients reaching `auto`: remove `auto` or tighten it.
 - Self-reported confidence does not track accuracy (compared with agreement over repeated samples in
   the [evals](../../packages/agent/evals/cases.json), see [packages/README.md](../../packages/README.md)):
