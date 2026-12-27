@@ -56,7 +56,7 @@ When the time is over and nobody started it: "Dev can become the guardian now. T
 
 - A waiting change is a note on the rules page and on Kavita's view. A second change cannot be saved while one waits: "Another change is already waiting. Stop it first."
 - Something stricter drops a waiting 2-minute change. The page says so before saving, if there is one.
-- Every rule change closes an open request. The confirmation for "Stop requests" says it; saving stricter limits says it under the button when a request is open.
+- A rule change makes an open request invalid at the moment it applies, not when it is saved. Nobody can approve that request any more, and it stays in the way until it is closed. The confirmation for "Stop requests" says it; saving stricter limits says it under the button when a request is open.
 - After the undo, the page does not suggest to repeat the change as a cure: whoever holds Kavita's key can undo that too.
 - After a new guardian starts, the page leads to the new person's link. The old link opens as `open-replaced`.
 - "Fixed in this demo" lists what this app does not offer to change. The program allows a new wallet for money taken back, so its warning exists even though there is no form for it.
@@ -67,3 +67,8 @@ When the time is over and nobody started it: "Dev can become the guardian now. T
 - [ ] Lower the limit and raise the approval line in one save: both wait.
 - [ ] Countdowns follow the chain's clock with the browser's clock set one hour off.
 - [ ] A countdown is not read out every second. Its start and its end are.
+
+## Two details
+
+- While a change waits, the resignation warning has no "Choose a new guardian" button. It says that this is possible once the waiting change has started or been undone.
+- `rules-ready` has one primary button, "Start it now". "Save the limits" is secondary there.

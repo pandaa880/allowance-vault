@@ -67,3 +67,7 @@ Every state has a name. In the table, amounts, names and times are samples, **bo
 - [ ] Opened offline: `open-offline`, and Try again works once the network is back.
 - [ ] Open a link where another allowance exists: both are listed, and nothing was overwritten.
 - [ ] A phone's camera reads the code from a laptop screen at arm's length.
+
+## When the guardian left
+
+If the guardian resigned and nobody replaced them, their link says that they are no longer the guardian. It does not say that the sender chose somebody else.

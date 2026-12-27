@@ -71,3 +71,7 @@ Every state has a name. In the table, amounts, names and times are samples, **bo
 - [ ] Submit an empty form: both errors show, focus is on the amount.
 - [ ] After `request-expired`, asking again works on the first press.
 - [ ] A receipt opened by its address, in a new tab, shows the same facts.
+
+## In a link session
+
+There is no role switcher, so `family-waiting` leaves out "Now be Kavita" and its button.

@@ -58,3 +58,7 @@ Every state has a name. In the table, amounts, names and times are samples, **bo
 - [ ] The hosted build answers 404 for these addresses and holds none of this code or text.
 - [ ] Each of the four faults ends with its sentence, and the three records match afterwards.
 - [ ] A rate 1% worse goes through. A little more than 1% asks.
+
+## Rule for amounts from an earlier month
+
+A cancelled, returned or failed payout frees the limit only in the month it was asked for. When that month is over, leave out every sentence about this month's limit (`local-rate-no`, `local-returned`, `local-failed`).
