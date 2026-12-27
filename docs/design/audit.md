@@ -5,7 +5,7 @@ For the engineer with two minutes, and for the family member who wants to know. 
 ## Screen
 
 1. **The sum:** put in, paid to Meera, taken back, in the allowance. "Sent in by others" appears only when it is not zero.
-2. **One line that says whether it adds up.** It compares the events with the allowance's own count (`tracked_funds`), and that count with the vault's balance. Money sent straight to the vault is shown as its own line and is not a mismatch. It is never a fixed text.
+2. **One line that says whether it adds up.** Every event that moves money carries the count (`tracked_funds`) after it. The line compares the newest event's count with the allowance's own, and that count with the vault's balance. Money sent straight to the vault is shown as its own line and is not a mismatch. It is never a fixed text.
 3. **Filter and list,** newest first. A row has what happened, who, when, the amount and how final it is.
 4. **An entry** on its own page, with "Show on Solana Explorer", the request number, the rules version and the program build in a fold for engineers.
 

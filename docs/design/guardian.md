@@ -50,3 +50,7 @@ Every state has a name. In the table, amounts, names and times are samples, **bo
 - [ ] Rohan changes a rule while the card is open: `guardian-changed` within a few seconds, and no way to press Approve.
 - [ ] Approve and Decline are at least 44px high and do not touch, at 320px and with 200% text.
 - [ ] With a screen reader: amount, purpose and destination are read before the buttons.
+
+## Sample amounts
+
+In `guardian-undo` the monthly limit reads $300, the lowered one.

@@ -97,7 +97,7 @@ The key is made for this purpose. It is not the deployer and holds no role in th
 - The hosted views read the chain through a server function that hides the RPC key. It takes an allowance address and returns that allowance with its vault balance, rent reserve, routes and who owns the token account they pay, claims, queued change and events, the program's pause state, and the chain's clock. Countdowns use that clock and not the browser's.
 - A second function serves landing (ADR 0017): a recent blockhash, sending bytes that carry the sponsor's signature or are for our program only, and the expiry check. For a withdrawal that the sender pays for, it also accepts the idempotent creation of the withdrawal wallet's token account. All of it goes to one node that keeps history. Neither function is a general RPC proxy.
 - Everything it returns is public anyway: on chain, anyone can read any allowance. So the hosted demo has no per-role access, and the page does not pretend otherwise.
-- In the browser TanStack DB holds the rows. In the local demo Electric may feed the ledger's side, through a proxy with a fixed list of tables and columns. It is the first thing to drop.
+- In the browser TanStack DB holds the rows. The local demo reads the ledger's side from our own server.
 - **Payee details never come back to a browser.** The family enters them, and afterwards every view shows only a masked form.
 
 ### Saying only what is true
@@ -122,7 +122,8 @@ The review and the flows are in [docs/design](../design/REVIEW.md).
 - A demo month lasts 10 minutes, so a request cannot outlive its month by much.
 - Only the sender can ask in plain words. The family member uses the form.
 - The app has no form to change the withdrawal wallet. The warning about such a change stays, because the program allows it.
-- An expired request, or one from before a rule change, blocks the next one until it is closed (`expire_claim` or `cancel_claim`). The app closes it in the same transaction as the next request, so the sponsor accepts both together.
+- An expired request, or one from before a rule change, blocks the next one until it is closed (`expire_claim` or `cancel_claim`). The app closes it in the same transaction as the next request, so the sponsor accepts both together. The form counts the closed request's amount as free again if it belongs to the current month.
+- Nobody can top up the rent reserve from the app: the sponsor refuses plain transfers. Closing a request returns its rent, so the reserve rarely runs out.
 - Electric is dropped from the local demo (ADR 0022).
 
 ## Consequences
